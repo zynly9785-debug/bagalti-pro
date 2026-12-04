@@ -5,6 +5,7 @@ import { supabase } from '../supabaseClient.ts';
 import { authAliasForPhone, normalizePhoneForAuth } from '../utils/phoneAuth.ts';
 import { validateFullNameParts } from '../utils/appRules.ts';
 import { clearBiometricCredentials } from '../utils/nativeServices.ts';
+import { touchCloudStoreActivity } from './inactiveStoresService.ts';
 
 export type StoreProfile = {
   id: string;
@@ -187,6 +188,8 @@ function localProfile(store: StoreProfile, authUser: SupabaseUser, phone: string
         }
       : {}),
   });
+  db.touchUserActivity(localUser.id);
+  void touchCloudStoreActivity(store.id).catch(() => undefined);
   return localUser;
 }
 

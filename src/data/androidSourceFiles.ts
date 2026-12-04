@@ -672,38 +672,14 @@ public class RegisterActivity extends AppCompatActivity {
             editor.putString("store_name", storeName);
             editor.apply();
 
-            showPinCreationDialog((int) newStoreId);
-        } else {
-            Toast.makeText(this, "حدث خطأ أثناء إنشاء الحساب", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void showPinCreationDialog(int storeId) {
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle("إنشاء رمز الأمان (PIN)");
-        builder.setMessage("أدخل رمز سري مكون من 4 أرقام لحماية عمليات الإلغاء والدخول السريع:");
-
-        final EditText etPin = new EditText(this);
-        etPin.setHint("مثال: 1234");
-        etPin.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        builder.setView(etPin);
-
-        builder.setPositiveButton("حفظ والمتابعة", (dialog, which) -> {
-            String pin = etPin.getText().toString().trim();
-            if (pin.length() >= 4) {
-                dbHelper.getWritableDatabase().execSQL(
-                        "UPDATE " + DatabaseHelper.TABLE_USERS + " SET pin_code = ? WHERE id = ?",
-                        new Object[]{pin, storeId});
-            }
             Toast.makeText(this, "تم إنشاء الحساب بنجاح مع تجربة مجانية 60 يوم!", Toast.LENGTH_LONG).show();
             Intent intent = new Intent(RegisterActivity.this, DashboardActivity.class);
             intent.putExtra("isSuspended", false);
             startActivity(intent);
             finish();
-        });
-
-        builder.setCancelable(false);
-        builder.show();
+        } else {
+            Toast.makeText(this, "حدث خطأ أثناء إنشاء الحساب", Toast.LENGTH_SHORT).show();
+        }
     }
 }
 `,
@@ -1298,32 +1274,39 @@ public class PosActivity extends AppCompatActivity {
     description: 'إضافة منتج جديد، فحص الباركود، وحساب سعر القطعة من الكرتون برمجياً',
     content: `package com.grocery.pos;
 
+import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.Spinner;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 
 import com.google.zxing.integration.android.IntentIntegrator;
 import com.google.zxing.integration.android.IntentResult;
 
 public class AddProductActivity extends AppCompatActivity {
 
+    private static final int CAMERA_PERMISSION_REQUEST_CODE = 1001;
+
     private EditText etName, etBarcode, etCostPrice, etSalePrice, etQuantity;
     private Spinner spUnitType;
     private LinearLayout layoutCartonFields;
     private EditText etCartonPrice, etPiecesInCarton;
-    private ImageView btnScanBarcode;
+    private Button btnScanBarcode;
     private Button btnSaveProduct;
 
     private DatabaseHelper dbHelper;
@@ -1352,14 +1335,38 @@ public class AddProductActivity extends AppCompatActivity {
 
         setupUnitSpinner();
 
-        btnScanBarcode.setOnClickListener(v -> {
-            IntentIntegrator integrator = new IntentIntegrator(AddProductActivity.this);
-            integrator.setPrompt("مسح باركود المنتج");
-            integrator.setBeepEnabled(true);
-            integrator.initiateScan();
-        });
+        btnScanBarcode.setOnClickListener(v -> launchBarcodeScanner());
 
         btnSaveProduct.setOnClickListener(v -> saveProduct());
+    }
+
+    private void launchBarcodeScanner() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(
+                    this,
+                    new String[]{Manifest.permission.CAMERA},
+                    CAMERA_PERMISSION_REQUEST_CODE
+            );
+            return;
+        }
+        IntentIntegrator integrator = new IntentIntegrator(AddProductActivity.this);
+        integrator.setPrompt("مسح باركود المنتج");
+        integrator.setBeepEnabled(true);
+        integrator.setOrientationLocked(false);
+        integrator.initiateScan();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == CAMERA_PERMISSION_REQUEST_CODE) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                launchBarcodeScanner();
+            } else {
+                Toast.makeText(this, "يرجى منح صلاحية الكاميرا لمسح الباركود", Toast.LENGTH_LONG).show();
+            }
+        }
     }
 
     private void setupUnitSpinner() {
@@ -1387,7 +1394,16 @@ public class AddProductActivity extends AppCompatActivity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         IntentResult result = IntentIntegrator.parseActivityResult(requestCode, resultCode, data);
         if (result != null && result.getContents() != null) {
-            etBarcode.setText(result.getContents());
+            String scanned = result.getContents().trim();
+            etBarcode.setText(scanned);
+            Cursor existing = dbHelper.getProductByBarcode(storeId, scanned);
+            if (existing != null) {
+                if (existing.moveToFirst()) {
+                    String existingName = existing.getString(existing.getColumnIndexOrThrow("name"));
+                    Toast.makeText(this, "تنبيه: الباركود مسجل مسبقاً للمنتج: " + existingName, Toast.LENGTH_LONG).show();
+                }
+                existing.close();
+            }
         } else {
             super.onActivityResult(requestCode, resultCode, data);
         }
@@ -1406,20 +1422,43 @@ public class AddProductActivity extends AppCompatActivity {
             return;
         }
 
-        double costPrice = costStr.isEmpty() ? 0 : Double.parseDouble(costStr);
-        double salePrice = Double.parseDouble(saleStr);
-        double quantity = Double.parseDouble(qtyStr);
+        if (!barcode.isEmpty()) {
+            Cursor existing = dbHelper.getProductByBarcode(storeId, barcode);
+            if (existing != null) {
+                if (existing.moveToFirst()) {
+                    String existingName = existing.getString(existing.getColumnIndexOrThrow("name"));
+                    existing.close();
+                    Toast.makeText(this, "الباركود مسجل مسبقاً للمنتج: " + existingName, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                existing.close();
+            }
+        }
+
+        double costPrice;
+        double salePrice;
+        double quantity;
+        try {
+            costPrice = costStr.isEmpty() ? 0 : Double.parseDouble(costStr);
+            salePrice = Double.parseDouble(saleStr);
+            quantity = Double.parseDouble(qtyStr);
+        } catch (NumberFormatException ex) {
+            Toast.makeText(this, "يرجى إدخال أرقام صحيحة للأسعار والكمية", Toast.LENGTH_SHORT).show();
+            return;
+        }
 
         // منطق احتساب سعر القطعة في حال كان كرتون
         if ("كرتون".equals(unitType)) {
             String cartonPriceStr = etCartonPrice.getText().toString().trim();
             String piecesStr = etPiecesInCarton.getText().toString().trim();
             if (!cartonPriceStr.isEmpty() && !piecesStr.isEmpty()) {
-                double cartonPrice = Double.parseDouble(cartonPriceStr);
-                double piecesCount = Double.parseDouble(piecesStr);
-                if (piecesCount > 0) {
-                    costPrice = cartonPrice / piecesCount;
-                }
+                try {
+                    double cartonPrice = Double.parseDouble(cartonPriceStr);
+                    double piecesCount = Double.parseDouble(piecesStr);
+                    if (piecesCount > 0) {
+                        costPrice = cartonPrice / piecesCount;
+                    }
+                } catch (NumberFormatException ignored) {}
             }
         }
 
@@ -1431,8 +1470,7 @@ public class AddProductActivity extends AppCompatActivity {
             Toast.makeText(this, "فشل حفظ المنتج", Toast.LENGTH_SHORT).show();
         }
     }
-}
-`,
+}`,
   },
 
   // 7. InventoryActivity.java
@@ -2057,12 +2095,20 @@ public class ReturnsActivity extends AppCompatActivity {
     description: 'شاشة الإعدادات: بيانات المتجر، بصمة BiometricPrompt، نسخ احتياطي مضغوط لـ Gmail، والاشتراك',
     content: `package com.grocery.pos;
 
+import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.AlertDialog;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.Switch;
@@ -2072,26 +2118,34 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.biometric.BiometricPrompt;
+import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 public class SettingsActivity extends AppCompatActivity {
 
+    private static final int REQUEST_BLUETOOTH_CONNECT = 2001;
+
     private EditText etStoreNameSetting;
     private Switch switchBiometric;
-    private Button btnChangePin, btnBackupEmail, btnRestoreBackup;
+    private Button btnBackupEmail, btnRestoreBackup, btnRestoreAllLocalBackups, btnCloudAuto3xDaily;
+    private Button btnOpenBluetoothSettings, btnFindPairedPrinters;
     private Button btnCallSupport, btnWhatsappSupport, btnSmsSupport;
-    private TextView tvSubscriptionExpiry;
+    private TextView tvSubscriptionExpiry, tvConnectedPrinter, tvCloudBackupScheduleStatus;
 
     private SharedPreferences prefs;
     private DatabaseHelper dbHelper;
+    private DailyLocalBackupManager dailyLocalBackupManager;
     private static final String SUPPORT_PHONE = "+967778228995";
 
     @Override
@@ -2101,11 +2155,20 @@ public class SettingsActivity extends AppCompatActivity {
 
         prefs = getSharedPreferences("GroceryPrefs", Context.MODE_PRIVATE);
         dbHelper = new DatabaseHelper(this);
+        dailyLocalBackupManager = new DailyLocalBackupManager(this);
+        int activeStoreId = prefs.getInt("store_id", 1);
+        dailyLocalBackupManager.startMidnightScheduler(activeStoreId);
+        dbHelper.touchStoreActivity(activeStoreId);
 
         etStoreNameSetting = findViewById(R.id.etStoreNameSetting);
         switchBiometric = findViewById(R.id.switchBiometric);
-        btnChangePin = findViewById(R.id.btnChangePin);
+        btnOpenBluetoothSettings = findViewById(R.id.btnOpenBluetoothSettings);
+        btnFindPairedPrinters = findViewById(R.id.btnFindPairedPrinters);
+        tvConnectedPrinter = findViewById(R.id.tvConnectedPrinter);
+        tvCloudBackupScheduleStatus = findViewById(R.id.tvCloudBackupScheduleStatus);
+        btnCloudAuto3xDaily = findViewById(R.id.btnCloudAuto3xDaily);
         btnBackupEmail = findViewById(R.id.btnBackupEmail);
+        btnRestoreAllLocalBackups = findViewById(R.id.btnRestoreAllLocalBackups);
         btnRestoreBackup = findViewById(R.id.btnRestoreBackup);
         btnCallSupport = findViewById(R.id.btnCallSupport);
         btnWhatsappSupport = findViewById(R.id.btnWhatsappSupport);
@@ -2114,6 +2177,8 @@ public class SettingsActivity extends AppCompatActivity {
 
         etStoreNameSetting.setText(prefs.getString("store_name", "بقالة الأمانة"));
         switchBiometric.setChecked(prefs.getBoolean("biometric_enabled", false));
+        refreshPrinterLabel();
+        refreshCloudScheduleUi();
 
         // تبديل البصمة عبر BiometricPrompt
         switchBiometric.setOnCheckedChangeListener((buttonView, isChecked) -> {
@@ -2124,11 +2189,51 @@ public class SettingsActivity extends AppCompatActivity {
             }
         });
 
-        // تغيير رمز PIN
-        btnChangePin.setOnClickListener(v -> showChangePinDialog());
+        // فتح إعدادات اقتران البلوتوث في النظام
+        btnOpenBluetoothSettings.setOnClickListener(v -> openBluetoothPairingSettings());
 
-        // نسخ احتياطي SQLite إلى zip وإرساله لـ Gmail
-        btnBackupEmail.setOnClickListener(v -> backupDatabaseToEmail());
+        // البحث عن الطابعات المقترنة
+        btnFindPairedPrinters.setOnClickListener(v -> findPairedPrinters());
+
+        // تفعيل أو تعطيل النسخ السحابي التلقائي 3 مرات في اليوم (كل 8 ساعات)
+        if (btnCloudAuto3xDaily != null) {
+            btnCloudAuto3xDaily.setOnClickListener(v -> {
+                boolean currently3x = "three_times_daily".equals(prefs.getString("cloud_backup_frequency", "daily"));
+                String nextFreq = currently3x ? "daily" : "three_times_daily";
+                prefs.edit()
+                        .putString("cloud_backup_frequency", nextFreq)
+                        .putBoolean("cloud_auto_3x_daily", !currently3x)
+                        .putLong("cloud_backup_interval_ms", currently3x ? (24L * 60L * 60L * 1000L) : (8L * 60L * 60L * 1000L))
+                        .apply();
+                refreshCloudScheduleUi();
+                Toast.makeText(
+                        this,
+                        !currently3x
+                                ? "تم تفعيل النسخ السحابي التلقائي 3 مرات في اليوم (كل 8 ساعات)"
+                                : "تم التحويل إلى النسخ السحابي اليومي",
+                        Toast.LENGTH_LONG
+                ).show();
+            });
+        }
+
+        // تحديث النسخة المحلية اليومية (بدون تكرار) ومشاركتها
+        btnBackupEmail.setOnClickListener(v -> {
+            dailyLocalBackupManager.ensureTodayBackup(activeStoreId, "manual");
+            Toast.makeText(this, "تم تحديث نسخة اليوم بدون تكرار في مجلد بقالتي برو", Toast.LENGTH_SHORT).show();
+            backupDatabaseToEmail();
+        });
+
+        // استرجاع جميع النسخ المحلية بدون تكرار
+        if (btnRestoreAllLocalBackups != null) {
+            btnRestoreAllLocalBackups.setOnClickListener(v -> {
+                try {
+                    DailyLocalBackupManager.RestoreResult res = dailyLocalBackupManager.restoreAllLocalBackups();
+                    Toast.makeText(this, "تم استرجاع " + res.filesCount + " ملف محلي بنجاح بدون تكرار (" + res.totalRowsRestored + " سجل)", Toast.LENGTH_LONG).show();
+                } catch (Exception ex) {
+                    Toast.makeText(this, ex.getMessage() != null ? ex.getMessage() : "تعذر استرجاع النسخ المحلية", Toast.LENGTH_LONG).show();
+                }
+            });
+        }
 
         // استرجاع من البريد
         btnRestoreBackup.setOnClickListener(v -> {
@@ -2153,6 +2258,121 @@ public class SettingsActivity extends AppCompatActivity {
             intent.putExtra("sms_body", "طلب تجديد اشتراك تطبيق إدارة البقالة");
             startActivity(intent);
         });
+    }
+
+    private void refreshCloudScheduleUi() {
+        boolean is3x = "three_times_daily".equals(prefs.getString("cloud_backup_frequency", "daily"));
+        if (tvCloudBackupScheduleStatus != null) {
+            tvCloudBackupScheduleStatus.setText(
+                    is3x
+                            ? "النسخ السحابي التلقائي: مفعل 3 مرات في اليوم (كل 8 ساعات)"
+                            : "النسخ السحابي التلقائي: يومي (كل 24 ساعة)"
+            );
+        }
+        if (btnCloudAuto3xDaily != null) {
+            btnCloudAuto3xDaily.setText(
+                    is3x
+                            ? "النسخ السحابي 3 مرات/يوم مفعل ✓ (إلغاء)"
+                            : "تفعيل النسخ السحابي التلقائي (3 مرات/يوم - كل 8 ساعات)"
+            );
+        }
+    }
+
+    private void refreshPrinterLabel() {
+        String printerName = prefs.getString("thermal_printer", "");
+        String printerAddr = prefs.getString("thermal_printer_address", "");
+        if (tvConnectedPrinter != null) {
+            if (!printerName.isEmpty()) {
+                tvConnectedPrinter.setText("الطابعة الحالية: " + printerName + (printerAddr.isEmpty() ? "" : " (" + printerAddr + ")"));
+            } else {
+                tvConnectedPrinter.setText("الطابعة الحالية: غير مربوط");
+            }
+        }
+    }
+
+    private void openBluetoothPairingSettings() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+            Toast.makeText(this, "اقترن بالطابعة من إعدادات البلوتوث ثم ارجع واضغط البحث عن الطابعات المقترنة", Toast.LENGTH_LONG).show();
+        } catch (Exception ex) {
+            Toast.makeText(this, "تعذر فتح إعدادات البلوتوث على هذا الجهاز", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private BluetoothAdapter resolveBluetoothAdapter() {
+        BluetoothManager manager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+        if (manager != null && manager.getAdapter() != null) {
+            return manager.getAdapter();
+        }
+        return BluetoothAdapter.getDefaultAdapter();
+    }
+
+    @SuppressLint("MissingPermission")
+    private void findPairedPrinters() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT)
+                        != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(
+                    this,
+                    new String[]{Manifest.permission.BLUETOOTH_CONNECT},
+                    REQUEST_BLUETOOTH_CONNECT
+            );
+            return;
+        }
+
+        BluetoothAdapter adapter = resolveBluetoothAdapter();
+        if (adapter == null) {
+            Toast.makeText(this, "هذا الجهاز لا يدعم البلوتوث", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!adapter.isEnabled()) {
+            Toast.makeText(this, "البلوتوث مغلق. فعّل البلوتوث ثم أعد البحث.", Toast.LENGTH_LONG).show();
+            openBluetoothPairingSettings();
+            return;
+        }
+
+        Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+        if (bonded == null || bonded.isEmpty()) {
+            Toast.makeText(this, "لا توجد أجهزة مقترنة. اقترن بالطابعة أولاً من إعدادات البلوتوث.", Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        final List<BluetoothDevice> deviceList = new ArrayList<>(bonded);
+        String[] labels = new String[deviceList.size()];
+        for (int i = 0; i < deviceList.size(); i++) {
+            BluetoothDevice dev = deviceList.get(i);
+            String dName = dev.getName() != null ? dev.getName() : "جهاز بلوتوث";
+            labels[i] = dName + "\\n" + dev.getAddress();
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("اختر الطابعة الحرارية المقترنة")
+                .setItems(labels, (dialog, which) -> {
+                    BluetoothDevice chosen = deviceList.get(which);
+                    String chosenName = chosen.getName() != null ? chosen.getName() : chosen.getAddress();
+                    prefs.edit()
+                            .putString("thermal_printer", chosenName)
+                            .putString("thermal_printer_address", chosen.getAddress())
+                            .apply();
+                    refreshPrinterLabel();
+                    Toast.makeText(this, "تم ربط الطابعة: " + chosenName, Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("إلغاء", null)
+                .show();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_BLUETOOTH_CONNECT) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                findPairedPrinters();
+            } else {
+                Toast.makeText(this, "يرجى منح صلاحية البلوتوث للبحث عن الطابعات المقترنة", Toast.LENGTH_LONG).show();
+            }
+        }
     }
 
     private void authenticateBiometric() {
@@ -2180,29 +2400,6 @@ public class SettingsActivity extends AppCompatActivity {
                 .build();
 
         biometricPrompt.authenticate(promptInfo);
-    }
-
-    private void showChangePinDialog() {
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle("تغيير رمز الأمان (PIN)");
-
-        final EditText etNewPin = new EditText(this);
-        etNewPin.setHint("أدخل 4 أرقام جديدة");
-        etNewPin.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        builder.setView(etNewPin);
-
-        builder.setPositiveButton("حفظ", (dialog, which) -> {
-            String newPin = etNewPin.getText().toString().trim();
-            if (newPin.length() >= 4) {
-                int storeId = prefs.getInt("store_id", 1);
-                dbHelper.getWritableDatabase().execSQL(
-                        "UPDATE " + DatabaseHelper.TABLE_USERS + " SET pin_code = ? WHERE id = ?",
-                        new Object[]{newPin, storeId});
-                Toast.makeText(this, "تم حفظ الرمز السري الجديد", Toast.LENGTH_SHORT).show();
-            }
-        });
-        builder.setNegativeButton("إلغاء", null);
-        builder.show();
     }
 
     private void backupDatabaseToEmail() {
@@ -2239,8 +2436,7 @@ public class SettingsActivity extends AppCompatActivity {
             Toast.makeText(this, "حدث خطأ أثناء ضغط قاعدة البيانات: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
-}
-`,
+}`,
   },
 
   // 12. OwnerActivity.java
@@ -3142,6 +3338,10 @@ public class OwnerActivity extends AppCompatActivity {
 
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
 

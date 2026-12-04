@@ -33,7 +33,7 @@ import {
 import { db } from '../../../db/sqlite-simulation.ts';
 import { Product, Customer, CartItem, SaleItem, ParkedSale } from '../../../types/index.ts';
 import { calculateSaleRemaining, calculateDiscountedTotal, checkCreditLimitWarning, formatCurrency } from '../../../utils/pureLogic.ts';
-import { scanCooldownCheck } from '../../../utils/appRules.ts';
+import { normalizeBarcode, scanCooldownCheck } from '../../../utils/appRules.ts';
 import {
   playScanAlertBeep,
   playScanBeep,
@@ -50,10 +50,20 @@ import { useTheme } from '../../../context/ThemeContext.tsx';
 interface PosScreenProps {
   storeId: number;
   isSuspended: boolean;
+  isActive?: boolean;
   onNavigate: (screen: string, params?: Record<string, unknown>) => void;
+  onBack?: () => void;
+  onCartCountChange?: (count: number) => void;
 }
 
-export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNavigate }) => {
+export const PosScreen: React.FC<PosScreenProps> = ({
+  storeId,
+  isSuspended,
+  isActive = true,
+  onNavigate,
+  onBack,
+  onCartCountChange,
+}) => {
   const { isDarkMode, theme } = useTheme();
   const restriction = db.getStoreRestriction(storeId);
   const isRestricted = isSuspended || restriction.restricted;
@@ -72,6 +82,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const sessionRef = useRef<BarcodeScannerSession | null>(null);
   const startingCameraRef = useRef(false);
+  const cameraAttemptRef = useRef(0);
   const lastScanRef = useRef<{ code: string | null; at: number }>({ code: null, at: 0 });
   const [scannerExpanded, setScannerExpanded] = useState(true);
   const [scannerPaused, setScannerPaused] = useState(false);
@@ -79,6 +90,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [torchOn, setTorchOn] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
+  const soundOnRef = useRef(soundOn);
   const [lastScannedLabel, setLastScannedLabel] = useState<string | null>(null);
   const [scanCount, setScanCount] = useState(0);
 
@@ -107,6 +119,24 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
 
+  const hasBlockingModalOpen =
+    !isActive ||
+    isScannerOpen ||
+    Boolean(unregisteredBarcode) ||
+    isFreeInvoiceOpen ||
+    isParkedModalOpen ||
+    showQuickManager ||
+    Boolean(completedSaleData);
+  const hasBlockingModalRef = useRef(hasBlockingModalOpen);
+
+  useEffect(() => {
+    soundOnRef.current = soundOn;
+  }, [soundOn]);
+
+  useEffect(() => {
+    hasBlockingModalRef.current = hasBlockingModalOpen;
+  }, [hasBlockingModalOpen]);
+
   // AutoComplete lists
   const [productSuggestions, setProductSuggestions] = useState<Product[]>([]);
   const [customerSuggestions, setCustomerSuggestions] = useState<Customer[]>([]);
@@ -120,6 +150,23 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
     loadParked();
     setQuickProducts(db.getQuickProducts(storeId));
   }, [storeId]);
+
+  useEffect(() => {
+    onCartCountChange?.(cart.length);
+  }, [cart.length, onCartCountChange]);
+
+  useEffect(() => {
+    if (!isActive) return;
+    loadParked();
+    setQuickProducts(db.getQuickProducts(storeId));
+    const latestMap = new Map(db.getProducts(storeId).map((p) => [p.id, p]));
+    setCart((prev) =>
+      prev.map((item) => {
+        const fresh = latestMap.get(item.product.id);
+        return fresh ? { ...item, product: fresh } : item;
+      })
+    );
+  }, [isActive, storeId]);
 
   const loadParked = () => {
     setParkedSales(db.getParkedSales(storeId));
@@ -142,6 +189,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
   }, [customerQuery, storeId]);
 
   const stopEmbeddedCamera = useCallback(() => {
+    cameraAttemptRef.current += 1;
     sessionRef.current?.stop();
     sessionRef.current = null;
     startingCameraRef.current = false;
@@ -219,8 +267,11 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
 
   const processBarcodeDetection = useCallback(
     (rawBarcode: string, ignoreCooldown = false) => {
-      const code = rawBarcode.trim();
+      const code = normalizeBarcode(rawBarcode);
       if (!code) return;
+      if (!ignoreCooldown && hasBlockingModalRef.current) {
+        return;
+      }
       const now = Date.now();
       if (
         !ignoreCooldown &&
@@ -232,26 +283,41 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
 
       const prod = db.getProductByBarcode(storeId, code);
       if (prod) {
-        playScanBeep(soundOn);
+        playScanBeep(soundOnRef.current);
         setUnregisteredBarcode(null);
         setScanCount((c) => c + 1);
-        setLastScannedLabel(`${prod.name} (${code})`);
+        setLastScannedLabel(`${prod.name} (${prod.barcode || code})`);
         addProductDirectly(prod, 1);
-        setKeypadProduct(prod);
+        if (prod.quantity > 0) {
+          setKeypadProduct(prod);
+        }
       } else {
-        playScanAlertBeep(soundOn);
+        playScanAlertBeep(soundOnRef.current);
         setUnregisteredBarcode(code);
         showToast(`باركود غير مسجل: ${code}`);
       }
     },
-    [storeId, soundOn, addProductDirectly, showToast],
+    [storeId, addProductDirectly, showToast],
   );
 
+  const processBarcodeDetectionRef = useRef(processBarcodeDetection);
+  useEffect(() => {
+    processBarcodeDetectionRef.current = processBarcodeDetection;
+  }, [processBarcodeDetection]);
+
   const startEmbeddedCamera = useCallback(async () => {
-    if (startingCameraRef.current || sessionRef.current || !videoRef.current || scannerPaused || !scannerExpanded) {
+    if (
+      startingCameraRef.current ||
+      sessionRef.current ||
+      !videoRef.current ||
+      scannerPaused ||
+      !scannerExpanded ||
+      hasBlockingModalRef.current
+    ) {
       return;
     }
     startingCameraRef.current = true;
+    const myAttempt = ++cameraAttemptRef.current;
     setCameraError(null);
     try {
       const session = await startUnifiedBarcodeScanner({
@@ -259,29 +325,42 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
         continuous: true,
         scanIntervalMs: 185,
         onReady: () => {
-          setCameraActive(true);
-          setCameraError(null);
+          if (myAttempt === cameraAttemptRef.current && !hasBlockingModalRef.current) {
+            setCameraActive(true);
+            setCameraError(null);
+          }
         },
         onCameraError: (arabicMsg) => {
-          setCameraError(arabicMsg);
-          setCameraActive(false);
+          if (myAttempt === cameraAttemptRef.current) {
+            setCameraError(arabicMsg);
+            setCameraActive(false);
+          }
         },
         onDetected: (code) => {
-          processBarcodeDetection(code, false);
+          processBarcodeDetectionRef.current(code, false);
         },
       });
+
+      if (myAttempt !== cameraAttemptRef.current || hasBlockingModalRef.current || scannerPaused || !scannerExpanded) {
+        session.stop();
+        return;
+      }
       sessionRef.current = session;
     } catch (error) {
-      setCameraError(error instanceof Error ? error.message : 'تعذر تشغيل الكاميرا');
-      setCameraActive(false);
+      if (myAttempt === cameraAttemptRef.current) {
+        setCameraError(error instanceof Error ? error.message : 'تعذر تشغيل الكاميرا');
+        setCameraActive(false);
+      }
     } finally {
-      startingCameraRef.current = false;
+      if (myAttempt === cameraAttemptRef.current) {
+        startingCameraRef.current = false;
+      }
     }
-  }, [scannerPaused, scannerExpanded, processBarcodeDetection]);
+  }, [scannerPaused, scannerExpanded]);
 
   useEffect(() => {
     const prefs = db.getSharedPreferences();
-    if (prefs.barcode_source !== 'external' && scannerExpanded && !scannerPaused) {
+    if (prefs.barcode_source !== 'external' && scannerExpanded && !scannerPaused && !hasBlockingModalOpen) {
       void startEmbeddedCamera();
     } else {
       stopEmbeddedCamera();
@@ -294,7 +373,8 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
         document.visibilityState === 'visible' &&
         db.getSharedPreferences().barcode_source !== 'external' &&
         scannerExpanded &&
-        !scannerPaused
+        !scannerPaused &&
+        !hasBlockingModalRef.current
       ) {
         void startEmbeddedCamera();
       }
@@ -305,7 +385,46 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
       document.removeEventListener('visibilitychange', onVisibility);
       stopEmbeddedCamera();
     };
-  }, [scannerExpanded, scannerPaused, startEmbeddedCamera, stopEmbeddedCamera]);
+  }, [scannerExpanded, scannerPaused, hasBlockingModalOpen, startEmbeddedCamera, stopEmbeddedCamera]);
+
+  // Global keyboard-wedge listener for USB / Bluetooth external barcode scanners
+  useEffect(() => {
+    let buffer = '';
+    let lastKeyAt = 0;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (hasBlockingModalRef.current || e.ctrlKey || e.altKey || e.metaKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+
+      const now = Date.now();
+      if (now - lastKeyAt > 90) {
+        buffer = '';
+      }
+
+      if (e.key === 'Enter') {
+        const clean = normalizeBarcode(buffer);
+        buffer = '';
+        lastKeyAt = 0;
+        if (clean.length >= 3) {
+          e.preventDefault();
+          processBarcodeDetectionRef.current(clean, true);
+        }
+        return;
+      }
+
+      if (e.key.length === 1) {
+        buffer += e.key;
+        lastKeyAt = now;
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const handleTogglePause = () => {
     if (scannerPaused) {
@@ -328,8 +447,9 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
 
   const handleQuickBarcodeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!quickBarcodeInput.trim()) return;
-    processBarcodeDetection(quickBarcodeInput, true);
+    const code = normalizeBarcode(quickBarcodeInput);
+    if (!code) return;
+    processBarcodeDetection(code, true);
     setQuickBarcodeInput('');
   };
 
@@ -536,12 +656,17 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
       <div className="bg-[#0B3D2E] text-white p-2.5 flex items-center justify-between gap-1.5 shadow-md">
         <div className="flex items-center gap-1.5 min-w-0">
           <button
+            type="button"
             onClick={() => {
               stopEmbeddedCamera();
-              onNavigate('dashboard');
+              if (onBack) {
+                onBack();
+              } else {
+                onNavigate('dashboard');
+              }
             }}
             className="p-1 hover:bg-white/10 rounded-full shrink-0"
-            title="رجوع للرئيسية"
+            title="رجوع"
           >
             <ArrowRight className="w-5 h-5" />
           </button>
@@ -552,7 +677,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
           <button
             type="button"
             disabled={isRestricted}
-            onClick={() => setIsFreeInvoiceOpen(true)}
+            onClick={() => {
+              stopEmbeddedCamera();
+              setIsFreeInvoiceOpen(true);
+            }}
             className="bg-emerald-900/80 hover:bg-emerald-800 disabled:opacity-40 text-emerald-100 px-2 py-1.5 rounded-xl flex items-center gap-1 text-[11px] font-bold border border-emerald-700"
             title="إضافة فاتورة حرة مستقلة"
           >
@@ -562,7 +690,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
 
           <button
             type="button"
-            onClick={() => setIsParkedModalOpen(true)}
+            onClick={() => {
+              stopEmbeddedCamera();
+              setIsParkedModalOpen(true);
+            }}
             className="relative bg-white/10 hover:bg-white/20 text-[#C9A961] px-2 py-1.5 rounded-xl flex items-center gap-1 text-[11px] font-bold transition"
             title="الفواتير المعلقة"
           >
@@ -577,7 +708,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
 
           <button
             type="button"
-            onClick={() => setIsScannerOpen(true)}
+            onClick={() => {
+              stopEmbeddedCamera();
+              setIsScannerOpen(true);
+            }}
             className="bg-[#C9A961] hover:bg-[#e0be75] text-[#0B3D2E] px-2 py-1.5 rounded-xl flex items-center gap-1 shadow-sm font-bold text-[11px] transition"
             title="فتح نافذة المسح المكبرة أو التصوير"
           >
@@ -697,15 +831,16 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
               <input
                 type="text"
                 inputMode="text"
+                dir="ltr"
                 value={quickBarcodeInput}
                 onChange={(e) => setQuickBarcodeInput(e.target.value)}
                 placeholder="إدخال / قراءة باركود سريع (Enter للإضافة أو التحقق)..."
                 aria-label="إدخال باركود سريع"
-                className={`flex-1 rounded-xl px-2.5 py-1.5 text-[11px] font-mono border ${theme.inputBg} ${theme.textPrimary}`}
+                className={`flex-1 rounded-xl px-2.5 py-1.5 text-[11px] font-mono text-left border ${theme.inputBg} ${theme.textPrimary}`}
               />
               <button
                 type="submit"
-                disabled={!quickBarcodeInput.trim()}
+                disabled={!normalizeBarcode(quickBarcodeInput)}
                 className="bg-[#0B3D2E] text-white px-3 py-1.5 rounded-xl text-[11px] font-bold disabled:opacity-40"
               >
                 مسح
@@ -723,7 +858,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
             key={p.id}
             onClick={() => {
               addProductDirectly(p, 1);
-              setKeypadProduct(p);
+              if (p.quantity > 0) setKeypadProduct(p);
             }}
             className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-bold border bg-white border-emerald-200 text-[#0B3D2E]"
           >
@@ -731,7 +866,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
           </button>
         ))}
         <button
-          onClick={() => setShowQuickManager(true)}
+          onClick={() => {
+            stopEmbeddedCamera();
+            setShowQuickManager(true);
+          }}
           className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-bold border bg-[#0B3D2E] text-[#C9A961]"
         >
           إدارة الأصناف السريعة
@@ -744,9 +882,27 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
           <div className="relative flex items-center">
             <input
               type="text"
-              placeholder="ابحث بالاسم أو الباركود (حرفين فأكثر)..."
+              placeholder="ابحث بالاسم أو الباركود (حرفين فأكثر أو Enter للمسح)..."
               value={productQuery}
               onChange={(e) => setProductQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter') return;
+                const clean = normalizeBarcode(productQuery);
+                if (!clean) return;
+                e.preventDefault();
+                const exact = db.getProductByBarcode(storeId, clean);
+                if (exact) {
+                  setProductQuery('');
+                  setProductSuggestions([]);
+                  processBarcodeDetection(exact.barcode || clean, true);
+                } else if (productSuggestions.length === 1) {
+                  handleSelectProduct(productSuggestions[0]);
+                } else if (/^[A-Za-z0-9\-_]{3,}$/.test(clean)) {
+                  setProductQuery('');
+                  setProductSuggestions([]);
+                  processBarcodeDetection(clean, true);
+                }
+              }}
               className={`w-full rounded-xl px-3 py-1.5 text-xs focus:outline-none border ${theme.inputBg}`}
             />
             <Search className="w-4 h-4 text-gray-400 absolute left-3" />
@@ -1026,7 +1182,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
       {/* Unregistered Barcode Dialog */}
       {unregisteredBarcode && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border-2 border-[#C9A961] text-center space-y-3`}>
+          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border-2 border-[#C9A961] text-center space-y-3 max-h-[90vh] overflow-y-auto`}>
             <div className="w-12 h-12 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
               <AlertTriangle className="w-6 h-6" />
             </div>
@@ -1064,7 +1220,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
 
       {showQuickManager && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
-          <div className="bg-white rounded-2xl w-full max-w-sm p-4 space-y-3 text-gray-900">
+          <div className="bg-white rounded-2xl w-full max-w-sm p-4 space-y-3 text-gray-900 max-h-[90vh] overflow-y-auto">
             <h3 className="font-bold text-[#0B3D2E]">حدد أصنافك السريعة</h3>
             <p className="text-xs text-gray-500">اضغط الصنف لإضافته أو إزالته من شريط البيع.</p>
             <div className="max-h-72 overflow-auto space-y-1">
@@ -1091,7 +1247,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
       {/* Parked Sales Modal */}
       {isParkedModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs">
-          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-sm p-5 shadow-2xl border border-[#C9A961] space-y-3">
+          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-sm p-5 shadow-2xl border border-[#C9A961] space-y-3 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-sm text-[#0B3D2E] flex items-center gap-1.5">
                 <PauseCircle className="w-4 h-4 text-amber-600" />
@@ -1141,7 +1297,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
       {/* Post-Sale Completion Modal */}
       {completedSaleData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs">
-          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-xs p-5 shadow-2xl border-2 border-emerald-700 text-center space-y-3">
+          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-xs p-5 shadow-2xl border-2 border-emerald-700 text-center space-y-3 max-h-[90vh] overflow-y-auto">
             <div className="w-12 h-12 rounded-full bg-emerald-100 text-[#0B3D2E] flex items-center justify-center mx-auto">
               <CheckCircle2 className="w-7 h-7 text-[#0B3D2E]" />
             </div>

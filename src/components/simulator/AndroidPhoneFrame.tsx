@@ -58,7 +58,7 @@ export const AndroidPhoneFrame: React.FC<AndroidPhoneFrameProps> = ({
         </div>
 
         {/* Main Content Area */}
-        <div className="flex-1 w-full overflow-y-auto flex flex-col relative" id="android-screen-viewport">
+        <div className="flex-1 w-full min-h-0 overflow-hidden flex flex-col relative" id="android-screen-viewport">
           {children}
         </div>
 

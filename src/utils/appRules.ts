@@ -6,7 +6,7 @@
 import type { Product, User } from '../types/index.ts';
 import { checkItemExpiryStatus, formatCurrency } from './pureLogic.ts';
 
-export const APP_VERSION = '1.4.6';
+export const APP_VERSION = '1.0.0';
 export const OWNER_SUPPORT_PHONE = '+967778228995';
 export const OWNER_SUPPORT_WHATSAPP_DIGITS = '967778228995';
 export const OFFICIAL_APK_DOWNLOAD_URL =
@@ -279,6 +279,37 @@ export function calculatePiecePurchaseBreakdown(
 }
 
 /**
+ * Normalizes scanned or manually entered barcodes:
+ * - Converts Arabic-Indic (٠-٩) and Extended Arabic-Indic/Persian (۰-۹) digits to ASCII 0-9
+ * - Strips whitespace, control characters, and invisible bidi/zero-width markers
+ */
+export function normalizeBarcode(raw: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[\s\u200B-\u200F\u202A-\u202E\uFEFF]+/g, '')
+    .trim();
+}
+
+/**
+ * Compares two barcodes accounting for normalization, case-insensitivity on alphanumeric
+ * codes (CODE-128/CODE-39), and UPC-A (12-digit) <-> EAN-13 (leading '0' + 12-digit) equivalence.
+ */
+export function areBarcodesEquivalent(a: string, b: string): boolean {
+  const na = normalizeBarcode(a);
+  const nb = normalizeBarcode(b);
+  if (!na || !nb) return false;
+  if (na.toLowerCase() === nb.toLowerCase()) return true;
+  if (/^\d{12,13}$/.test(na) && /^\d{12,13}$/.test(nb)) {
+    const eanA = na.length === 12 ? `0${na}` : na;
+    const eanB = nb.length === 12 ? `0${nb}` : nb;
+    return eanA === eanB;
+  }
+  return false;
+}
+
+/**
  * Cooldown guard for continuous POS barcode scanning: prevents unintentional duplicate reads
  * while a barcode remains inside the camera frame, while letting distinct barcodes scan immediately.
  */
@@ -289,9 +320,9 @@ export function scanCooldownCheck(
   now: number,
   cooldownMs = 1500,
 ): boolean {
-  const cleanNext = nextCode.trim();
+  const cleanNext = normalizeBarcode(nextCode);
   if (!cleanNext) return false;
-  if (!lastCode || lastCode !== cleanNext) return true;
+  if (!lastCode || !areBarcodesEquivalent(lastCode, cleanNext)) return true;
   return now - lastScannedAt >= cooldownMs;
 }
 

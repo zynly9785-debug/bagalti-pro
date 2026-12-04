@@ -1,108 +1,321 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/background_ivory"
-    android:gravity="center"
-    android:layoutDirection="rtl"
-    android:orientation="vertical"
-    android:padding="24dp">
+    android:background="#DCE8FC"
+    android:fillViewport="true"
+    android:layoutDirection="rtl">
 
-    <!-- الشعار (مع دعم 10 نقرات متتالية للدخول السري) -->
-    <ImageView
-        android:id="@+id/imgLogo"
-        android:layout_width="100dp"
-        android:layout_height="100dp"
-        android:layout_marginBottom="16dp"
-        android:contentDescription="شعار البقالة"
-        android:src="@drawable/ic_grocery_store"
-        app:tint="@color/primary_emerald" />
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="نظام إدارة البقالة الذكي"
-        android:textColor="@color/primary_emerald"
-        android:textSize="22sp"
-        android:textStyle="bold" />
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="32dp"
-        android:text="سجل الدخول لإدارة نقاط البيع والمخزون"
-        android:textColor="@color/text_muted"
-        android:textSize="14sp" />
-
-    <com.google.android.material.card.MaterialCardView
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        app:cardBackgroundColor="@color/card_background"
-        app:cardCornerRadius="16dp"
-        app:cardElevation="4dp"
-        app:strokeColor="@color/border_light"
-        app:strokeWidth="1dp">
+        android:orientation="vertical">
 
+        <!-- Hero artwork banner with invisible 10-tap owner door over center emblem -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="210dp"
+            android:background="#062364">
+
+            <ImageView
+                android:id="@+id/imgHeroBanner"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="شعار بقالتي برو"
+                android:scaleType="centerCrop"
+                android:src="@drawable/login_hero_banner" />
+
+            <View
+                android:id="@+id/imgLogo"
+                android:layout_width="110dp"
+                android:layout_height="96dp"
+                android:layout_gravity="top|center_horizontal"
+                android:layout_marginTop="4dp"
+                android:background="@android:color/transparent"
+                android:clickable="true"
+                android:focusable="true" />
+        </FrameLayout>
+
+        <!-- Frosted glass login card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginHorizontal="12dp"
+            android:layout_marginTop="-10dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_login_card"
+            android:elevation="6dp"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <!-- Phone label -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="4dp"
+                android:drawablePadding="6dp"
+                android:text="رقم الهاتف:"
+                android:textColor="#0B2A6B"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <!-- Phone pill input -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginBottom="10dp"
+                android:background="@drawable/bg_pill_input"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="14dp">
+
+                <EditText
+                    android:id="@+id/etPhone"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@android:color/transparent"
+                    android:gravity="end|center_vertical"
+                    android:hint="أدخل رقم هاتفك..."
+                    android:inputType="phone"
+                    android:textColor="#0B2A6B"
+                    android:textColorHint="#94A3B8"
+                    android:textSize="13sp" />
+
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:layout_marginStart="8dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_phone"
+                    android:tint="#0D3E99" />
+            </LinearLayout>
+
+            <!-- Password label -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="4dp"
+                android:text="كلمة المرور:"
+                android:textColor="#0B2A6B"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <!-- Password pill input with visibility toggle -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/bg_pill_input"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="14dp">
+
+                <ImageButton
+                    android:id="@+id/btnTogglePassword"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="إظهار أو إخفاء كلمة المرور"
+                    android:src="@android:drawable/ic_menu_view"
+                    android:tint="#0D3E99" />
+
+                <EditText
+                    android:id="@+id/etPassword"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@android:color/transparent"
+                    android:gravity="end|center_vertical"
+                    android:hint="أدخل كلمة المرور..."
+                    android:inputType="textPassword"
+                    android:textColor="#0B2A6B"
+                    android:textColorHint="#94A3B8"
+                    android:textSize="13sp" />
+
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:layout_marginStart="8dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_lock"
+                    android:tint="#0D3E99" />
+            </LinearLayout>
+
+            <!-- Glossy blue login CTA -->
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnLogin"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginBottom="10dp"
+                android:background="@drawable/bg_pill_blue"
+                android:text="دخول"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <!-- Mint green biometric login CTA -->
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnBiometricLogin"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginBottom="10dp"
+                android:background="@drawable/bg_pill_green"
+                android:text="الدخول ببصمة الهاتف"
+                android:textAllCaps="false"
+                android:textColor="#115E24"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <!-- Forgot password & register links -->
+            <TextView
+                android:id="@+id/tvForgotPassword"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingVertical="4dp"
+                android:text="نسيت كلمة المرور؟ تواصل مع الإدارة"
+                android:textColor="#0B2A6B"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvRegister"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingVertical="4dp"
+                android:text="ليس لديك حساب؟ إنشاء حساب بقالة جديد"
+                android:textColor="#0D53C9"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <!-- 4-feature strip -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_feature_strip"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:paddingHorizontal="6dp"
+                android:paddingVertical="10dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="يعمل بدون\nإنترنت"
+                    android:textColor="#0B2A6B"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+
+                <View
+                    android:layout_width="1dp"
+                    android:layout_height="26dp"
+                    android:background="#B7C9E8" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="بياناتك\nمحمية وآمنة"
+                    android:textColor="#0B2A6B"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+
+                <View
+                    android:layout_width="1dp"
+                    android:layout_height="26dp"
+                    android:background="#B7C9E8" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="سريع وسهل\nالاستخدام"
+                    android:textColor="#0B2A6B"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+
+                <View
+                    android:layout_width="1dp"
+                    android:layout_height="26dp"
+                    android:background="#B7C9E8" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="دعم فني\nومساعدة"
+                    android:textColor="#0B2A6B"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Deep navy curved bottom footer -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_navy_footer"
+            android:gravity="center"
             android:orientation="vertical"
-            android:padding="20dp">
+            android:paddingHorizontal="16dp"
+            android:paddingTop="14dp"
+            android:paddingBottom="14dp">
 
-            <EditText
-                android:id="@+id/etPhone"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:layout_marginBottom="12dp"
-                android:background="@drawable/bg_input_rounded"
-                android:drawableStart="@drawable/ic_phone"
-                android:drawablePadding="12dp"
-                android:hint="رقم الهاتف (مثال: 771234567)"
-                android:inputType="phone"
-                android:paddingHorizontal="16dp"
-                android:textColor="@color/text_dark"
-                android:textSize="15sp" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:text="مع بقالتي برو .. نجاح متجرك بين يديك 💛"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:textStyle="bold" />
 
-            <EditText
-                android:id="@+id/etPassword"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:layout_marginBottom="20dp"
-                android:background="@drawable/bg_input_rounded"
-                android:drawableStart="@drawable/ic_lock"
-                android:drawablePadding="12dp"
-                android:hint="كلمة المرور"
-                android:inputType="textPassword"
-                android:paddingHorizontal="16dp"
-                android:textColor="@color/text_dark"
-                android:textSize="15sp" />
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:orientation="horizontal">
 
-            <Button
-                android:id="@+id/btnLogin"
-                android:layout_width="match_parent"
-                android:layout_height="54dp"
-                android:backgroundTint="@color/primary_emerald"
-                android:text="دخول"
-                android:textColor="@color/white"
-                android:textSize="16sp"
-                android:textStyle="bold"
-                app:cornerRadius="12dp" />
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnContactWhatsapp"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:background="@drawable/bg_pill_gold"
+                    android:paddingHorizontal="16dp"
+                    android:text="+967778228995"
+                    android:textAllCaps="false"
+                    android:textColor="#061D57"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
 
+                <View
+                    android:layout_width="1dp"
+                    android:layout_height="18dp"
+                    android:layout_marginHorizontal="10dp"
+                    android:background="#66FFFFFF" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="للتواصل معنا"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
         </LinearLayout>
-    </com.google.android.material.card.MaterialCardView>
-
-    <TextView
-        android:id="@+id/tvRegister"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="24dp"
-        android:clickable="true"
-        android:focusable="true"
-        android:padding="8dp"
-        android:text="ليس لديك حساب؟ إنشاء حساب بقالة جديد مجاناً"
-        android:textColor="@color/secondary_gold"
-        android:textSize="15sp"
-        android:textStyle="bold" />
-
-</LinearLayout>
+    </LinearLayout>
+</ScrollView>

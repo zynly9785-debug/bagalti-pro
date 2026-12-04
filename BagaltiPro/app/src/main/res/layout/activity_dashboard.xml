@@ -187,16 +187,61 @@
             </GridLayout>
         </ScrollView>
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnExpenses"
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="16dp"
+            android:layout_marginEnd="16dp"
+            android:layout_marginBottom="6dp"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnExpenses"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="المصروفات"
+                android:textColor="@color/white"
+                app:backgroundTint="@color/primary_emerald" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnReturns"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="المرتجعات"
+                android:textColor="@color/white"
+                app:backgroundTint="@color/danger_red" />
+        </LinearLayout>
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
             android:layout_marginEnd="16dp"
             android:layout_marginBottom="8dp"
-            android:text="المصروفات"
-            android:textColor="@color/white"
-            app:backgroundTint="@color/primary_emerald" />
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnNotifications"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="رسائل الإدارة (0)"
+                android:textColor="@color/primary_dark"
+                app:backgroundTint="@color/secondary_gold" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnDrawerShift"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="صندوق الوردية"
+                android:textColor="@color/white"
+                app:backgroundTint="@color/primary_dark" />
+        </LinearLayout>
 
         <com.google.android.material.bottomnavigation.BottomNavigationView
             android:id="@+id/bottomNav"

@@ -13,13 +13,17 @@ import { useTheme } from '../../../context/ThemeContext.tsx';
 interface ReturnsScreenProps {
   storeId: number;
   initialCustomerId?: number;
+  isActive?: boolean;
   onNavigate: (screen: string, params?: Record<string, unknown>) => void;
+  onBack?: () => void;
 }
 
 export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
   storeId,
   initialCustomerId,
+  isActive = true,
   onNavigate,
+  onBack,
 }) => {
   const { theme, isDarkMode } = useTheme();
   const restriction = db.getStoreRestriction(storeId);
@@ -47,8 +51,16 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
   const [creditAmount, setCreditAmount] = useState('');
 
   useEffect(() => {
-    loadData();
-  }, [storeId]);
+    if (isActive) {
+      loadData();
+    }
+  }, [storeId, isActive]);
+
+  useEffect(() => {
+    if (initialCustomerId) {
+      setCreditCustomerId(initialCustomerId);
+    }
+  }, [initialCustomerId]);
 
   const loadData = () => {
     setReturnsList(db.getReturns(storeId));
@@ -145,8 +157,10 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
       <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between shadow-md border-b border-[#C9A961]/30">
         <div className="flex items-center gap-2">
           <button
-            onClick={() => onNavigate('dashboard')}
+            type="button"
+            onClick={() => (onBack ? onBack() : onNavigate('dashboard'))}
             className="p-1 hover:bg-white/10 rounded-full"
+            aria-label="رجوع"
           >
             <ArrowRight className="w-5 h-5" />
           </button>
@@ -232,7 +246,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
       {/* Return From Invoice Modal */}
       {showFromInvoiceModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border ${isDarkMode ? 'border-emerald-800' : 'border-[#C9A961]'} space-y-3`}>
+          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border ${isDarkMode ? 'border-emerald-800' : 'border-[#C9A961]'} space-y-3 max-h-[90vh] overflow-y-auto`}>
             <h3 className={`font-bold text-sm ${theme.textPrimary}`}>مرتجع من فاتورة سابقة</h3>
 
             <form onSubmit={handleExecuteInvoiceReturn} className="space-y-3">
@@ -308,7 +322,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
       {/* Credit Return Modal */}
       {showCreditModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border ${isDarkMode ? 'border-amber-800' : 'border-amber-400'} space-y-3`}>
+          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border ${isDarkMode ? 'border-amber-800' : 'border-amber-400'} space-y-3 max-h-[90vh] overflow-y-auto`}>
             <h3 className={`font-bold text-sm ${theme.textPrimary}`}>مرتجع دائن (خصم من الدين)</h3>
 
             <form onSubmit={handleExecuteCreditReturn} className="space-y-3">

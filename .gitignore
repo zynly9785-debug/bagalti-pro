@@ -6,3 +6,16 @@ coverage/
 *.log
 .env*
 !.env.example
+
+BagaltiPro/build/
+BagaltiPro/.gradle/
+BagaltiPro/app/build/
+BagaltiPro/local.properties
+BagaltiPro_before_gradle_repair/
+BagaltiPro/app/release-key.jks
+*.jks
+*.keystore
+*.p12
+dist-apk/
+.playwright-cli/
+

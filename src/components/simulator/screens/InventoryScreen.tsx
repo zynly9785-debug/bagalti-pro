@@ -14,12 +14,19 @@ import { BarcodeScannerModal } from '../BarcodeScannerModal.tsx';
 
 interface InventoryScreenProps {
   storeId: number;
+  isActive?: boolean;
   onNavigate: (screen: string, params?: Record<string, unknown>) => void;
+  onBack?: () => void;
 }
 
 const CATEGORIES = ['الكل', 'مواد أساسية', 'ألبان وأجبان', 'حبوب وبقوليات', 'زيوت وسمن', 'معلبات', 'مخبوزات', 'مشروبات ومياه'];
 
-export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNavigate }) => {
+export const InventoryScreen: React.FC<InventoryScreenProps> = ({
+  storeId,
+  isActive = true,
+  onNavigate,
+  onBack,
+}) => {
   const { isDarkMode, theme } = useTheme();
   const restriction = db.getStoreRestriction(storeId);
   const isRestricted = restriction.restricted;
@@ -39,8 +46,10 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
   const [editCategory, setEditCategory] = useState('');
 
   useEffect(() => {
-    loadProducts();
-  }, [storeId]);
+    if (isActive) {
+      loadProducts();
+    }
+  }, [storeId, isActive]);
 
   const loadProducts = () => {
     const list = db.getProducts(storeId);
@@ -97,9 +106,10 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
       <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between shadow-md">
         <div className="flex items-center gap-2">
           <button
-            onClick={() => onNavigate('dashboard')}
+            type="button"
+            onClick={() => (onBack ? onBack() : onNavigate('dashboard'))}
             className="p-1 hover:bg-white/10 rounded-full"
-            title="رجوع للرئيسية"
+            title="رجوع"
           >
             <ArrowRight className="w-5 h-5" />
           </button>
@@ -273,7 +283,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
       {/* Edit Dialog */}
       {editingProduct && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-xs p-5 shadow-2xl border border-[#C9A961] space-y-3">
+          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-xs p-5 shadow-2xl border border-[#C9A961] space-y-3 max-h-[90vh] overflow-y-auto">
             <h3 className="font-bold text-sm text-[#0B3D2E]">
               تعديل بيانات: {editingProduct.name}
             </h3>
@@ -341,7 +351,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
       {/* Delete Confirmation Dialog */}
       {deleteCandidate && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-xs p-5 shadow-2xl border border-red-300 text-center space-y-3">
+          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-xs p-5 shadow-2xl border border-red-300 text-center space-y-3 max-h-[90vh] overflow-y-auto">
             <div className="w-10 h-10 rounded-full bg-red-100 text-[#8B2E2E] flex items-center justify-center mx-auto">
               <AlertTriangle className="w-5 h-5" />
             </div>

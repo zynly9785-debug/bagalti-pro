@@ -4,6 +4,7 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import JSZip from 'jszip';
 import { db } from '../db/sqlite-simulation.ts';
+import { runManualDailyBackup, getDailyBackupFileName, DAILY_BACKUP_FOLDER } from '../services/dailyLocalBackup.ts';
 
 const BIOMETRIC_SERVER = 'com.baqalatypro.pos.login';
 export async function isBiometricReady(): Promise<boolean> {
@@ -45,20 +46,12 @@ function fileDateStamp() {
   return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
 }
 export async function createLocalBackup(storeId: number): Promise<string> {
-  const snapshot = db.getRawState();
-  const zip = new JSZip();
-  zip.file('grocery_pos_database.json', JSON.stringify({ app: 'بقالتي برو', version: 1, createdAt: new Date().toISOString(), storeId, data: snapshot }, null, 2));
-  const base64 = await zip.generateAsync({ type: 'base64', compression: 'DEFLATE', compressionOptions: { level: 6 } });
-  const name = `بقالتي برو/نسخة_${fileDateStamp()}.zip`;
+  const payload = await runManualDailyBackup(storeId);
+  const fileName = getDailyBackupFileName(payload.date);
   if (Capacitor.isNativePlatform()) {
-    await Filesystem.writeFile({ path: name, data: base64, directory: Directory.Documents, recursive: true });
-    return `تم حفظ النسخة في مجلد مستندات التطبيق باسم ${name.split('/').pop()}`;
+    return `تم تحديث نسخة اليوم بدون تكرار في مجلد «${DAILY_BACKUP_FOLDER}» باسم ${fileName}`;
   }
-  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a'); a.href = url; a.download = name.split('/').pop()!; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
-  return `تم تنزيل النسخة الاحتياطية باسم ${name.split('/').pop()}`;
+  return `تم تحديث نسخة اليوم (${fileName}) في مجلد «${DAILY_BACKUP_FOLDER}» بدون تكرار`;
 }
 
 export type OfflineShareOutcome = 'shared' | 'copied' | 'downloaded';

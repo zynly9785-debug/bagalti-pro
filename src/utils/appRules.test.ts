@@ -4,12 +4,14 @@ import {
   APP_VERSION,
   OFFICIAL_APK_DOWNLOAD_URL,
   OWNER_SUPPORT_PHONE,
+  areBarcodesEquivalent,
   buildAppShareMessage,
   buildPackageActivationMessage,
   calculatePiecePurchaseBreakdown,
   computeInventoryAudit,
   evaluateCalculatorExpression,
   isStoreRestricted,
+  normalizeBarcode,
   scanCooldownCheck,
   validateFullNameParts,
   validateStructuredFullName,
@@ -97,9 +99,20 @@ test('calculatePiecePurchaseBreakdown calculates unit cost, unit profit, and tot
   assert.equal(calculatePiecePurchaseBreakdown(100, 0, 150).isValid, false);
 });
 
+test('normalizeBarcode & areBarcodesEquivalent handle Arabic/Persian digits, whitespace, and UPC-A/EAN-13', () => {
+  assert.equal(normalizeBarcode('  ٦٢٨١٠٠١٢٣٤٥٦٧ \n\u200F'), '6281001234567');
+  assert.equal(normalizeBarcode('۱۲۳۴-ABC '), '1234-ABC');
+  assert.equal(areBarcodesEquivalent('012345678905', '0012345678905'), true);
+  assert.equal(areBarcodesEquivalent('٦٢٨١٠٠١', '6281001'), true);
+  assert.equal(areBarcodesEquivalent('ab-123', 'AB-123'), true);
+  assert.equal(areBarcodesEquivalent('6281001', '6281002'), false);
+});
+
 test('scanCooldownCheck blocks accidental double-read within cooldown while allowing distinct codes', () => {
   assert.equal(scanCooldownCheck(null, 0, '6281001', 1000), true);
   assert.equal(scanCooldownCheck('6281001', 1000, '6281001', 1500, 1500), false);
+  assert.equal(scanCooldownCheck('6281001', 1000, '٦٢٨١٠٠١', 1500, 1500), false);
+  assert.equal(scanCooldownCheck('012345678905', 1000, '0012345678905', 1500, 1500), false);
   assert.equal(scanCooldownCheck('6281001', 1000, '6281002', 1200, 1500), true);
   assert.equal(scanCooldownCheck('6281001', 1000, '6281001', 2600, 1500), true);
 });
@@ -157,7 +170,7 @@ test('evaluateCalculatorExpression computes standard grocery math accurately', (
 });
 
 test('official APK link, version, and support phone stay intact', () => {
-  assert.equal(APP_VERSION, '1.4.6');
+  assert.equal(APP_VERSION, '1.0.0');
   assert.equal(OWNER_SUPPORT_PHONE, '+967778228995');
   assert.ok(buildAppShareMessage().includes(OFFICIAL_APK_DOWNLOAD_URL));
   assert.ok(buildPackageActivationMessage('باقة سنوية', 365, 25000, 'بقالة النور').includes('باقة سنوية'));

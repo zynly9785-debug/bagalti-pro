@@ -20,6 +20,8 @@ export interface User {
   status: 'active' | 'suspended';
   suspension_reason?: string | null;
   subscription_price?: number;
+  last_active_at?: string;
+  deletion_warned_at?: string | null;
 }
 
 export interface StoreNotification {
@@ -357,7 +359,8 @@ export interface SharedPreferences {
   backup_retain_count?: number;
   sync_auto_enabled?: boolean;
   sync_wifi_only?: boolean;
-  cloud_backup_frequency?: 'manual' | 'daily' | 'weekly' | 'shift_close';
+  cloud_backup_frequency?: 'manual' | 'three_times_daily' | 'daily' | 'weekly' | 'shift_close';
+  last_cloud_snapshot_at?: string;
   auto_lock_minutes?: 1 | 5 | 15 | 30 | 60;
   thermal_printer?: string;
   thermal_printer_address?: string;

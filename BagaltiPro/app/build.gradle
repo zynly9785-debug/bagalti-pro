@@ -1,25 +1,81 @@
-plugins { id 'com.android.application' }
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'com.google.devtools.ksp'
+}
+
+def supabaseUrlProp = (project.findProperty('SUPABASE_URL') ?: System.getenv('SUPABASE_URL') ?: '').toString()
+def supabaseAnonProp = (project.findProperty('SUPABASE_ANON_KEY') ?: System.getenv('SUPABASE_ANON_KEY') ?: '').toString()
+
+def appVersionCode = ((project.findProperty('ANDROID_VERSION_CODE') ?: System.getenv('ANDROID_VERSION_CODE') ?: '100').toString()).toInteger()
+def appVersionName = (project.findProperty('ANDROID_VERSION_NAME') ?: System.getenv('ANDROID_VERSION_NAME') ?: '1.0.0').toString()
+
+def keystorePath = System.getenv('ANDROID_KEYSTORE_PATH') ?: ''
+def keystorePass = System.getenv('ANDROID_KEYSTORE_PASSWORD') ?: ''
+def keyAliasProp = System.getenv('ANDROID_KEY_ALIAS') ?: ''
+def keyPassProp = System.getenv('ANDROID_KEY_PASSWORD') ?: ''
+def requireReleaseSigning = (System.getenv('REQUIRE_RELEASE_SIGNING') ?: 'false').toBoolean()
 
 android {
     namespace 'com.grocery.pos'
     compileSdk 34
+
     defaultConfig {
         applicationId 'com.grocery.pos'
         minSdk 23
         targetSdk 34
-        versionCode 146
-        versionName '1.4.6'
+        versionCode appVersionCode
+        versionName appVersionName
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+
+        buildConfigField 'String', 'SUPABASE_URL', "\"${supabaseUrlProp.replace('"', '\\"')}\""
+        buildConfigField 'String', 'SUPABASE_ANON_KEY', "\"${supabaseAnonProp.replace('"', '\\"')}\""
     }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    signingConfigs {
+        release {
+            if (keystorePath && file(keystorePath).exists()) {
+                storeFile file(keystorePath)
+                storePassword keystorePass
+                keyAlias keyAliasProp
+                keyPassword keyPassProp
+            }
+        }
+    }
+
     buildTypes {
-        release { minifyEnabled false; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro' }
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (keystorePath && file(keystorePath).exists()) {
+                signingConfig signingConfigs.release
+            } else if (requireReleaseSigning) {
+                throw new GradleException('Release keystore missing: configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD.')
+            } else {
+                signingConfig signingConfigs.debug
+            }
+        }
     }
-    compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    kotlinOptions {
+        jvmTarget = '1.8'
+    }
 }
 
 dependencies {
+    implementation 'androidx.core:core-ktx:1.12.0'
     implementation 'androidx.appcompat:appcompat:1.6.1'
-    implementation 'com.google.android.material:material:1.6.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.7.0'
+    implementation 'com.google.android.material:material:1.11.0'
     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
     implementation 'androidx.recyclerview:recyclerview:1.3.2'
     implementation 'androidx.cardview:cardview:1.0.0'
@@ -27,4 +83,16 @@ dependencies {
     implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
     implementation 'com.google.zxing:core:3.5.2'
     implementation 'androidx.biometric:biometric:1.1.0'
+
+    // Room components (SQLite Offline-First)
+    implementation "androidx.room:room-runtime:2.6.1"
+    implementation "androidx.room:room-ktx:2.6.1"
+    ksp "androidx.room:room-compiler:2.6.1"
+
+    // Kotlin Coroutines
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3"
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3"
+
+    // Unit testing
+    testImplementation 'junit:junit:4.13.2'
 }

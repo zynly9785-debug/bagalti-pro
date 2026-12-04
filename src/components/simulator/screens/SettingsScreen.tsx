@@ -1,5 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Capacitor } from '@capacitor/core';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Store,
@@ -25,8 +24,15 @@ import {
   LogOut,
   AlertTriangle,
   RefreshCw,
+  Bluetooth,
+  Search,
+  Trash2,
+  Plus,
+  BookOpen,
+  FolderCheck,
+  RotateCcw,
+  Clock,
 } from 'lucide-react';
-import JSZip from 'jszip';
 import { db } from '../../../db/sqlite-simulation.ts';
 import { getSubscriptionStatus, formatCurrency } from '../../../utils/pureLogic.ts';
 import {
@@ -63,10 +69,33 @@ import {
 import { supabase } from '../../../supabaseClient.ts';
 import {
   connectBluetoothPrinter,
+  disconnectBluetoothPrinter,
+  getBluetoothDiagnostics,
   listPairedBluetoothPrinters,
+  normalizeBluetoothAddress,
   openBluetoothSettings,
+  printReceiptOverBluetooth,
+  removeSavedBluetoothPrinterRecord,
+  saveBluetoothPrinterRecord,
   type PairedBluetoothDevice,
 } from '../../../services/bluetoothPrinter.ts';
+import { QuickUserGuideModal } from '../QuickUserGuideModal.tsx';
+import {
+  downloadDailyBackupJson,
+  getDailyBackupStatus,
+  refreshDailyBackupFilesList,
+  restoreAllLocalDailyBackups,
+  restoreFromSelectedBackupFiles,
+  subscribeDailyBackupStatus,
+  type DailyBackupStatus,
+} from '../../../services/dailyLocalBackup.ts';
+import {
+  getCloudBackupFrequencyLabel,
+  getNextCloudBackupAt,
+  isDeletionWarningNotification,
+  stripDeletionWarningMarker,
+  type CloudBackupFrequency,
+} from '../../../utils/cloudBackupSchedule.ts';
 
 const sections = [
   ['general', 'بيانات المتجر', Store],
@@ -88,14 +117,20 @@ interface Props {
   storeId: number;
   initialSection?: SettingsSection;
   initialOpenPasswordModal?: boolean;
+  isActive?: boolean;
+  navigationKey?: number;
   onNavigate: (screen: string, params?: Record<string, unknown>) => void;
+  onBack?: () => void;
 }
 
 export const SettingsScreen: React.FC<Props> = ({
   storeId,
   initialSection,
   initialOpenPasswordModal = false,
+  isActive = true,
+  navigationKey = 0,
   onNavigate,
+  onBack,
 }) => {
   const { isDarkMode, setDarkMode, theme } = useTheme();
   const [section, setSection] = useState<SettingsSection>(initialSection || 'general');
@@ -111,9 +146,6 @@ export const SettingsScreen: React.FC<Props> = ({
   const [lowStock, setLowStock] = useState(true);
   const [biometric, setBiometric] = useState(false);
   const [mustChangePassword, setMustChangePassword] = useState(false);
-  const [pin, setPin] = useState('1234');
-  const [showPin, setShowPin] = useState(false);
-  const [newPin, setNewPin] = useState('');
   const [autoLock, setAutoLock] = useState<1 | 5 | 15 | 30 | 60>(5);
   const [showPassword, setShowPassword] = useState(initialOpenPasswordModal);
   const [currentPassword, setCurrentPassword] = useState('');
@@ -127,13 +159,26 @@ export const SettingsScreen: React.FC<Props> = ({
   const [biometricPwd, setBiometricPwd] = useState('');
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [showDeleteAccountConfirm, setShowDeleteAccountConfirm] = useState(false);
+  const [showQuickGuide, setShowQuickGuide] = useState(false);
 
   const [printer, setPrinter] = useState('غير مربوط');
   const [barcodeSource, setBarcodeSource] = useState<'camera' | 'external'>('camera');
   const [printerAddress, setPrinterAddress] = useState('');
   const [pairedPrinters, setPairedPrinters] = useState<PairedBluetoothDevice[]>([]);
   const [printerBusy, setPrinterBusy] = useState(false);
-  const [cloudFrequency, setCloudFrequency] = useState<'manual' | 'daily' | 'weekly' | 'shift_close'>('manual');
+  const [btSettingsBusy, setBtSettingsBusy] = useState(false);
+  const [testingPrint, setTestingPrint] = useState(false);
+  const [hasSearchedPrinters, setHasSearchedPrinters] = useState(false);
+  const [awaitingBtReturn, setAwaitingBtReturn] = useState(false);
+  const [printerStatus, setPrinterStatus] = useState<{
+    type: 'success' | 'info' | 'error';
+    text: string;
+  } | null>(null);
+  const [showManualPrinterForm, setShowManualPrinterForm] = useState(false);
+  const [manualPrinterName, setManualPrinterName] = useState('');
+  const [manualPrinterAddress, setManualPrinterAddress] = useState('');
+  const [cloudFrequency, setCloudFrequency] = useState<CloudBackupFrequency>('manual');
+  const [lastCloudSnapshotAt, setLastCloudSnapshotAt] = useState<string>('');
   const [retainCount, setRetainCount] = useState('7');
   const [taxNumber, setTaxNumber] = useState('');
   const [vatEnabled, setVatEnabled] = useState(false);
@@ -144,6 +189,10 @@ export const SettingsScreen: React.FC<Props> = ({
   const [notifSyncing, setNotifSyncing] = useState(false);
   const [notifError, setNotifError] = useState('');
   const [packages, setPackages] = useState<SubscriptionPackage[]>([]);
+  const [dailyBackupStatus, setDailyBackupStatus] = useState<DailyBackupStatus>(() => getDailyBackupStatus());
+  const [localBackupBusy, setLocalBackupBusy] = useState(false);
+  const [localRestoreBusy, setLocalRestoreBusy] = useState(false);
+  const [lastRestoreReport, setLastRestoreReport] = useState('');
 
   const restriction = db.getStoreRestriction(storeId);
   const isRestricted = restriction.restricted;
@@ -160,7 +209,7 @@ export const SettingsScreen: React.FC<Props> = ({
       setPasswordError('');
       setShowPassword(true);
     }
-  }, [initialSection, initialOpenPasswordModal]);
+  }, [initialSection, initialOpenPasswordModal, navigationKey]);
 
   const load = () => {
     const u = db.findUserById(storeId);
@@ -170,7 +219,6 @@ export const SettingsScreen: React.FC<Props> = ({
       setGovernorate(u.governorate || '');
       setDistrict(u.district || '');
       setNeighborhood(u.neighborhood || '');
-      setPin(u.pin_code || '1234');
       setSubscriptionEnd(u.subscription_end || Date.now());
       setSubscriptionStart(u.subscription_start);
     }
@@ -186,6 +234,7 @@ export const SettingsScreen: React.FC<Props> = ({
     setPrinterAddress(p.thermal_printer_address || '');
     setBarcodeSource(p.barcode_source || 'camera');
     setCloudFrequency(p.cloud_backup_frequency || 'manual');
+    setLastCloudSnapshotAt(p.last_cloud_snapshot_at || '');
     setRetainCount(String(p.backup_retain_count || 7));
     setTaxNumber(p.tax_registration_number || '');
     setVatEnabled(!!p.vat_enabled);
@@ -247,11 +296,38 @@ export const SettingsScreen: React.FC<Props> = ({
   }, [storeId]);
 
   useEffect(() => {
+    if (!isActive) return;
+    setNotifications(db.getStoreNotifications(storeId));
+    setMustChangePassword(!!db.getSharedPreferences().must_change_password);
+    const u = db.findUserById(storeId);
+    if (u) {
+      setSubscriptionEnd(u.subscription_end || Date.now());
+      setSubscriptionStart(u.subscription_start);
+    }
+  }, [isActive, storeId]);
+
+  useEffect(() => {
+    return subscribeDailyBackupStatus(setDailyBackupStatus);
+  }, []);
+
+  useEffect(() => {
+    const onCloudSnap = (event: Event) => {
+      const custom = event as CustomEvent<{ createdAt?: string }>;
+      setLastCloudSnapshotAt(custom.detail?.createdAt || db.getSharedPreferences().last_cloud_snapshot_at || '');
+    };
+    window.addEventListener('bagalati:cloud-snapshot-created', onCloudSnap);
+    return () => window.removeEventListener('bagalati:cloud-snapshot-created', onCloudSnap);
+  }, []);
+
+  useEffect(() => {
     if (section === 'notifications') {
       void refreshNotifications(false);
     }
+    if (section === 'backup' && isActive) {
+      void refreshDailyBackupFilesList();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [section, storeId]);
+  }, [section, storeId, isActive]);
 
   const inventoryAudit = useMemo(
     () => computeInventoryAudit(db.getProducts(storeId), storeName || 'متجري'),
@@ -381,95 +457,237 @@ export const SettingsScreen: React.FC<Props> = ({
     }
   };
 
-  const changePin = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isRestricted) return;
-    if (!/^\d{4,6}$/.test(newPin)) {
-      notify('رمز PIN يجب أن يكون من 4 إلى 6 أرقام');
-      return;
-    }
-    db.updateUserProfile(storeId, { pin_code: newPin });
-    db.saveSharedPreferences({ current_pin: newPin });
-    setPin(newPin);
-    setNewPin('');
-    setShowPin(false);
-    notify('تم تغيير رمز PIN');
-  };
-
-  const restore = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const restore = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (isRestricted) {
       notify('الحساب مقيد — مسموح إنشاء النسخ الاحتياطية فقط');
       e.target.value = '';
       return;
     }
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        if (file.name.endsWith('.json')) {
-          const parsed = JSON.parse(String(reader.result));
-          db.restoreFromRawState(parsed.data || parsed);
-        } else {
-          const zip = await JSZip.loadAsync(file);
-          const entry = zip.file('grocery_pos_database.json');
-          if (!entry) throw new Error('الملف لا يحتوي قاعدة بيانات صالحة');
-          const parsed = JSON.parse(await entry.async('text'));
-          db.restoreFromRawState(parsed.data || parsed);
-        }
-        load();
-        notify('تمت استعادة قاعدة البيانات بنجاح');
-      } catch {
-        notify('تعذرت قراءة ملف النسخة الاحتياطية');
-      }
-    };
-    reader.readAsText(file);
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setLocalRestoreBusy(true);
+    try {
+      const summary = await restoreFromSelectedBackupFiles(files, storeId);
+      load();
+      const report = `تمت استعادة ${summary.filesRestored} ملف بدون تكرار (${summary.productsCount} منتج، ${summary.customersCount} عميل، ${summary.salesCount} فاتورة، ${summary.paymentsCount} سند قبض، ${summary.expensesCount} سند صرف، ${summary.reportsCount} تقرير).`;
+      setLastRestoreReport(report);
+      notify('تمت استعادة قاعدة البيانات بنجاح بدون تكرار');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذرت قراءة ملفات النسخة الاحتياطية');
+    } finally {
+      setLocalRestoreBusy(false);
+      e.target.value = '';
+    }
   };
 
-  const pairPrinter = async () => {
-    if (!Capacitor.isNativePlatform()) {
-      notify('اقتران الطابعة مدعوم من تطبيق Android.');
+  const handleRestoreAllLocal = async () => {
+    if (isRestricted) {
+      notify('الحساب مقيد — مسموح إنشاء النسخ الاحتياطية فقط');
       return;
     }
-    setPrinterBusy(true);
+    setLocalRestoreBusy(true);
     try {
-      const devices = await listPairedBluetoothPrinters();
-      setPairedPrinters(devices);
-      if (!devices.length) {
-        await openBluetoothSettings();
-        notify('لم نعثر على أجهزة مقترنة. اقترن بالطابعة من إعدادات Bluetooth في الهاتف ثم ارجع واضغط البحث مرة أخرى.');
-        return;
-      }
-      notify('اختر الطابعة من قائمة الأجهزة المقترنة.');
-    } catch (e) {
-      notify(e instanceof Error ? e.message : 'تعذر البحث عن الطابعات');
+      const summary = await restoreAllLocalDailyBackups(storeId);
+      load();
+      const report = `تم استرجاع جميع النسخ المحلية (${summary.filesRestored} ملف) بدون أي تكرار — ${summary.productsCount} منتج، ${summary.customersCount} عميل، ${summary.salesCount} فاتورة، ${summary.paymentsCount} سند قبض، ${summary.expensesCount} سند صرف، ${summary.returnsCount} مرتجع، ${summary.reportsCount} تقرير.`;
+      setLastRestoreReport(report);
+      notify(`تم استرجاع ${summary.filesRestored} ملف محلي بنجاح بدون تكرار`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذر استرجاع النسخ المحلية');
     } finally {
-      setPrinterBusy(false);
+      setLocalRestoreBusy(false);
     }
+  };
+
+  const refreshPairedPrinters = useCallback(
+    async (silent = false) => {
+      setPrinterBusy(true);
+      if (!silent) {
+        setPrinterStatus(null);
+      }
+      try {
+        const devices = await listPairedBluetoothPrinters();
+        setPairedPrinters(devices);
+        setHasSearchedPrinters(true);
+        const diag = getBluetoothDiagnostics();
+
+        if (!devices.length) {
+          const msg = diag.nativePluginAvailable
+            ? 'لم يتم العثور على طابعات مقترنة حالياً. تأكد من تشغيل البلوتوث واقتران الطابعة من الزر أعلاه ثم أعد البحث.'
+            : diag.webBluetoothSupported
+              ? 'لا توجد طابعات مقترنة مسبقاً. اضغط «فتح إعدادات اقتران Bluetooth» أعلاه لاختيار الطابعة، أو أضفها يدوياً.'
+              : 'لم يتم العثور على طابعات مقترنة محفوظة. اقترن بالطابعة من إعدادات الجهاز أو أضف بياناتها يدوياً أدناه.';
+          setPrinterStatus({ type: 'info', text: msg });
+          if (!silent) notify(msg);
+          return devices;
+        }
+
+        const msg = `تم العثور على ${devices.length} جهاز مقترن. اضغط على الطابعة لربطها.`;
+        setPrinterStatus({ type: 'success', text: msg });
+        if (!silent) notify(msg);
+        return devices;
+      } catch (e) {
+        const errMsg = e instanceof Error ? e.message : 'تعذر البحث عن الطابعات المقترنة.';
+        setPrinterStatus({ type: 'error', text: errMsg });
+        if (!silent) notify(errMsg);
+        return [];
+      } finally {
+        setPrinterBusy(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (section !== 'peripherals') return;
+    void listPairedBluetoothPrinters()
+      .then((devices) => {
+        if (devices.length > 0) {
+          setPairedPrinters(devices);
+        }
+      })
+      .catch(() => undefined);
+  }, [section]);
+
+  useEffect(() => {
+    if (section !== 'peripherals' || !awaitingBtReturn) return;
+    const handleReturn = () => {
+      if (document.visibilityState === 'hidden') return;
+      setAwaitingBtReturn(false);
+      void refreshPairedPrinters(true);
+    };
+    window.addEventListener('focus', handleReturn);
+    document.addEventListener('visibilitychange', handleReturn);
+    return () => {
+      window.removeEventListener('focus', handleReturn);
+      document.removeEventListener('visibilitychange', handleReturn);
+    };
+  }, [section, awaitingBtReturn, refreshPairedPrinters]);
+
+  const pairPrinter = async () => {
+    await refreshPairedPrinters(false);
   };
 
   const showBluetoothSettings = async () => {
+    setBtSettingsBusy(true);
+    setPrinterStatus(null);
     try {
-      if (!Capacitor.isNativePlatform()) throw new Error('افتح إعدادات Bluetooth في هاتف Android لاقتران الطابعة.');
-      await openBluetoothSettings();
+      const result = await openBluetoothSettings();
+      if (result.mode === 'native' && result.opened) {
+        setAwaitingBtReturn(true);
+      }
+      if (result.pairedDevice) {
+        await connectPrinter(result.pairedDevice);
+        const devices = await listPairedBluetoothPrinters().catch(() => [result.pairedDevice!]);
+        setPairedPrinters(devices);
+        setHasSearchedPrinters(true);
+      }
+      setPrinterStatus({
+        type: result.opened ? 'success' : 'info',
+        text: result.message,
+      });
+      notify(result.message);
     } catch (e) {
-      notify(e instanceof Error ? e.message : 'تعذر فتح إعدادات Bluetooth');
+      const errMsg = e instanceof Error ? e.message : 'تعذر فتح إعدادات Bluetooth.';
+      setPrinterStatus({ type: 'error', text: errMsg });
+      notify(errMsg);
+    } finally {
+      setBtSettingsBusy(false);
     }
   };
 
   const connectPrinter = async (device: PairedBluetoothDevice) => {
     setPrinterBusy(true);
+    setPrinterStatus(null);
     try {
-      await connectBluetoothPrinter(device.address);
-      setPrinter(device.name);
-      setPrinterAddress(device.address);
-      db.saveSharedPreferences({ thermal_printer: device.name, thermal_printer_address: device.address });
-      notify(`تم الاتصال بالطابعة ${device.name}`);
+      const connected = await connectBluetoothPrinter(device.address, device.name);
+      setPrinter(connected.name);
+      setPrinterAddress(connected.address);
+      db.saveSharedPreferences({
+        thermal_printer: connected.name,
+        thermal_printer_address: connected.address,
+      });
+      const updated = await listPairedBluetoothPrinters().catch(() => pairedPrinters);
+      setPairedPrinters(updated);
+      const msg = `تم ربط الطابعة بنجاح: ${connected.name}`;
+      setPrinterStatus({ type: 'success', text: msg });
+      notify(msg);
     } catch (e) {
-      notify(e instanceof Error ? e.message : 'تعذر الاتصال بالطابعة');
+      const errMsg = e instanceof Error ? e.message : 'تعذر الاتصال بالطابعة';
+      setPrinterStatus({ type: 'error', text: errMsg });
+      notify(errMsg);
     } finally {
       setPrinterBusy(false);
     }
+  };
+
+  const handleDisconnectPrinter = async () => {
+    setPrinterBusy(true);
+    try {
+      await disconnectBluetoothPrinter();
+      setPrinter('غير مربوط');
+      setPrinterAddress('');
+      db.saveSharedPreferences({
+        thermal_printer: undefined,
+        thermal_printer_address: undefined,
+      });
+      const msg = 'تم إلغاء ربط الطابعة الحرارية.';
+      setPrinterStatus({ type: 'info', text: msg });
+      notify(msg);
+    } finally {
+      setPrinterBusy(false);
+    }
+  };
+
+  const handleTestPrinter = async () => {
+    if (!printerAddress) return;
+    setTestingPrint(true);
+    setPrinterStatus(null);
+    try {
+      const testText = [
+        storeName || 'بقالتي برو',
+        '--------------------------------',
+        'اختبار اتصال الطابعة الحرارية',
+        `الطابعة: ${printer}`,
+        `العنوان: ${printerAddress}`,
+        `التاريخ: ${new Date().toLocaleString('ar-YE')}`,
+        '--------------------------------',
+        'تمت الطباعة بنجاح ✓',
+        '',
+      ].join('\n');
+      await printReceiptOverBluetooth(printerAddress, testText);
+      const msg = `تم إرسال صفحة الاختبار إلى الطابعة ${printer}`;
+      setPrinterStatus({ type: 'success', text: msg });
+      notify(msg);
+    } catch (e) {
+      const errMsg = e instanceof Error ? e.message : 'تعذر اختبار الطباعة.';
+      setPrinterStatus({ type: 'info', text: errMsg });
+      notify(errMsg);
+    } finally {
+      setTestingPrint(false);
+    }
+  };
+
+  const handleManualPrinterSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanAddr = normalizeBluetoothAddress(manualPrinterAddress);
+    const cleanName = manualPrinterName.trim() || (cleanAddr ? `طابعة (${cleanAddr})` : '');
+    if (!cleanAddr) {
+      setPrinterStatus({ type: 'error', text: 'يرجى إدخال عنوان MAC أو معرف الطابعة (مثال: 00:11:22:33:44:55).' });
+      return;
+    }
+    const newDevice: PairedBluetoothDevice = {
+      name: cleanName,
+      address: cleanAddr,
+      source: 'saved',
+      isLikelyPrinter: true,
+    };
+    const updated = saveBluetoothPrinterRecord(newDevice);
+    setPairedPrinters(updated);
+    setManualPrinterName('');
+    setManualPrinterAddress('');
+    setShowManualPrinterForm(false);
+    await connectPrinter(newDevice);
   };
 
   const handleConfirmDeleteAccountAndLogout = async () => {
@@ -525,7 +743,7 @@ export const SettingsScreen: React.FC<Props> = ({
     <div className={`flex-1 flex flex-col overflow-hidden ${theme.screenBg}`}>
       <header className="flex items-center justify-between bg-[#0B3D2E] p-3.5 text-white">
         <div className="flex items-center gap-2">
-          <button onClick={() => onNavigate('dashboard')} aria-label="رجوع">
+          <button type="button" onClick={() => (onBack ? onBack() : onNavigate('dashboard'))} aria-label="رجوع">
             <ArrowRight className="h-5 w-5" />
           </button>
           <div>
@@ -563,7 +781,7 @@ export const SettingsScreen: React.FC<Props> = ({
       )}
 
       <div className="flex min-h-0 flex-1">
-        <aside className={`w-[138px] shrink-0 overflow-y-auto border-l p-1.5 ${theme.cardBg} ${theme.borderColor}`}>
+        <aside className={`w-[116px] sm:w-[138px] shrink-0 overflow-y-auto border-l p-1.5 pb-6 ${theme.cardBg} ${theme.borderColor}`}>
           {sections.map(([id, title, Icon]) => (
             <button
               key={id}
@@ -585,10 +803,22 @@ export const SettingsScreen: React.FC<Props> = ({
           ))}
         </aside>
 
-        <main className="flex-1 overflow-y-auto p-4 space-y-4">
+        <main className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-4 pb-6 space-y-4">
           {section === 'general' && (
             <div className={card}>
-              <h2 className="text-sm font-bold">بيانات المتجر</h2>
+              <div className={`flex items-center gap-3 pb-3 border-b ${theme.borderColor}`}>
+                <div className="w-14 h-14 rounded-full overflow-hidden bg-[#080D22] border-2 border-[#C9A961] shadow-md shrink-0">
+                  <img
+                    src="/assets/aistudio/bagalati-pro-logo_d67f6f1e.jpg"
+                    alt="بروفايل التطبيق"
+                    className="w-full h-full object-cover scale-[1.14]"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-bold truncate">{storeName || 'متجري'}</h2>
+                  <p className={`text-[11px] ${theme.textSecondary}`}>ملف المتجر وبروفايل التطبيق</p>
+                </div>
+              </div>
               <form onSubmit={(e) => void saveStore(e)} className="grid gap-3 sm:grid-cols-2">
                 <label className={label}>
                   اسم البقالة / المتجر
@@ -659,29 +889,56 @@ export const SettingsScreen: React.FC<Props> = ({
                 <p className={`text-xs py-6 text-center ${theme.textMuted}`}>لا توجد رسائل أو إشعارات من إدارة التطبيق حالياً.</p>
               ) : (
                 <div className="space-y-2">
-                  {notifications.map((n) => (
-                    <div
-                      key={n.id}
-                      onClick={() => {
-                        void markCloudNotificationRead(storeId, n).then(() => {
-                          setNotifications(db.getStoreNotifications(storeId));
-                        });
-                      }}
-                      className={`rounded-xl border p-3 cursor-pointer space-y-1 ${
-                        n.read_at ? theme.secondaryBox : 'border-[#C9A961] bg-amber-50/70 dark:bg-amber-950/30'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <strong className="text-xs">{n.title}</strong>
-                        {!n.read_at && <span className="text-[9px] bg-red-600 text-white px-1.5 py-0.5 rounded-full font-bold">جديد</span>}
+                  {notifications.map((n) => {
+                    const isDeletionWarning = isDeletionWarningNotification(n);
+                    const cleanMessage = stripDeletionWarningMarker(n.message);
+                    return (
+                      <div
+                        key={n.id}
+                        onClick={() => {
+                          void markCloudNotificationRead(storeId, n).then(() => {
+                            setNotifications(db.getStoreNotifications(storeId));
+                          });
+                        }}
+                        className={`rounded-xl border p-3 cursor-pointer space-y-2 ${
+                          isDeletionWarning
+                            ? 'border-red-500 bg-red-50/90 dark:bg-red-950/40'
+                            : n.read_at
+                              ? theme.secondaryBox
+                              : 'border-[#C9A961] bg-amber-50/70 dark:bg-amber-950/30'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <strong className={`text-xs ${isDeletionWarning ? 'text-red-700 dark:text-red-300' : ''}`}>
+                            {n.title}
+                          </strong>
+                          {!n.read_at && <span className="text-[9px] bg-red-600 text-white px-1.5 py-0.5 rounded-full font-bold">جديد</span>}
+                        </div>
+                        <p className={`text-xs leading-relaxed ${theme.textPrimary}`}>{cleanMessage}</p>
+                        {isDeletionWarning && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void markCloudNotificationRead(storeId, n).then(() => {
+                                setNotifications(db.getStoreNotifications(storeId));
+                              });
+                              setSection('subscription');
+                              notify('اختر الباقة المناسبة أو تواصل مع الإدارة لتجديد الاشتراك والحفاظ على بياناتك');
+                            }}
+                            className="w-full rounded-xl bg-[#0B3D2E] hover:bg-[#06231A] text-white py-2 px-3 text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5 text-[#C9A961]" />
+                            <span>تجديد الاشتراك الآن وحفظ بياناتي</span>
+                          </button>
+                        )}
+                        <p className={`text-[10px] font-mono ${theme.textMuted}`}>
+                          {n.sender ? `${n.sender} · ` : ''}
+                          {n.created_at.replace('T', ' ').slice(0, 16)}
+                        </p>
                       </div>
-                      <p className={`text-xs leading-relaxed ${theme.textPrimary}`}>{n.message}</p>
-                      <p className={`text-[10px] font-mono ${theme.textMuted}`}>
-                        {n.sender ? `${n.sender} · ` : ''}
-                        {n.created_at.replace('T', ' ').slice(0, 16)}
-                      </p>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -761,10 +1018,6 @@ export const SettingsScreen: React.FC<Props> = ({
                 {mustChangePassword && <span className="rounded-full bg-amber-600 px-2 py-0.5 text-[10px] text-white">موصى به الآن</span>}
               </button>
               {switchRow('تفعيل البصمة (Biometric)', 'حماية الدخول والتأكيدات الحساسة', biometric, toggleBiometric, isRestricted)}
-              <button disabled={isRestricted} onClick={() => setShowPin(true)} className="w-full rounded-xl border p-3 text-right text-xs font-bold flex justify-between disabled:opacity-40">
-                <span>رمز الأمان السري (PIN)</span>
-                <span className="text-gray-500">تغيير (الحالي: {pin ? '••••' : 'غير مضبوط'})</span>
-              </button>
               <label className={label}>
                 القفل التلقائي
                 <select
@@ -790,33 +1043,184 @@ export const SettingsScreen: React.FC<Props> = ({
           {section === 'peripherals' && (
             <div className={card}>
               <h2 className="text-sm font-bold">الأجهزة الطرفية</h2>
-              <div className="rounded-xl border p-3">
-                <p className="text-xs font-bold">ربط الطابعة الحرارية</p>
-                <p className="mt-1 text-[10px] text-gray-500">
-                  الطابعة الحالية: {printer}
-                  {printerAddress ? ` • ${printerAddress}` : ''}
-                </p>
-                <button disabled={isRestricted} onClick={() => void showBluetoothSettings()} className="mt-3 w-full rounded-xl border py-2.5 text-xs font-bold disabled:opacity-40">
-                  فتح إعدادات اقتران Bluetooth
+              <div className={`rounded-xl border p-3 space-y-2.5 ${theme.secondaryBox}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold flex items-center gap-1.5">
+                      <Printer className="h-4 w-4 text-emerald-600" />
+                      <span>ربط الطابعة الحرارية</span>
+                    </p>
+                    <p className={`mt-1 text-[11px] ${theme.textSecondary}`}>
+                      الطابعة الحالية: <span className={`font-bold ${theme.textPrimary}`}>{printer}</span>
+                    </p>
+                    {printerAddress && (
+                      <p className={`text-[10px] font-mono ${theme.textMuted}`} dir="ltr">
+                        {printerAddress}
+                      </p>
+                    )}
+                  </div>
+                  {printerAddress && (
+                    <span className="shrink-0 rounded-full bg-emerald-700/15 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 text-[10px] font-bold">
+                      مربوطة
+                    </span>
+                  )}
+                </div>
+
+                {printerAddress && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={testingPrint || printerBusy || isRestricted}
+                      onClick={() => void handleTestPrinter()}
+                      className="rounded-xl border border-emerald-600 py-2 px-2 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 disabled:opacity-40"
+                    >
+                      {testingPrint ? 'جارٍ الاختبار…' : 'اختبار الطباعة'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={printerBusy || isRestricted}
+                      onClick={() => void handleDisconnectPrinter()}
+                      className="rounded-xl border border-red-400 py-2 px-2 text-[11px] font-bold text-red-600 dark:text-red-300 disabled:opacity-40"
+                    >
+                      إلغاء الربط
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={btSettingsBusy || printerBusy || isRestricted}
+                  onClick={() => void showBluetoothSettings()}
+                  className={`w-full rounded-xl border py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-40 ${theme.borderColor} hover:bg-black/5 dark:hover:bg-white/5`}
+                >
+                  <Bluetooth className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                  <span>{btSettingsBusy ? 'جارٍ فتح البلوتوث…' : 'فتح إعدادات اقتران Bluetooth'}</span>
                 </button>
-                <button disabled={printerBusy || isRestricted} onClick={() => void pairPrinter()} className="mt-2 w-full rounded-xl bg-emerald-700 py-2.5 text-xs font-bold text-white disabled:opacity-50">
-                  {printerBusy ? 'جارٍ البحث…' : 'البحث عن الطابعات المقترنة'}
+
+                <button
+                  type="button"
+                  disabled={printerBusy || btSettingsBusy || isRestricted}
+                  onClick={() => void pairPrinter()}
+                  className="w-full rounded-xl bg-emerald-700 hover:bg-emerald-800 py-2.5 px-3 text-xs font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  <Search className="h-4 w-4" />
+                  <span>{printerBusy ? 'جارٍ البحث…' : 'البحث عن الطابعات المقترنة'}</span>
                 </button>
-                {pairedPrinters.map((device) => (
-                  <button
-                    key={device.address}
-                    disabled={printerBusy || isRestricted}
-                    onClick={() => void connectPrinter(device)}
-                    className={`mt-2 w-full rounded-xl border p-2 text-right text-xs ${
-                      printerAddress === device.address ? 'border-emerald-600 bg-emerald-50' : 'border-gray-300'
+
+                {printerStatus && (
+                  <div
+                    role="status"
+                    className={`rounded-xl border p-2.5 text-[11px] font-semibold ${
+                      printerStatus.type === 'error'
+                        ? 'border-red-300 bg-red-50 text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200'
+                        : printerStatus.type === 'success'
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
+                          : 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200'
                     }`}
                   >
-                    {device.name}
-                    <span className="block text-[10px] text-gray-500" dir="ltr">
-                      {device.address}
-                    </span>
+                    {printerStatus.text}
+                  </div>
+                )}
+
+                {pairedPrinters.length > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    <p className={`text-[10px] font-bold ${theme.textSecondary}`}>
+                      الأجهزة المقترنة ({pairedPrinters.length}):
+                    </p>
+                    {pairedPrinters.map((device) => {
+                      const isConnected = normalizeBluetoothAddress(printerAddress) === normalizeBluetoothAddress(device.address);
+                      return (
+                        <div
+                          key={device.address}
+                          className={`flex items-center gap-2 rounded-xl border p-2 ${
+                            isConnected
+                              ? isDarkMode
+                                ? 'border-emerald-500 bg-emerald-950/60'
+                                : 'border-emerald-600 bg-emerald-50'
+                              : `${theme.cardBg} ${theme.borderColor}`
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            disabled={printerBusy || isRestricted}
+                            onClick={() => void connectPrinter(device)}
+                            className="flex-1 text-right text-xs disabled:opacity-50"
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="font-bold truncate">{device.name}</span>
+                              {device.isLikelyPrinter && (
+                                <span className="shrink-0 rounded bg-emerald-700/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 dark:text-emerald-300">
+                                  طابعة
+                                </span>
+                              )}
+                            </div>
+                            <span className={`block text-[10px] font-mono ${theme.textMuted}`} dir="ltr">
+                              {device.address}
+                            </span>
+                          </button>
+                          {device.source === 'saved' && !isConnected && (
+                            <button
+                              type="button"
+                              aria-label={`حذف ${device.name}`}
+                              onClick={() => {
+                                const updated = removeSavedBluetoothPrinterRecord(device.address);
+                                setPairedPrinters(updated);
+                              }}
+                              className="p-1.5 rounded-lg text-red-500 hover:bg-red-500/10"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {hasSearchedPrinters && pairedPrinters.length === 0 && !printerBusy && (
+                  <p className={`text-[11px] text-center py-1 ${theme.textMuted}`}>
+                    لا توجد طابعات مقترنة ظاهرة حالياً.
+                  </p>
+                )}
+
+                <div className="pt-1 border-t border-gray-300/40">
+                  <button
+                    type="button"
+                    disabled={isRestricted}
+                    onClick={() => setShowManualPrinterForm((v) => !v)}
+                    className={`w-full text-[11px] font-bold flex items-center justify-center gap-1 py-1.5 rounded-lg ${theme.textSecondary} hover:bg-black/5 dark:hover:bg-white/5`}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{showManualPrinterForm ? 'إخفاء الإدخال اليدوي' : 'إضافة طابعة يدوياً (الاسم / عنوان MAC)'}</span>
                   </button>
-                ))}
+
+                  {showManualPrinterForm && (
+                    <form onSubmit={(e) => void handleManualPrinterSave(e)} className="mt-2 space-y-2">
+                      <input
+                        type="text"
+                        placeholder="اسم الطابعة (مثال: XP-58 أو طابعة الكاشير)"
+                        value={manualPrinterName}
+                        onChange={(e) => setManualPrinterName(e.target.value)}
+                        className={input}
+                      />
+                      <input
+                        type="text"
+                        dir="ltr"
+                        placeholder="عنوان MAC (مثال: 00:11:22:33:44:55)"
+                        value={manualPrinterAddress}
+                        onChange={(e) => setManualPrinterAddress(e.target.value)}
+                        className={`${input} font-mono text-left`}
+                      />
+                      <button
+                        type="submit"
+                        disabled={!normalizeBluetoothAddress(manualPrinterAddress) || printerBusy}
+                        className="w-full rounded-xl bg-[#0B3D2E] py-2 text-xs font-bold text-white disabled:opacity-40"
+                      >
+                        حفظ وربط الطابعة
+                      </button>
+                    </form>
+                  )}
+                </div>
               </div>
               <label className={label}>
                 إعدادات ماسح الباركود
@@ -840,28 +1244,150 @@ export const SettingsScreen: React.FC<Props> = ({
           {section === 'backup' && (
             <div className={card}>
               <h2 className="text-sm font-bold">النسخ الاحتياطي وقاعدة البيانات</h2>
+
+              {/* Automatic 12:00 AM Daily Local Backup Status */}
+              <div className={`rounded-xl border p-3 space-y-2.5 ${theme.secondaryBox}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
+                      <FolderCheck className="h-4 w-4 shrink-0" />
+                      <span>النسخ المحلي التلقائي اليومي</span>
+                    </p>
+                    <p className={`mt-1 text-[11px] leading-relaxed ${theme.textSecondary}`}>
+                      مجلد الحفظ: <strong className={theme.textPrimary}>{dailyBackupStatus.folderName}</strong> • يتجدد تلقائياً عند الساعة <strong>12:00 منتصف الليل</strong> مع نسخ كل عملية (فاتورة، مرتجع، سند قبض/صرف، تقرير) فوراً بدون تكرار.
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-emerald-700/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                    نشط
+                  </span>
+                </div>
+
+                <div className={`rounded-lg border px-2.5 py-2 text-[11px] space-y-1 ${theme.cardBg} ${theme.borderColor}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={theme.textSecondary}>ملف اليوم:</span>
+                    <span className="font-mono font-bold truncate" dir="ltr">
+                      {dailyBackupStatus.todayFileName}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={theme.textSecondary}>عمليات اليوم المحفوظة:</span>
+                    <span className="font-bold">
+                      {dailyBackupStatus.todayOperationsCount} عملية · ({dailyBackupStatus.files.length} ملف يومي محفوظ)
+                    </span>
+                  </div>
+                  {dailyBackupStatus.lastSyncedAt && (
+                    <div className={`flex items-center justify-between gap-2 text-[10px] ${theme.textMuted}`}>
+                      <span className="flex items-center gap-1">
+                        <Clock className="h-3 w-3" />
+                        <span>آخر حفظ تلقائي:</span>
+                      </span>
+                      <span className="font-mono" dir="ltr">
+                        {dailyBackupStatus.lastSyncedAt.replace('T', ' ').slice(0, 19)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-5 gap-1 text-center text-[10px]">
+                  <div className={`rounded-lg border p-1.5 ${theme.cardBg} ${theme.borderColor}`}>
+                    <div className="font-bold">{dailyBackupStatus.todaySummary.invoices_count}</div>
+                    <div className={theme.textMuted}>فواتير</div>
+                  </div>
+                  <div className={`rounded-lg border p-1.5 ${theme.cardBg} ${theme.borderColor}`}>
+                    <div className="font-bold">{dailyBackupStatus.todaySummary.returns_count}</div>
+                    <div className={theme.textMuted}>مرتجعات</div>
+                  </div>
+                  <div className={`rounded-lg border p-1.5 ${theme.cardBg} ${theme.borderColor}`}>
+                    <div className="font-bold">{dailyBackupStatus.todaySummary.receipt_vouchers_count}</div>
+                    <div className={theme.textMuted}>قبض</div>
+                  </div>
+                  <div className={`rounded-lg border p-1.5 ${theme.cardBg} ${theme.borderColor}`}>
+                    <div className="font-bold">{dailyBackupStatus.todaySummary.expense_vouchers_count}</div>
+                    <div className={theme.textMuted}>صرف</div>
+                  </div>
+                  <div className={`rounded-lg border p-1.5 ${theme.cardBg} ${theme.borderColor}`}>
+                    <div className="font-bold">{dailyBackupStatus.todaySummary.reports_count}</div>
+                    <div className={theme.textMuted}>تقارير</div>
+                  </div>
+                </div>
+
+                {dailyBackupStatus.files.length > 0 && (
+                  <div className="max-h-28 overflow-y-auto space-y-1 pt-0.5">
+                    {dailyBackupStatus.files.slice(0, 7).map((f) => (
+                      <div
+                        key={f.fileName}
+                        className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-[10px] ${theme.cardBg} ${theme.borderColor}`}
+                      >
+                        <div className="min-w-0">
+                          <span className="font-mono font-bold block truncate" dir="ltr">
+                            {f.fileName}
+                          </span>
+                          <span className={theme.textMuted}>{f.operationsCount} عملية محفوظة</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void downloadDailyBackupJson(f.date).then((name) => notify(`تم تنزيل ${name}`));
+                          }}
+                          className="shrink-0 rounded-md border border-emerald-600/40 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300"
+                        >
+                          تنزيل
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* One-Click Full Local Restore (Zero Duplicates) */}
+              <button
+                type="button"
+                disabled={isRestricted || localRestoreBusy}
+                onClick={() => void handleRestoreAllLocal()}
+                className="w-full rounded-xl bg-emerald-700 hover:bg-emerald-800 py-3 px-3 text-xs font-bold text-white flex items-center justify-center gap-2 shadow-sm disabled:opacity-40"
+              >
+                <RotateCcw className={`h-4 w-4 ${localRestoreBusy ? 'animate-spin' : ''}`} />
+                <span>
+                  {localRestoreBusy
+                    ? 'جارٍ استرجاع جميع الملفات المحلية…'
+                    : `استرجاع جميع النسخ المحلية (${dailyBackupStatus.files.length} ملف) بدون تكرار`}
+                </span>
+              </button>
+
+              {lastRestoreReport && (
+                <div role="status" className="rounded-xl border border-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/40 p-2.5 text-[11px] font-semibold text-emerald-900 dark:text-emerald-200">
+                  {lastRestoreReport}
+                </div>
+              )}
+
               <div className="grid gap-2 sm:grid-cols-3">
                 <button
+                  type="button"
+                  disabled={localBackupBusy}
                   onClick={async () => {
+                    setLocalBackupBusy(true);
                     try {
                       notify(await createLocalBackup(storeId));
                     } catch (e) {
                       notify(e instanceof Error ? e.message : 'تعذر حفظ النسخة');
+                    } finally {
+                      setLocalBackupBusy(false);
                     }
                   }}
-                  className="rounded-xl border border-emerald-600 bg-emerald-50/40 p-3 text-xs font-bold"
+                  className="rounded-xl border border-emerald-600 bg-emerald-50/40 p-3 text-xs font-bold disabled:opacity-40"
                 >
                   <Download className="mx-auto mb-2 h-5 w-5 text-emerald-700" />
-                  حفظ نسخة على الهاتف
+                  {localBackupBusy ? 'جارٍ التحديث…' : 'حفظ نسخة اليوم (بدون تكرار)'}
                 </button>
 
-                <label className={`rounded-xl border p-3 text-center text-xs font-bold ${isRestricted ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}>
+                <label className={`rounded-xl border p-3 text-center text-xs font-bold ${isRestricted || localRestoreBusy ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}>
                   <Upload className="mx-auto mb-2 h-5 w-5" />
-                  استرجاع من ملف
-                  <input type="file" accept=".zip,.json" onChange={restore} className="hidden" disabled={isRestricted} />
+                  استرجاع من ملفات
+                  <input type="file" accept=".zip,.json" multiple onChange={(e) => void restore(e)} className="hidden" disabled={isRestricted || localRestoreBusy} />
                 </label>
 
                 <button
+                  type="button"
                   disabled={isRestricted}
                   onClick={async () => {
                     try {
@@ -880,9 +1406,11 @@ export const SettingsScreen: React.FC<Props> = ({
 
               <div className="grid grid-cols-2 gap-2">
                 <button
+                  type="button"
                   onClick={async () => {
                     try {
                       const r = await createCloudSnapshot();
+                      setLastCloudSnapshotAt(r.createdAt);
                       notify(`تم نسخ بياناتي سحابياً: ${r.recordCount} سجل في النسخة ${r.createdAt.slice(0, 10)}`);
                     } catch (e) {
                       notify(e instanceof Error ? e.message : 'تعذر نسخ البيانات سحابياً');
@@ -894,6 +1422,7 @@ export const SettingsScreen: React.FC<Props> = ({
                 </button>
 
                 <button
+                  type="button"
                   disabled={isRestricted}
                   onClick={async () => {
                     try {
@@ -918,24 +1447,97 @@ export const SettingsScreen: React.FC<Props> = ({
                 <span>جرد المخزون الشامل</span>
               </button>
 
-              <label className={label}>
-                تكرار النسخ السحابي التلقائي
-                <select
+              {/* Cloud Auto-Backup Quick Button (3 Times Daily) + Schedule Select */}
+              <div className={`rounded-xl border p-3 space-y-2.5 ${theme.secondaryBox}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-[#0B3D2E] dark:text-[#C9A961]">جدول النسخ السحابي التلقائي</p>
+                    <p className={`text-[10px] mt-0.5 ${theme.textSecondary}`}>
+                      النظام الحالي: <b>{getCloudBackupFrequencyLabel(cloudFrequency)}</b>
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      cloudFrequency === 'three_times_daily'
+                        ? 'bg-emerald-700 text-white'
+                        : 'bg-gray-200 text-gray-700 dark:bg-gray-800 dark:text-gray-300'
+                    }`}
+                  >
+                    {cloudFrequency === 'three_times_daily' ? '3 مرات/يوم ✓' : cloudFrequency === 'manual' ? 'يدوي' : 'مجدول'}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
                   disabled={isRestricted}
-                  value={cloudFrequency}
-                  onChange={(e) => {
-                    const v = e.target.value as typeof cloudFrequency;
-                    setCloudFrequency(v);
-                    db.saveSharedPreferences({ cloud_backup_frequency: v });
+                  onClick={() => {
+                    const nextFreq: CloudBackupFrequency =
+                      cloudFrequency === 'three_times_daily' ? 'manual' : 'three_times_daily';
+                    setCloudFrequency(nextFreq);
+                    db.saveSharedPreferences({ cloud_backup_frequency: nextFreq });
+                    window.dispatchEvent(new CustomEvent('bagalati:cloud-schedule-changed'));
+                    notify(
+                      nextFreq === 'three_times_daily'
+                        ? 'تم تفعيل النسخ السحابي التلقائي 3 مرات في اليوم (كل 8 ساعات)'
+                        : 'تم إيقاف النسخ السحابي التلقائي وتحويله ليدوي',
+                    );
                   }}
-                  className={input}
+                  className={`w-full rounded-xl py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-1.5 transition disabled:opacity-40 ${
+                    cloudFrequency === 'three_times_daily'
+                      ? 'border border-emerald-600 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200'
+                      : 'bg-[#0B3D2E] text-white hover:bg-[#06231A]'
+                  }`}
                 >
-                  <option value="manual">متوقف (يدوي فقط)</option>
-                  <option value="daily">يومياً تلقائياً</option>
-                  <option value="weekly">أسبوعياً</option>
-                  <option value="shift_close">بعد كل إغلاق وردية</option>
-                </select>
-              </label>
+                  <Clock className="w-4 h-4 text-[#C9A961] shrink-0" />
+                  <span>
+                    {cloudFrequency === 'three_times_daily'
+                      ? 'مفعّل: النسخ السحابي التلقائي 3 مرات في اليوم (اضغط للإيقاف)'
+                      : 'تفعيل النسخ السحابي التلقائي (3 مرات في اليوم)'}
+                  </span>
+                </button>
+
+                <label className={label}>
+                  أو اختر تكرار النسخ السحابي التلقائي:
+                  <select
+                    disabled={isRestricted}
+                    value={cloudFrequency}
+                    onChange={(e) => {
+                      const v = e.target.value as CloudBackupFrequency;
+                      setCloudFrequency(v);
+                      db.saveSharedPreferences({ cloud_backup_frequency: v });
+                      window.dispatchEvent(new CustomEvent('bagalati:cloud-schedule-changed'));
+                      notify(`تم ضبط النسخ السحابي التلقائي: ${getCloudBackupFrequencyLabel(v)}`);
+                    }}
+                    className={input}
+                  >
+                    <option value="manual">متوقف (يدوي فقط)</option>
+                    <option value="three_times_daily">3 مرات في اليوم (كل 8 ساعات)</option>
+                    <option value="daily">يومياً تلقائياً (كل 24 ساعة)</option>
+                    <option value="weekly">أسبوعياً</option>
+                    <option value="shift_close">بعد كل إغلاق وردية</option>
+                  </select>
+                </label>
+
+                <div className={`text-[10px] space-y-0.5 ${theme.textMuted}`}>
+                  <p>
+                    آخر نسخة سحابية:{' '}
+                    <span className="font-mono" dir="ltr">
+                      {lastCloudSnapshotAt ? lastCloudSnapshotAt.replace('T', ' ').slice(0, 16) : 'لم يتم بعد'}
+                    </span>
+                  </p>
+                  {(() => {
+                    const nextIso = getNextCloudBackupAt(cloudFrequency, lastCloudSnapshotAt);
+                    return nextIso ? (
+                      <p>
+                        موعد النسخة السحابية القادمة:{' '}
+                        <span className="font-mono" dir="ltr">
+                          {nextIso.replace('T', ' ').slice(0, 16)}
+                        </span>
+                      </p>
+                    ) : null;
+                  })()}
+                </div>
+              </div>
 
               <label className={label}>
                 عدد النسخ المحلية للاحتفاظ بها
@@ -1157,10 +1759,21 @@ export const SettingsScreen: React.FC<Props> = ({
 
           {section === 'about' && (
             <div className={card}>
-              <h2 className="text-sm font-bold">حول التطبيق والدعم</h2>
-              <p className="text-xs">
-                رقم إصدار التطبيق الحالي: <b className="font-mono">{APP_VERSION}</b>
-              </p>
+              <div className="flex items-center gap-3">
+                <div className="w-16 h-16 rounded-full overflow-hidden bg-[#080D22] border-2 border-[#C9A961] shadow-md shrink-0">
+                  <img
+                    src="/assets/aistudio/bagalati-pro-logo_d67f6f1e.jpg"
+                    alt="بروفايل تطبيق بقالتي الذكية"
+                    className="w-full h-full object-cover scale-[1.14]"
+                  />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold">حول التطبيق والدعم</h2>
+                  <p className="text-xs mt-1">
+                    رقم إصدار التطبيق الحالي: <b className="font-mono">{APP_VERSION}</b>
+                  </p>
+                </div>
+              </div>
               <div className="grid gap-2">
                 <button
                   type="button"
@@ -1171,8 +1784,22 @@ export const SettingsScreen: React.FC<Props> = ({
                   <Share2 className="w-4 h-4 text-[#C9A961]" />
                   <span>مشاركة التطبيق (رابط التحميل الرسمي)</span>
                 </button>
-                <button onClick={() => notify('تطبيق بقالتي برو — نسخة 1.4.6 الموحدة لإدارة المبيعات والمخزون والعملاء')} className="rounded-xl border p-3 text-right text-xs font-bold">
-                  دليل الاستخدام السريع
+                <button
+                  type="button"
+                  onClick={() => setShowQuickGuide(true)}
+                  className={`rounded-xl border p-3 text-right text-xs font-bold flex items-center justify-between gap-2 transition ${
+                    isDarkMode
+                      ? 'border-gray-700 hover:bg-gray-800 text-gray-100'
+                      : 'border-gray-200 hover:bg-emerald-50/70 text-gray-800'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <BookOpen className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                    <span>دليل الاستخدام السريع</span>
+                  </span>
+                  <span className="text-[11px] font-normal text-emerald-700 dark:text-emerald-400">
+                    شرح جميع الشاشات
+                  </span>
                 </button>
                 <a
                   href={`https://wa.me/${OWNER_SUPPORT_WHATSAPP_DIGITS}?text=${encodeURIComponent('طلب دعم فني لتطبيق بقالتي برو')}`}
@@ -1192,24 +1819,9 @@ export const SettingsScreen: React.FC<Props> = ({
         </main>
       </div>
 
-      {showPin && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <form onSubmit={changePin} className={`${theme.cardBg} w-full max-w-sm rounded-2xl p-5 space-y-3`}>
-            <h3 className="font-bold">تغيير رمز PIN</h3>
-            <input type="password" inputMode="numeric" maxLength={6} value={newPin} onChange={(e) => setNewPin(e.target.value)} placeholder="4 إلى 6 أرقام" className={input} required />
-            <div className="grid grid-cols-2 gap-2">
-              <button className="rounded-xl bg-emerald-700 py-2.5 text-xs font-bold text-white">حفظ</button>
-              <button type="button" onClick={() => setShowPin(false)} className="rounded-xl border py-2.5 text-xs">
-                إلغاء
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
       {showBiometricPrompt && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <form onSubmit={(e) => void confirmEnableBiometric(e)} className={`${theme.cardBg} w-full max-w-sm rounded-2xl p-5 space-y-3`}>
+          <form onSubmit={(e) => void confirmEnableBiometric(e)} className={`${theme.cardBg} w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl p-5 space-y-3`}>
             <h3 className="font-bold text-sm">تفعيل بصمة الدخول</h3>
             <p className="text-xs text-gray-500">أدخل كلمة المرور الحالية لتأكيد تفعيل الدخول ببصمة الهاتف.</p>
             <input type="password" value={biometricPwd} onChange={(e) => setBiometricPwd(e.target.value)} placeholder="كلمة المرور الحالية" className={input} required />
@@ -1225,7 +1837,7 @@ export const SettingsScreen: React.FC<Props> = ({
 
       {showClearConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <div className={`${theme.cardBg} w-full max-w-sm rounded-2xl p-5 space-y-3 border border-red-400`}>
+          <div className={`${theme.cardBg} w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl p-5 space-y-3 border border-red-400`}>
             <h3 className="font-bold text-sm text-red-600">تأكيد مسح البيانات المحلية</h3>
             <p className="text-xs leading-relaxed">سيتم حذف كافة بيانات المتجر المحلية من هذا الجهاز وإعادته للوضع الافتراضي دون المساس بالنسخ السحابية.</p>
             <div className="grid grid-cols-2 gap-2">
@@ -1251,7 +1863,7 @@ export const SettingsScreen: React.FC<Props> = ({
 
       {showDeleteAccountConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <div className={`${theme.cardBg} w-full max-w-sm rounded-2xl p-5 space-y-3 border-2 border-red-600`}>
+          <div className={`${theme.cardBg} w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl p-5 space-y-3 border-2 border-red-600`}>
             <h3 className="font-bold text-sm text-red-600">تسجيل الخروج وحذف الحساب محلياً</h3>
             <p className="text-xs leading-relaxed">
               تنبيه: سيؤدي هذا الإجراء إلى حذف جميع بيانات هذا الحساب من هذا الجهاز وتسجيل الخروج فوراً. لن يؤثر ذلك على بيانات السحابة إن وُجدت نسخة سحابية محفوظة مسبقاً.
@@ -1274,7 +1886,7 @@ export const SettingsScreen: React.FC<Props> = ({
 
       {showPassword && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <form onSubmit={changePassword} className={`${theme.cardBg} w-full max-w-sm rounded-2xl p-5 space-y-3 border border-[#C9A961]/40`}>
+          <form onSubmit={changePassword} className={`${theme.cardBg} w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl p-5 space-y-3 border border-[#C9A961]/40`}>
             <h3 className="font-bold text-sm">تغيير كلمة المرور</h3>
             <p className={`text-xs leading-relaxed ${theme.textSecondary}`}>
               أدخل كلمة المرور الحالية أو المؤقتة التي منحتك إياها الإدارة، ثم اختر كلمة مرور جديدة قوية من 8 أحرف على الأقل لحماية حسابك.
@@ -1343,6 +1955,15 @@ export const SettingsScreen: React.FC<Props> = ({
           </form>
         </div>
       )}
+
+      <QuickUserGuideModal
+        isOpen={showQuickGuide}
+        onClose={() => setShowQuickGuide(false)}
+        onNavigateScreen={(targetScreen, targetParams) => {
+          setShowQuickGuide(false);
+          onNavigate(targetScreen, targetParams);
+        }}
+      />
     </div>
   );
 };

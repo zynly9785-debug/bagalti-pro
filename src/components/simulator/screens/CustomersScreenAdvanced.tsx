@@ -51,12 +51,14 @@ import { OutboxQueueModal } from '../customers/OutboxQueueModal.tsx';
 
 interface Props {
   storeId: number;
+  isActive?: boolean;
   onNavigate: (screen: string, params?: Record<string, unknown>) => void;
   onBack?: () => void;
 }
 
 export const CustomersScreenAdvanced: React.FC<Props> = ({
   storeId,
+  isActive = true,
   onNavigate,
   onBack,
 }) => {
@@ -127,8 +129,10 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
   }, [storeId]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    if (isActive) {
+      load();
+    }
+  }, [load, isActive]);
 
   // Automatic background cloud sync when online (sharing and all local actions stay 100% offline-first)
   useEffect(() => {
@@ -853,7 +857,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
           aria-modal="true"
           aria-label="جدولة موعد السداد"
         >
-          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl`}>
+          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl max-h-[90vh] overflow-y-auto`}>
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-sm flex items-center gap-1.5">
                 <CalendarClock className="w-4 h-4 text-[#C9A961]" />
@@ -904,7 +908,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
           aria-modal="true"
           aria-label="دمج عميل"
         >
-          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl`}>
+          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl max-h-[90vh] overflow-y-auto`}>
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-sm flex items-center gap-1.5">
                 <Merge className="w-4 h-4 text-[#C9A961]" />
@@ -974,7 +978,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
           aria-modal="true"
           aria-label="تأكيد أرشفة العميل"
         >
-          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl`}>
+          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl max-h-[90vh] overflow-y-auto`}>
             <h3 className="font-bold text-sm flex items-center gap-2">
               <Archive className="w-4 h-4 text-amber-500" />
               <span>أرشفة العميل: {archiveConfirmCustomer.name}</span>
@@ -1025,7 +1029,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
           aria-modal="true"
           aria-label="تأكيد الحذف الآمن"
         >
-          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl`}>
+          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl max-h-[90vh] overflow-y-auto`}>
             <h3 className="font-bold text-sm flex items-center gap-2 text-red-500">
               <Trash2 className="w-4 h-4" />
               <span>حذف آمن — {deleteConfirmCustomer.name}</span>

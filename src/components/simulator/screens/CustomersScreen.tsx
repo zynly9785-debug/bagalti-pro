@@ -328,7 +328,7 @@ export const CustomersScreen: React.FC<CustomersScreenProps> = ({ storeId, onNav
 
       {editingCustomer && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-          <form onSubmit={handleSaveCustomerDetails} className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border ${isDarkMode ? 'border-emerald-800' : 'border-[#C9A961]'} space-y-3`}>
+          <form onSubmit={handleSaveCustomerDetails} className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border ${isDarkMode ? 'border-emerald-800' : 'border-[#C9A961]'} space-y-3 max-h-[90vh] overflow-y-auto`}>
             <h3 className={`font-bold text-sm ${theme.textPrimary}`}>تعديل بيانات العميل</h3>
             <div>
               <label className={`block text-xs font-bold ${theme.textPrimary} mb-1`}>اسم العميل:</label>
@@ -350,7 +350,7 @@ export const CustomersScreen: React.FC<CustomersScreenProps> = ({ storeId, onNav
       {/* Repay Dialog */}
       {repayTargetCustomer && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border ${isDarkMode ? 'border-emerald-800' : 'border-[#C9A961]'} space-y-3`}>
+          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border ${isDarkMode ? 'border-emerald-800' : 'border-[#C9A961]'} space-y-3 max-h-[90vh] overflow-y-auto`}>
             <h3 className={`font-bold text-sm ${theme.textPrimary}`}>
               تسديد دفعة: {repayTargetCustomer.name}
             </h3>
@@ -394,7 +394,7 @@ export const CustomersScreen: React.FC<CustomersScreenProps> = ({ storeId, onNav
       {/* Post-Repayment Receipt Dialog */}
       {repaymentReceipt && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs animate-in zoom-in-95">
-          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border-2 border-emerald-700 text-center space-y-3`}>
+          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border-2 border-emerald-700 text-center space-y-3 max-h-[90vh] overflow-y-auto`}>
             <div className={`w-12 h-12 rounded-full ${isDarkMode ? 'bg-emerald-950 text-emerald-300' : 'bg-emerald-100 text-[#0B3D2E]'} flex items-center justify-center mx-auto`}>
               <CheckCircle2 className="w-7 h-7 text-emerald-500" />
             </div>
@@ -442,7 +442,7 @@ export const CustomersScreen: React.FC<CustomersScreenProps> = ({ storeId, onNav
       {/* Edit Credit Limit Modal */}
       {editingCreditLimitCustomer && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border ${isDarkMode ? 'border-emerald-800' : 'border-[#C9A961]'} space-y-3`}>
+          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border ${isDarkMode ? 'border-emerald-800' : 'border-[#C9A961]'} space-y-3 max-h-[90vh] overflow-y-auto`}>
             <h3 className={`font-bold text-sm ${theme.textPrimary}`}>
               تعديل سقف الائتمان (الحد الأقصى للديون)
             </h3>
@@ -484,7 +484,7 @@ export const CustomersScreen: React.FC<CustomersScreenProps> = ({ storeId, onNav
       {/* Add Customer Modal */}
       {showAddCustomerModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border ${isDarkMode ? 'border-emerald-800' : 'border-[#C9A961]'} space-y-3`}>
+          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border ${isDarkMode ? 'border-emerald-800' : 'border-[#C9A961]'} space-y-3 max-h-[90vh] overflow-y-auto`}>
             <h3 className={`font-bold text-sm ${theme.textPrimary}`}>إضافة عميل جديد</h3>
 
             <form onSubmit={handleCreateCustomer} className="space-y-2.5">

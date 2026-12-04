@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRight, Check, Edit3, Plus, Receipt, Search, Share2, Trash2, X } from 'lucide-react';
 import { db } from '../../../db/sqlite-simulation.ts';
 import { Expense } from '../../../types/index.ts';
@@ -8,7 +8,9 @@ import { useTheme } from '../../../context/ThemeContext.tsx';
 
 interface ExpensesScreenProps {
   storeId: number;
+  isActive?: boolean;
   onNavigate: (screen: string, params?: Record<string, unknown>) => void;
+  onBack?: () => void;
 }
 
 const CATEGORIES = ['مشتريات بضاعة', 'إيجار', 'كهرباء وماء', 'رواتب وأجور', 'نقل وتوصيل', 'صيانة', 'اتصالات وإنترنت', 'رسوم حكومية', 'ضيافة', 'أخرى'];
@@ -18,7 +20,12 @@ const todayLocal = () => {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 };
 
-export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavigate }) => {
+export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
+  storeId,
+  isActive = true,
+  onNavigate,
+  onBack,
+}) => {
   const { theme, isDarkMode } = useTheme();
   const restriction = db.getStoreRestriction(storeId);
   const isRestricted = restriction.restricted;
@@ -41,6 +48,12 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
   const [error, setError] = useState('');
 
   const refresh = () => setItems(db.getExpenses(storeId));
+
+  useEffect(() => {
+    if (isActive) {
+      setItems(db.getExpenses(storeId));
+    }
+  }, [storeId, isActive]);
   const filtered = useMemo(() => {
     const q = search.trim().toLocaleLowerCase();
     return items.filter((item) => {
@@ -154,7 +167,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
     <div className={`flex-1 flex flex-col overflow-hidden relative ${theme.screenBg} ${theme.textPrimary}`}>
       <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between shadow-md border-b border-[#C9A961]/30">
         <div className="flex items-center gap-2">
-          <button onClick={() => onNavigate('dashboard')} className="p-1 hover:bg-white/10 rounded-full" aria-label="رجوع">
+          <button type="button" onClick={() => (onBack ? onBack() : onNavigate('dashboard'))} className="p-1 hover:bg-white/10 rounded-full" aria-label="رجوع">
             <ArrowRight className="w-5 h-5" />
           </button>
           <div>
@@ -244,7 +257,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
 
       {deleteTarget && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className={`${theme.cardBg} w-full max-w-xs rounded-3xl p-5 border border-red-400 space-y-3 text-center`}>
+          <div className={`${theme.cardBg} w-full max-w-xs rounded-3xl p-5 border border-red-400 space-y-3 text-center max-h-[90vh] overflow-y-auto`}>
             <h3 className="font-bold text-sm text-red-600">حذف سجل المصروف؟</h3>
             <p className="text-xs">
               سيتم حذف مصروف {formatCurrency(deleteTarget.amount)} بتاريخ {deleteTarget.date}.

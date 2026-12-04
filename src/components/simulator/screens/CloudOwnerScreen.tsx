@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, RefreshCw, Search, Store, Clock, Check, Ban, Plus, MessageSquare, Bell, Copy, Megaphone } from 'lucide-react';
+import { ArrowRight, RefreshCw, Search, Store, Clock, Check, Ban, Plus, MessageSquare, Bell, Copy, Megaphone, Trash2, AlertTriangle } from 'lucide-react';
 import { supabase } from '../../../supabaseClient.ts';
 import { formatCurrency, validatePackageInput } from '../../../utils/pureLogic.ts';
 import { useTheme } from '../../../context/ThemeContext.tsx';
@@ -8,10 +8,19 @@ import {
   NOTIFICATION_RELAY_PREFIX,
   STORE_NOTIFICATIONS_SETUP_SQL,
   extractCloudErrorInfo,
+  isMissingColumnError,
   isNotificationRelayPackage,
   sendCloudBroadcastNotification,
   sendCloudStoreNotification,
 } from '../../../services/notificationsService.ts';
+import {
+  INACTIVE_STORE_PURGE_SQL,
+  fetchCloudStoresActivityMap,
+  purgeInactiveCloudStore,
+  sendInactivityDeletionWarningNotification,
+  type StoreActivitySummary,
+} from '../../../services/inactiveStoresService.ts';
+import { INACTIVE_PURGE_DAYS, getInactivityDays } from '../../../utils/cloudBackupSchedule.ts';
 
 type CloudStore = {
   id: string;
@@ -26,9 +35,12 @@ type CloudStore = {
   subscription_price: number;
   suspension_reason: string | null;
   created_at: string;
+  updated_at?: string;
+  last_active_at?: string;
+  deletion_warned_at?: string | null;
 };
 type CloudPackage = { id: string; name: string; duration_days: number; price: number; description: string; is_active: boolean };
-type StoreFilter = 'all' | 'active' | 'expired' | 'suspended' | 'soon';
+type StoreFilter = 'all' | 'active' | 'expired' | 'suspended' | 'soon' | 'inactive_1y';
 
 export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: Record<string, unknown>) => void }> = ({
   onNavigate,
@@ -68,6 +80,12 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
   const [needsSqlSetup, setNeedsSqlSetup] = useState(false);
   const [sqlCopied, setSqlCopied] = useState(false);
 
+  const [activityByStore, setActivityByStore] = useState<Map<string, StoreActivitySummary>>(new Map());
+  const [purgeTarget, setPurgeTarget] = useState<CloudStore | null>(null);
+  const [purgeConfirmedCheck, setPurgeConfirmedCheck] = useState(false);
+  const [needsPurgeSqlSetup, setNeedsPurgeSqlSetup] = useState(false);
+  const [purgeSqlCopied, setPurgeSqlCopied] = useState(false);
+
   const [pkgName, setPkgName] = useState('');
   const [pkgDays, setPkgDays] = useState('30');
   const [pkgPrice, setPkgPrice] = useState('0');
@@ -82,21 +100,31 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
       return;
     }
     try {
-      const [s, p] = await Promise.all([
-        supabase
-          .from('stores')
-          .select('id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_price,suspension_reason,created_at')
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('subscription_packages')
-          .select('id,name,duration_days,price,description,is_active')
-          .not('name', 'like', `${NOTIFICATION_RELAY_PREFIX}%`)
-          .order('created_at', { ascending: false }),
-      ]);
-      if (s.error) throw s.error;
+      const selectWithActivity =
+        'id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_price,suspension_reason,created_at,updated_at,last_active_at,deletion_warned_at';
+      const selectFallback =
+        'id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_price,suspension_reason,created_at,updated_at';
+
+      const firstAttempt = await supabase.from('stores').select(selectWithActivity).order('created_at', { ascending: false });
+      let storesRows: CloudStore[] = (firstAttempt.data || []) as CloudStore[];
+      let storesError = firstAttempt.error;
+      if (storesError && isMissingColumnError(extractCloudErrorInfo(storesError))) {
+        const fallbackAttempt = await supabase.from('stores').select(selectFallback).order('created_at', { ascending: false });
+        storesRows = (fallbackAttempt.data || []) as CloudStore[];
+        storesError = fallbackAttempt.error;
+      }
+      const p = await supabase
+        .from('subscription_packages')
+        .select('id,name,duration_days,price,description,is_active')
+        .not('name', 'like', `${NOTIFICATION_RELAY_PREFIX}%`)
+        .order('created_at', { ascending: false });
+      if (storesError) throw storesError;
       if (p.error) throw p.error;
-      setStores((s.data || []) as CloudStore[]);
+      const loadedStores = storesRows;
+      setStores(loadedStores);
       setPackages(((p.data || []) as CloudPackage[]).filter((pkg) => !isNotificationRelayPackage(pkg)));
+      const activityMap = await fetchCloudStoresActivityMap(loadedStores);
+      setActivityByStore(activityMap);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'تعذر تحميل بيانات الإدارة. تحقق من حساب مالك التطبيق.');
     } finally {
@@ -113,20 +141,39 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
     return Number.isFinite(expiry) ? Math.max(0, Math.ceil((expiry - Date.now()) / 86400000)) : 0;
   };
 
+  const getStoreInactivity = (s: CloudStore) => {
+    const summary = activityByStore.get(s.id);
+    if (summary) return summary;
+    const effective = s.last_active_at || s.updated_at || s.created_at;
+    return {
+      store_id: s.id,
+      effective_last_active_at: effective,
+      inactive_days: getInactivityDays(effective),
+      deletion_warned_at: s.deletion_warned_at || null,
+    };
+  };
+
+  const inactive1yCount = useMemo(
+    () => stores.filter((s) => getStoreInactivity(s).inactive_days >= INACTIVE_PURGE_DAYS).length,
+    [stores, activityByStore],
+  );
+
   const filtered = useMemo(
     () =>
       stores.filter((s) => {
         const q = `${s.store_name} ${s.owner_name} ${s.phone}`.toLowerCase().includes(query.trim().toLowerCase());
         const d = left(s.subscription_end);
+        const inactiveDays = getStoreInactivity(s).inactive_days;
         const matchesFilter =
           storeFilter === 'all' ||
           (storeFilter === 'active' && s.status === 'active' && d > 0) ||
           (storeFilter === 'expired' && s.status === 'active' && d <= 0) ||
           (storeFilter === 'suspended' && s.status === 'suspended') ||
-          (storeFilter === 'soon' && s.status === 'active' && d > 0 && d <= 10);
+          (storeFilter === 'soon' && s.status === 'active' && d > 0 && d <= 10) ||
+          (storeFilter === 'inactive_1y' && inactiveDays >= INACTIVE_PURGE_DAYS);
         return q && matchesFilter;
       }),
-    [stores, query, storeFilter],
+    [stores, query, storeFilter, activityByStore],
   );
 
   const openEdit = (s: CloudStore, forceActiveReset = false) => {
@@ -367,6 +414,71 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
     }
   };
 
+  const handleCopyPurgeSqlSetup = async () => {
+    try {
+      await navigator.clipboard.writeText(INACTIVE_STORE_PURGE_SQL);
+      setPurgeSqlCopied(true);
+    } catch {
+      setPurgeSqlCopied(false);
+    }
+  };
+
+  const handleSendDeletionWarning = async (s: CloudStore) => {
+    const info = getStoreInactivity(s);
+    setBusy(true);
+    setError('');
+    setModalError('');
+    try {
+      const res = await sendInactivityDeletionWarningNotification({
+        cloudStoreId: s.id,
+        storeName: s.store_name,
+        ownerName: s.owner_name,
+        storePhone: s.phone,
+        inactiveDays: info.inactive_days,
+      });
+      setActivityByStore((prev) => {
+        const next = new Map(prev);
+        next.set(s.id, { ...info, deletion_warned_at: res.warnedAt });
+        return next;
+      });
+      setNotice(`تم إرسال إشعار تحذير الحذف مع خيار تجديد الاشتراك إلى "${s.store_name}".`);
+      window.setTimeout(() => setNotice(''), 5000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر إرسال إشعار تحذير الحذف.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmPurgeStore = async () => {
+    if (!purgeTarget || !purgeConfirmedCheck) return;
+    setBusy(true);
+    setModalError('');
+    setNeedsPurgeSqlSetup(false);
+    setPurgeSqlCopied(false);
+    try {
+      const res = await purgeInactiveCloudStore({
+        cloudStoreId: purgeTarget.id,
+        confirm: true,
+      });
+      if (!res.ok) {
+        setModalError(res.message);
+        if (res.needsSqlSetup) setNeedsPurgeSqlSetup(true);
+        return;
+      }
+      const deletedName = purgeTarget.store_name;
+      setPurgeTarget(null);
+      setPurgeConfirmedCheck(false);
+      setNotice(`تم تأكيد المالك وحذف جميع بيانات متجر "${deletedName}" من Supabase بنجاح.`);
+      window.setTimeout(() => setNotice(''), 6000);
+      await load();
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : 'تعذر حذف بيانات المتجر من Supabase.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const active = stores.filter((s) => s.status === 'active' && left(s.subscription_end) > 0).length;
   const suspended = stores.filter((s) => s.status === 'suspended').length;
 
@@ -385,7 +497,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
         </button>
       </header>
 
-      <main className="p-3 flex-1 overflow-y-auto space-y-3">
+      <main className="p-3 pb-6 flex-1 overflow-y-auto space-y-3">
         <section className="grid grid-cols-3 gap-2 text-center">
           {[
             [stores.length, 'كل المتاجر'],
@@ -441,7 +553,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
               <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="بحث باسم المتجر أو المالك أو الهاتف" className={`w-full rounded-xl border ${theme.borderColor} ${theme.inputBg} pr-9 p-2.5 text-xs`} />
             </div>
 
-            <div className="flex gap-1.5 overflow-x-auto text-[10px]">
+            <div className="flex gap-1.5 overflow-x-auto text-[10px] pb-1">
               {(
                 [
                   ['all', 'الكل'],
@@ -449,9 +561,23 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
                   ['expired', 'المنتهية اشتراكاتها'],
                   ['suspended', 'الموقوفة'],
                   ['soon', 'قريبة الانتهاء (≤ 10 أيام)'],
+                  ['inactive_1y', `خاملة (+سنة: ${inactive1yCount})`],
                 ] as const
               ).map(([id, label]) => (
-                <button key={id} onClick={() => setStoreFilter(id)} className={`whitespace-nowrap rounded-lg border px-3 py-2 font-bold ${storeFilter === id ? 'bg-[#0B3D2E] text-white' : 'bg-white text-gray-700'}`}>
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setStoreFilter(id)}
+                  className={`whitespace-nowrap rounded-lg border px-3 py-2 font-bold ${
+                    storeFilter === id
+                      ? id === 'inactive_1y'
+                        ? 'bg-red-700 text-white border-red-700'
+                        : 'bg-[#0B3D2E] text-white'
+                      : id === 'inactive_1y' && inactive1yCount > 0
+                        ? 'bg-red-50 text-red-700 border-red-300'
+                        : 'bg-white text-gray-700'
+                  }`}
+                >
                   {label}
                 </button>
               ))}
@@ -460,11 +586,23 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
             {filtered.map((s) => {
               const daysLeft = left(s.subscription_end);
               const isExpired = s.status === 'active' && daysLeft <= 0;
+              const activity = getStoreInactivity(s);
+              const isInactiveOneYear = activity.inactive_days >= INACTIVE_PURGE_DAYS;
               return (
-                <article key={s.id} className={`${theme.cardBg} border ${theme.borderColor} rounded-2xl p-3 space-y-2`}>
+                <article
+                  key={s.id}
+                  className={`${theme.cardBg} border ${isInactiveOneYear ? 'border-red-400' : theme.borderColor} rounded-2xl p-3 space-y-2`}
+                >
                   <div className="flex justify-between gap-2">
                     <div>
-                      <b className="text-sm">{s.store_name}</b>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <b className="text-sm">{s.store_name}</b>
+                        {isInactiveOneYear && (
+                          <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-800 border border-red-300">
+                            خامل منذ {activity.inactive_days} يوماً (+سنة)
+                          </span>
+                        )}
+                      </div>
                       <p className="text-[11px] opacity-70">
                         {s.owner_name} · {s.phone}
                       </p>
@@ -478,6 +616,17 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
                   <div className="grid grid-cols-2 gap-2 text-[11px]">
                     <span>بدء الاشتراك: {new Date(s.created_at).toLocaleDateString('ar-YE')}</span>
                     <span>انتهاء الاشتراك: {new Date(s.subscription_end).toLocaleDateString('ar-YE')}</span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] opacity-80">
+                    <span>
+                      آخر نشاط: {new Date(activity.effective_last_active_at).toLocaleDateString('ar-YE')} ({activity.inactive_days} يوم خمول)
+                    </span>
+                    {activity.deletion_warned_at && (
+                      <span className="rounded-full bg-amber-100 text-amber-900 px-2 py-0.5 font-bold">
+                        تم إرسال تحذير الحذف ({new Date(activity.deletion_warned_at).toLocaleDateString('ar-YE')})
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex justify-between text-[11px]">
@@ -546,6 +695,39 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
                     >
                       منح كلمة مرور جديدة
                     </button>
+
+                    {isInactiveOneYear && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleSendDeletionWarning(s)}
+                          className="col-span-2 rounded-xl border border-amber-500 bg-amber-50 text-amber-950 py-2 px-2 text-xs font-bold flex items-center justify-center gap-1.5"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                          <span>
+                            {activity.deletion_warned_at
+                              ? 'إعادة إرسال تحذير الحذف + خيار التجديد'
+                              : 'إرسال تحذير حذف البيانات + خيار التجديد'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setModalError('');
+                            setNeedsPurgeSqlSetup(false);
+                            setPurgeSqlCopied(false);
+                            setPurgeConfirmedCheck(false);
+                            setPurgeTarget(s);
+                          }}
+                          className="col-span-2 rounded-xl bg-red-700 hover:bg-red-800 text-white py-2 px-2 text-xs font-bold flex items-center justify-center gap-1.5"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>حذف بيانات المستخدم من Supabase (بتأكيد المالك)</span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 </article>
               );
@@ -598,7 +780,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
       {/* Modal: Send Reminder (in-app + WhatsApp link, no window.open) */}
       {remindTarget && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <div className="w-full max-w-sm rounded-2xl bg-white p-4 space-y-3 text-gray-900">
+          <div className="w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-4 space-y-3 text-gray-900">
             <div className="flex justify-between items-center">
               <b className="text-sm">تذكير متجر: {remindTarget.store_name}</b>
               <button type="button" onClick={() => setRemindTarget(null)} aria-label="إغلاق">
@@ -657,7 +839,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
       {/* Modal: Send Broadcast Message to All Users */}
       {broadcastOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <form onSubmit={handleSendBroadcast} className="w-full max-w-sm rounded-2xl bg-white p-4 space-y-3 text-gray-900">
+          <form onSubmit={handleSendBroadcast} className="w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-4 space-y-3 text-gray-900">
             <div className="flex justify-between items-center">
               <b className="text-sm flex items-center gap-1.5 text-[#0B3D2E]">
                 <Megaphone className="w-4 h-4 text-[#C9A961]" />
@@ -735,7 +917,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
                 setMsgBody('');
               }
             }}
-            className="w-full max-w-sm rounded-2xl bg-white p-4 space-y-3 text-gray-900"
+            className="w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-4 space-y-3 text-gray-900"
           >
             <div className="flex justify-between items-center">
               <b className="text-sm">إرسال رسالة خاصة إلى {messageTarget.store_name}</b>
@@ -832,7 +1014,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
 
       {resetTarget && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <form onSubmit={resetMerchantPassword} className="w-full max-w-sm rounded-2xl bg-white p-4 space-y-3 text-gray-900">
+          <form onSubmit={resetMerchantPassword} className="w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-4 space-y-3 text-gray-900">
             <div className="flex justify-between items-center">
               <b className="text-sm">إعادة تعيين كلمة مرور {resetTarget.store_name}</b>
               <button
@@ -881,6 +1063,118 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Modal: Owner-Confirmed Purge of 1-Year Inactive Store from Supabase */}
+      {purgeTarget && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-4 space-y-3 text-gray-900 border-2 border-red-600">
+            <div className="flex justify-between items-center border-b pb-2">
+              <b className="text-sm text-red-700 flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>تأكيد حذف حساب خامل من Supabase</span>
+              </b>
+              <button
+                type="button"
+                onClick={() => {
+                  setPurgeTarget(null);
+                  setPurgeConfirmedCheck(false);
+                  setModalError('');
+                }}
+                aria-label="إغلاق"
+              >
+                ×
+              </button>
+            </div>
+
+            {(() => {
+              const info = getStoreInactivity(purgeTarget);
+              return (
+                <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs space-y-1">
+                  <p>
+                    المتجر: <b>{purgeTarget.store_name}</b> ({purgeTarget.owner_name})
+                  </p>
+                  <p>الهاتف: {purgeTarget.phone}</p>
+                  <p>
+                    مدة عدم الاستخدام: <b className="text-red-700">{info.inactive_days} يوماً</b> (أكثر من سنة)
+                  </p>
+                  <p>
+                    إشعار التحذير المسبق:{' '}
+                    <b>
+                      {info.deletion_warned_at
+                        ? `تم الإرسال بتاريخ ${new Date(info.deletion_warned_at).toLocaleDateString('ar-YE')}`
+                        : 'لم يُرسل إشعار تحذير بعد'}
+                    </b>
+                  </p>
+                </div>
+              );
+            })()}
+
+            {!getStoreInactivity(purgeTarget).deletion_warned_at && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleSendDeletionWarning(purgeTarget)}
+                className="w-full rounded-xl border border-amber-500 bg-amber-50 py-2 px-3 text-xs font-bold text-amber-900"
+              >
+                إرسال إشعار تحذير الحذف + خيار تجديد الاشتراك أولاً
+              </button>
+            )}
+
+            <p className="text-[11px] leading-relaxed text-gray-700">
+              سيؤدي هذا الإجراء إلى حذف جميع بيانات المتجر، الفواتير، المزامنة السحابية، النسخ السحابية، والإشعارات من قاعدة <b>Supabase</b> نهائياً.
+            </p>
+
+            <label className="flex items-start gap-2 rounded-xl border border-gray-200 p-2.5 text-xs font-semibold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={purgeConfirmedCheck}
+                onChange={(e) => setPurgeConfirmedCheck(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>أؤكد بصفتي مالك التطبيق حذف جميع بيانات هذا المستخدم من Supabase نهائياً بعد تجاوز سنة بدون استخدام.</span>
+            </label>
+
+            {modalError && (
+              <div role="alert" className="bg-red-50 border border-red-200 text-red-800 p-2.5 rounded-xl text-[11px] space-y-2">
+                <p className="break-words font-semibold">{modalError}</p>
+                {needsPurgeSqlSetup && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyPurgeSqlSetup()}
+                    className="w-full rounded-lg bg-red-700 text-white py-1.5 px-2 text-[11px] font-bold flex items-center justify-center gap-1"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>{purgeSqlCopied ? 'تم نسخ كود SQL — نفّذه في Supabase SQL Editor' : 'نسخ كود SQL لحذف المتاجر الخاملة'}</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={busy || !purgeConfirmedCheck}
+                onClick={() => void handleConfirmPurgeStore()}
+                className="rounded-xl bg-red-700 hover:bg-red-800 py-2.5 text-xs font-bold text-white disabled:opacity-40"
+              >
+                {busy ? 'جارٍ الحذف…' : 'تأكيد الحذف النهائي'}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setPurgeTarget(null);
+                  setPurgeConfirmedCheck(false);
+                  setModalError('');
+                }}
+                className="rounded-xl border py-2.5 text-xs font-bold"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

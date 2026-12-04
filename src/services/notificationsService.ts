@@ -448,12 +448,37 @@ function mirrorLocalStoreNotification(params: {
   cloudId?: string | null;
   createdAt?: string;
 }) {
-  if (!params.storePhone) return;
-  const targetPhone = normalizePhoneForAuth(params.storePhone);
-  const localUser =
-    db.findUserByPhone(targetPhone) ||
-    db.getAllStores().find((u) => normalizePhoneForAuth(u.phone) === targetPhone);
-  if (!localUser) return;
+  let localUser = null;
+  if (params.storePhone) {
+    const targetPhone = normalizePhoneForAuth(params.storePhone);
+    localUser =
+      db.findUserByPhone(targetPhone) ||
+      db.getAllStores().find((u) => normalizePhoneForAuth(u.phone) === targetPhone);
+  }
+  if (!localUser && params.cloudStoreId) {
+    const numericId = Number(params.cloudStoreId);
+    if (!Number.isNaN(numericId)) {
+      localUser = db.findUserById(numericId);
+    }
+    if (!localUser) {
+      localUser = db.getAllStores().find((u) => String(u.id) === String(params.cloudStoreId));
+    }
+  }
+  if (!localUser) {
+    const allStores = db.getAllStores();
+    for (const store of allStores) {
+      db.sendStoreNotification(store.id, {
+        title: params.title,
+        message: params.message,
+        kind: params.kind || 'message',
+        sender: params.sender || 'إدارة بقالتي برو',
+        cloudStoreId: params.cloudStoreId,
+        cloudId: params.cloudId ?? null,
+        createdAt: params.createdAt,
+      });
+    }
+    return;
+  }
   db.sendStoreNotification(localUser.id, {
     title: params.title,
     message: params.message,
@@ -514,6 +539,23 @@ export async function sendCloudStoreNotification(params: {
   const client = await requireActiveOwnerCloudSession();
   const generatedId = generateNotificationUuid();
   const createdAt = new Date().toISOString();
+
+  try {
+    const storeObj = db.getAllStores().find(s => String(s.id) === String(params.cloudStoreId) || (params.storePhone && s.phone === params.storePhone));
+    if (storeObj) {
+      db.sendStoreNotification(storeObj.id, {
+        title: params.title,
+        message: params.message,
+        kind: params.kind || 'message',
+        sender: params.sender || 'إدارة بقالتي برو',
+        cloudStoreId: params.cloudStoreId,
+        cloudId: generatedId || null,
+        createdAt,
+      });
+    }
+  } catch {
+    // ignore
+  }
   let finalCloudId: string | null = generatedId || null;
 
   // Insert without chaining .select() so PostgreSQL does not require SELECT RLS on insert
@@ -608,6 +650,12 @@ export async function sendCloudBroadcastNotification(params: {
   }
 
   const createdAt = new Date().toISOString();
+
+  try {
+    db.sendBroadcastNotification({ title, message, kind, sender });
+  } catch {
+    // ignore
+  }
 
   // Prefer server-side RPC for atomic all-stores insertion
   const rpcRes = await client.rpc('admin_broadcast_store_notification', {

@@ -6,8 +6,20 @@
 import { Capacitor } from '@capacitor/core';
 import { User, Product, Customer, CustomerPayment, CustomerLedgerEntry, CustomerPaymentPlan, CustomerCommunication, CustomerMergeRecord, DrawerShift, DrawerCloseReportSnapshot, StoreNotification, Sale, SaleItem, ReturnItem, SubscriptionPackage, SharedPreferences, ParkedSale, Expense, ShareOutboxItem } from '../types/index.ts';
 import { calculateZReportBreakdown, formatCurrency } from '../utils/pureLogic.ts';
-import { isStoreRestricted, validateFullNameParts } from '../utils/appRules.ts';
+import { areBarcodesEquivalent, isStoreRestricted, normalizeBarcode, validateFullNameParts } from '../utils/appRules.ts';
+import type { DailyOperationType } from '../utils/dailyBackupMerge.ts';
 import { NativeSqliteStore } from './NativeSqliteStore.ts';
+
+export interface DatabaseOperationEvent {
+  op_key: string;
+  type: DailyOperationType;
+  title: string;
+  reference?: string;
+  amount: number;
+  store_id: number;
+  created_at: string;
+  payload?: Record<string, unknown>;
+}
 
 const STORAGE_KEY = 'grocery_pos_sqlite_db_clean_prod_v1';
 const PREFS_KEY = 'grocery_pos_shared_prefs_clean_prod_v1';
@@ -57,10 +69,44 @@ class SQLiteDatabaseHelper {
   private state: DatabaseState;
   private readonly nativeStore = new NativeSqliteStore();
   private sharedPreferences: SharedPreferences;
+  private readonly operationListeners = new Set<(event: DatabaseOperationEvent) => void>();
+  private suppressOperationEvents = false;
+
+  private broadcastChannel: BroadcastChannel | null = null;
 
   constructor() {
     this.state = this.loadState();
     this.sharedPreferences = this.loadSharedPreferencesFromLegacyStorage();
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        this.broadcastChannel = new BroadcastChannel('baqalaty_pro_multidevice_sync_v1');
+        this.broadcastChannel.onmessage = (event) => {
+          if (event.data && event.data.type === 'DB_STATE_SYNC' && event.data.state) {
+            this.state = this.normalizeState(event.data.state);
+          }
+        };
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  public subscribeOperations(listener: (event: DatabaseOperationEvent) => void): () => void {
+    this.operationListeners.add(listener);
+    return () => {
+      this.operationListeners.delete(listener);
+    };
+  }
+
+  private emitOperation(event: DatabaseOperationEvent): void {
+    if (this.suppressOperationEvents || !this.operationListeners.size) return;
+    for (const listener of this.operationListeners) {
+      try {
+        listener(event);
+      } catch {
+        // Backup listeners must never break core POS transactions
+      }
+    }
   }
 
   /** Initialize encrypted native SQLite, migrating the previous local snapshot once. */
@@ -207,6 +253,9 @@ class SQLiteDatabaseHelper {
       } else {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       }
+      if (this.broadcastChannel) {
+        this.broadcastChannel.postMessage({ type: 'DB_STATE_SYNC', state });
+      }
     } catch {
       // ignore
     }
@@ -243,7 +292,12 @@ class SQLiteDatabaseHelper {
   }
 
   public restoreFromRawState(newState: DatabaseState) {
-    this.persist(newState);
+    this.suppressOperationEvents = true;
+    try {
+      this.persist(newState);
+    } finally {
+      this.suppressOperationEvents = false;
+    }
   }
 
   // --- SharedPreferences helper ---
@@ -299,6 +353,11 @@ class SQLiteDatabaseHelper {
     userData: Omit<User, 'id' | 'subscription_end' | 'role' | 'status' | 'suspension_reason'>,
     options?: { skipNamePartsCheck?: boolean; subscription_start?: number; created_at?: string },
   ): User {
+    const trimmedPhone = (userData.phone || '').trim();
+    const existing = this.state.users.find((u) => u.phone === trimmedPhone);
+    if (existing) {
+      return existing;
+    }
     const ownerName = (userData.owner_name || '').trim();
     if (!options?.skipNamePartsCheck) {
       const check = validateFullNameParts(ownerName);
@@ -330,6 +389,14 @@ class SQLiteDatabaseHelper {
     if (exists) {
       const updatedUsers = this.state.users.map((u) => (u.id === userId ? { ...u, ...updates, id: u.id } : u));
       this.persist({ ...this.state, users: updatedUsers });
+      this.emitOperation({
+        op_key: `snapshot:profile:${userId}`,
+        type: 'snapshot_sync',
+        title: 'تحديث بيانات المتجر',
+        amount: 0,
+        store_id: userId,
+        created_at: new Date().toISOString(),
+      });
       return;
     }
     const now = Date.now();
@@ -352,6 +419,14 @@ class SQLiteDatabaseHelper {
       subscription_price: updates.subscription_price,
     };
     this.persist({ ...this.state, users: [...this.state.users, created] });
+    this.emitOperation({
+      op_key: `snapshot:profile:${userId}`,
+      type: 'snapshot_sync',
+      title: 'تحديث بيانات المتجر',
+      amount: 0,
+      store_id: userId,
+      created_at: new Date().toISOString(),
+    });
   }
 
   public getStoreRestriction(storeId: number, now = Date.now()) {
@@ -365,7 +440,7 @@ class SQLiteDatabaseHelper {
     }
   }
 
-  public deleteLocalAccountAndLogout(storeId: number): void {
+  public deleteStoreCompletely(storeId: number): void {
     const salesToKeep = this.state.sales.filter((s) => s.store_id !== storeId);
     const keptSaleIds = new Set(salesToKeep.map((s) => s.id));
     this.persist({
@@ -396,6 +471,27 @@ class SQLiteDatabaseHelper {
     } catch {
       // ignore
     }
+    const prefs = this.getSharedPreferences();
+    if (prefs.store_id === storeId || prefs.user_id === storeId) {
+      this.saveSharedPreferences({
+        user_id: null,
+        store_id: null,
+        cloud_user_id: undefined,
+        cloud_store_id: undefined,
+        status: 'active',
+        is_suspended_flag: false,
+        biometric_enabled: false,
+        last_phone: undefined,
+        username: undefined,
+        offline_password_hash: undefined,
+        active_shift_id: undefined,
+        current_pin: undefined,
+      });
+    }
+  }
+
+  public deleteLocalAccountAndLogout(storeId: number): void {
+    this.deleteStoreCompletely(storeId);
     this.saveSharedPreferences({
       user_id: null,
       store_id: null,
@@ -420,10 +516,18 @@ class SQLiteDatabaseHelper {
   }
 
   public getProductByBarcode(store_id: number, barcode: string): Product | null {
-    const trimmed = barcode.trim();
+    const clean = normalizeBarcode(barcode);
+    if (!clean) return null;
+    const exact = this.state.products.find(
+      (p) =>
+        p.store_id === store_id &&
+        p.is_active === 1 &&
+        normalizeBarcode(p.barcode).toLowerCase() === clean.toLowerCase()
+    );
+    if (exact) return exact;
     return (
       this.state.products.find(
-        (p) => p.store_id === store_id && p.barcode === trimmed && p.is_active === 1
+        (p) => p.store_id === store_id && p.is_active === 1 && areBarcodesEquivalent(p.barcode, clean)
       ) || null
     );
   }
@@ -431,22 +535,42 @@ class SQLiteDatabaseHelper {
   public searchProducts(store_id: number, query: string): Product[] {
     const q = query.trim().toLowerCase();
     if (!q) return this.getProducts(store_id);
+    const normalizedDigits = normalizeBarcode(query).toLowerCase();
     return this.state.products.filter(
       (p) =>
         p.store_id === store_id &&
         p.is_active === 1 &&
-        (p.name.toLowerCase().includes(q) || p.barcode.includes(q))
+        (p.name.toLowerCase().includes(q) ||
+          p.barcode.toLowerCase().includes(q) ||
+          (normalizedDigits.length > 0 && normalizeBarcode(p.barcode).toLowerCase().includes(normalizedDigits)) ||
+          (p.sku ? p.sku.toLowerCase().includes(q) : false))
     );
   }
 
   public insertProduct(data: Omit<Product, 'id'>): Product {
     this.assertStoreWritable(data.store_id);
+    const cleanBarcode = normalizeBarcode(data.barcode);
+    if (!cleanBarcode) {
+      throw new Error('يرجى إدخال الباركود أو توليده');
+    }
+    const existing = this.getProductByBarcode(data.store_id, cleanBarcode);
+    if (existing) {
+      throw new Error(`الباركود مسجل مسبقاً للمنتج: ${existing.name}`);
+    }
     const newId = this.state.products.length ? Math.max(...this.state.products.map((p) => p.id)) + 1 : 1;
     const factor = Number.isFinite(data.base_units_per_sale_unit) && (data.base_units_per_sale_unit || 0) > 0
       ? data.base_units_per_sale_unit! : 1;
-    const newProd: Product = { ...data, base_units_per_sale_unit: factor, id: newId };
+    const newProd: Product = { ...data, barcode: cleanBarcode, base_units_per_sale_unit: factor, id: newId };
     const updated = [...this.state.products, newProd];
     this.persist({ ...this.state, products: updated });
+    this.emitOperation({
+      op_key: `snapshot:product:${newProd.id}`,
+      type: 'snapshot_sync',
+      title: `إضافة منتج: ${newProd.name}`,
+      amount: 0,
+      store_id: newProd.store_id,
+      created_at: new Date().toISOString(),
+    });
     return newProd;
   }
 
@@ -459,6 +583,14 @@ class SQLiteDatabaseHelper {
       return p;
     });
     this.persist({ ...this.state, products: updated });
+    this.emitOperation({
+      op_key: `snapshot:product:${productId}`,
+      type: 'snapshot_sync',
+      title: 'تحديث منتج بالمخزون',
+      amount: 0,
+      store_id,
+      created_at: new Date().toISOString(),
+    });
   }
 
   public softDeleteProduct(store_id: number, productId: number) {
@@ -549,6 +681,14 @@ class SQLiteDatabaseHelper {
       });
     }
     this.persist({ ...this.state, customers: [...this.state.customers, newCust], customer_ledger: ledger });
+    this.emitOperation({
+      op_key: `snapshot:customer:${newCust.id}`,
+      type: 'snapshot_sync',
+      title: `إضافة عميل: ${newCust.name}`,
+      amount: 0,
+      store_id,
+      created_at: now,
+    });
     return newCust;
   }
 
@@ -606,6 +746,16 @@ class SQLiteDatabaseHelper {
     });
     this.persist({ ...this.state, customer_payments: [payment, ...payments], sales: updatedSales,
       customers: updatedCustomers, customer_ledger: ledger });
+    this.emitOperation({
+      op_key: `payment:${payment.store_id}:${payment.id}`,
+      type: 'receipt_voucher',
+      title: `سند قبض (${customer.name})`,
+      reference: payment.receipt_number,
+      amount: payment.amount,
+      store_id,
+      created_at: payment.created_at,
+      payload: { payment_id: payment.id, customer_id: customerId, method: payment.method },
+    });
     return payment;
   }
 
@@ -740,6 +890,16 @@ class SQLiteDatabaseHelper {
     const activeShift = this.getActiveDrawerShift(data.store_id);
     const record: Expense = { ...data, id, created_at: new Date().toISOString(), operator_name: activeShift?.operator_name, shift_id: activeShift?.id };
     this.persist({ ...this.state, expenses: [...records, record] });
+    this.emitOperation({
+      op_key: `expense:${record.store_id}:${record.id}`,
+      type: 'expense_voucher',
+      title: `سند صرف: ${record.category}`,
+      reference: record.reference || `EXP-${record.id}`,
+      amount: record.amount,
+      store_id: record.store_id,
+      created_at: record.created_at,
+      payload: { expense_id: record.id, category: record.category, payment_method: record.payment_method },
+    });
     return record;
   }
 
@@ -748,6 +908,19 @@ class SQLiteDatabaseHelper {
     const records = this.state.expenses || [];
     const updated = records.map((expense) => expense.store_id === store_id && expense.id === expenseId ? { ...expense, ...updates, id: expense.id, store_id: expense.store_id } : expense);
     this.persist({ ...this.state, expenses: updated });
+    const saved = updated.find((expense) => expense.store_id === store_id && expense.id === expenseId);
+    if (saved) {
+      this.emitOperation({
+        op_key: `expense:${store_id}:${saved.id}`,
+        type: 'expense_voucher',
+        title: `سند صرف: ${saved.category}`,
+        reference: saved.reference || `EXP-${saved.id}`,
+        amount: saved.amount,
+        store_id,
+        created_at: saved.created_at,
+        payload: { expense_id: saved.id, category: saved.category, payment_method: saved.payment_method },
+      });
+    }
   }
 
   public deleteExpense(store_id: number, expenseId: number): void {
@@ -803,6 +976,16 @@ class SQLiteDatabaseHelper {
       ? { ...c, total_debt: Math.max(0, c.total_debt + remaining), last_purchase_at: formattedDate, next_due_at: remaining > 0 ? (c.next_due_at || (() => { const due = new Date(now); due.setDate(due.getDate() + (c.payment_term_days || 30)); return due.toISOString().slice(0, 10); })()) : c.next_due_at }
       : c);
     this.persist({ ...this.state, sales: [sale, ...this.state.sales], customers, customer_ledger: ledger });
+    this.emitOperation({
+      op_key: `sale:${sale.store_id}:${sale.id}`,
+      type: 'invoice',
+      title: `فاتورة حرة (${customer.name})`,
+      reference: `FREE-${sale.id}`,
+      amount: sale.total_amount,
+      store_id: sale.store_id,
+      created_at: sale.created_at,
+      payload: { sale_id: sale.id, payment_type: sale.payment_type, customer_id: sale.customer_id },
+    });
     return sale;
   }
 
@@ -979,6 +1162,17 @@ class SQLiteDatabaseHelper {
       customer_ledger: ledger,
     });
 
+    this.emitOperation({
+      op_key: `sale:${sale.store_id}:${sale.id}`,
+      type: 'invoice',
+      title: `فاتورة آجلة (${customer.name})`,
+      reference: `INV-${sale.id}`,
+      amount: sale.total_amount,
+      store_id: sale.store_id,
+      created_at: sale.created_at,
+      payload: { sale_id: sale.id, payment_type: sale.payment_type, customer_id: sale.customer_id },
+    });
+
     return {
       sale,
       items: newSaleItems,
@@ -1091,6 +1285,17 @@ class SQLiteDatabaseHelper {
       sales: [sale, ...this.state.sales],
       sale_items: [...this.state.sale_items, saleItem],
       customer_ledger: ledger,
+    });
+
+    this.emitOperation({
+      op_key: `sale:${sale.store_id}:${sale.id}`,
+      type: 'invoice',
+      title: `فاتورة حرة نقدية #${sale.id}`,
+      reference: `FREE-${sale.id}`,
+      amount: sale.total_amount,
+      store_id: sale.store_id,
+      created_at: sale.created_at,
+      payload: { sale_id: sale.id, payment_type: sale.payment_type, customer_id: sale.customer_id },
     });
 
     return { sale, items: [saleItem], customer: resolvedCustomer };
@@ -1245,6 +1450,16 @@ class SQLiteDatabaseHelper {
       customer_ledger: ledger,
     };
     this.persist(nextState);
+    this.emitOperation({
+      op_key: `sale:${sale.store_id}:${sale.id}`,
+      type: 'invoice',
+      title: customerName ? `فاتورة مبيعات #${sale.id} (${customerName})` : `فاتورة مبيعات #${sale.id}`,
+      reference: `INV-${sale.id}`,
+      amount: sale.total_amount,
+      store_id: sale.store_id,
+      created_at: sale.created_at,
+      payload: { sale_id: sale.id, payment_type: sale.payment_type, customer_id: sale.customer_id },
+    });
     return { sale, items: newSaleItems, customerCreated };
   }
 
@@ -1365,6 +1580,16 @@ class SQLiteDatabaseHelper {
       customers: updatedCustomers,
       customer_ledger: ledger,
     });
+    this.emitOperation({
+      op_key: `return:${returnRecord.store_id}:${returnRecord.id}`,
+      type: 'return',
+      title: `مرتجع فاتورة #${returnRecord.id}`,
+      reference: `RET-${returnRecord.id}`,
+      amount: returnRecord.amount,
+      store_id: returnRecord.store_id,
+      created_at: returnRecord.created_at,
+      payload: { return_id: returnRecord.id, sale_id: returnRecord.sale_id, product_id: returnRecord.product_id },
+    });
     return returnRecord;
   }
 
@@ -1412,6 +1637,16 @@ class SQLiteDatabaseHelper {
       returns: [returnRecord, ...this.state.returns],
       customers: updatedCustomers,
       customer_ledger: ledger,
+    });
+    this.emitOperation({
+      op_key: `return:${returnRecord.store_id}:${returnRecord.id}`,
+      type: 'return',
+      title: `مرتجع آجل #${returnRecord.id}`,
+      reference: `RET-${returnRecord.id}`,
+      amount: returnRecord.amount,
+      store_id: returnRecord.store_id,
+      created_at: returnRecord.created_at,
+      payload: { return_id: returnRecord.id, customer_id: returnRecord.customer_id, product_id: returnRecord.product_id },
     });
     return returnRecord;
   }
@@ -1566,6 +1801,27 @@ class SQLiteDatabaseHelper {
       }
       return u;
     });
+    this.persist({ ...this.state, users: updatedUsers });
+  }
+
+  public touchUserActivity(storeId: number, timestamp = new Date().toISOString()) {
+    const existing = this.findUserById(storeId);
+    if (!existing) return;
+    const prevMs = existing.last_active_at ? Date.parse(existing.last_active_at) : 0;
+    const nextMs = Date.parse(timestamp);
+    if (Number.isFinite(prevMs) && Number.isFinite(nextMs) && Math.abs(nextMs - prevMs) < 60_000 && !existing.deletion_warned_at) {
+      return;
+    }
+    const updatedUsers = this.state.users.map((u) =>
+      u.id === storeId ? { ...u, last_active_at: timestamp, deletion_warned_at: null } : u,
+    );
+    this.persist({ ...this.state, users: updatedUsers });
+  }
+
+  public markStoreDeletionWarned(storeId: number, warnedAt = new Date().toISOString()) {
+    const updatedUsers = this.state.users.map((u) =>
+      u.id === storeId ? { ...u, deletion_warned_at: warnedAt } : u,
+    );
     this.persist({ ...this.state, users: updatedUsers });
   }
 
@@ -1879,6 +2135,14 @@ class SQLiteDatabaseHelper {
       ? this.state.sales.map((s) => s.store_id === store_id && s.customer_id === customerId ? { ...s, customer_name: cleanName } : s)
       : this.state.sales;
     this.persist({ ...this.state, customers: updated, sales, customer_ledger: ledger });
+    this.emitOperation({
+      op_key: `snapshot:customer:${customerId}`,
+      type: 'snapshot_sync',
+      title: `تحديث بيانات العميل: ${cleanName}`,
+      amount: 0,
+      store_id,
+      created_at: new Date().toISOString(),
+    });
   }
 
   public releaseSuspendedCustomer(store_id: number, customerId: number) {
@@ -2074,6 +2338,16 @@ class SQLiteDatabaseHelper {
       is_immutable: true,
     };
     this.persist({ ...this.state, drawer_close_reports: [snapshot, ...existingReports] });
+    this.emitOperation({
+      op_key: `report:${storeId}:${snapshot.id}`,
+      type: 'report',
+      title: `تقرير إغلاق الدرج (Z-Report) — وردية #${closedShift.id}`,
+      reference: `SHIFT-${closedShift.id}`,
+      amount: snapshot.total_sales_volume,
+      store_id: storeId,
+      created_at: snapshot.closing_at,
+      payload: { report_id: snapshot.id, shift_id: closedShift.id, expected_cash: snapshot.expected_cash },
+    });
     return { ...closedShift, report, snapshot };
   }
 

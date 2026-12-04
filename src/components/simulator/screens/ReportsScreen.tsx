@@ -32,7 +32,9 @@ import {
 
 interface ReportsScreenProps {
   storeId: number;
+  isActive?: boolean;
   onNavigate: (screen: string, params?: Record<string, unknown>) => void;
+  onBack?: () => void;
 }
 
 interface ProductSales {
@@ -50,7 +52,12 @@ const todayString = () => {
 
 const asDate = (value: string, end = false) => `${value}${end ? ' 23:59:59' : ' 00:00:00'}`;
 
-export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigate }) => {
+export const ReportsScreen: React.FC<ReportsScreenProps> = ({
+  storeId,
+  isActive = true,
+  onNavigate,
+  onBack,
+}) => {
   const restriction = db.getStoreRestriction(storeId);
   const isRestricted = restriction.restricted;
 
@@ -95,8 +102,10 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
   }, [storeId, fromDate, toDate, notify, selectedDrawerReport]);
 
   useEffect(() => {
-    loadReport();
-  }, [loadReport]);
+    if (isActive) {
+      loadReport();
+    }
+  }, [loadReport, isActive]);
 
   const totals = useMemo(() => {
     const salesAmount = sales.reduce((sum, sale) => sum + sale.total_amount, 0);
@@ -201,7 +210,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
     <div dir="rtl" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#f7f6f1] text-gray-900">
       <header className="flex items-center justify-between border-b border-[#C9A961]/30 bg-[#0B3D2E] px-3 py-3 text-white shadow-md">
         <div className="flex items-center gap-2">
-          <button onClick={() => onNavigate('dashboard')} aria-label="عودة" className="rounded-full p-1 hover:bg-white/10">
+          <button type="button" onClick={() => (onBack ? onBack() : onNavigate('dashboard'))} aria-label="عودة" className="rounded-full p-1 hover:bg-white/10">
             <ArrowRight className="h-5 w-5" />
           </button>
           <div>

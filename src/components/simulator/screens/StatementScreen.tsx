@@ -22,7 +22,9 @@ interface StatementScreenProps {
   customerName: string;
   customerPhone?: string;
   totalDebt: number;
+  isActive?: boolean;
   onNavigate: (screen: string, params?: Record<string, unknown>) => void;
+  onBack?: () => void;
 }
 
 type StatementFilter = 'all' | 'credit' | 'cash' | 'payment';
@@ -33,7 +35,9 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
   customerName,
   customerPhone,
   totalDebt,
+  isActive = true,
   onNavigate,
+  onBack,
 }) => {
   const { theme, isDarkMode } = useTheme();
   const [salesWithItems, setSalesWithItems] = useState<Array<{ sale: Sale; items: SaleItem[] }>>([]);
@@ -54,8 +58,16 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
   };
 
   useEffect(() => {
-    loadCustomerData();
-  }, [storeId, customerId]);
+    setFilter('all');
+    setSearch('');
+    setArchiveSaleId(null);
+  }, [customerId]);
+
+  useEffect(() => {
+    if (isActive) {
+      loadCustomerData();
+    }
+  }, [storeId, customerId, isActive]);
 
   const customer = db.getCustomerById(storeId, customerId);
   const summary = db.getCustomerSummary(storeId, customerId);
@@ -122,7 +134,7 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
-            onClick={() => onNavigate('customers')}
+            onClick={() => (onBack ? onBack() : onNavigate('customers'))}
             aria-label="العودة إلى شاشة العملاء"
             className="p-1.5 hover:bg-white/10 rounded-xl"
           >
@@ -426,7 +438,7 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
       {/* Archive Sale Confirmation Modal (replaces window.confirm) */}
       {archiveSaleId !== null && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" role="dialog" aria-modal="true">
-          <div className={`${theme.cardBg} w-full max-w-xs rounded-3xl border ${theme.borderColor} p-4 space-y-3`}>
+          <div className={`${theme.cardBg} w-full max-w-xs rounded-3xl border ${theme.borderColor} p-4 space-y-3 max-h-[90vh] overflow-y-auto`}>
             <h3 className="font-bold text-sm">أرشفة الفاتورة #{archiveSaleId}</h3>
             <p className={`text-xs ${theme.textSecondary}`}>
               هل تريد أرشفة هذه الفاتورة دون حذفها من كشف الحساب؟

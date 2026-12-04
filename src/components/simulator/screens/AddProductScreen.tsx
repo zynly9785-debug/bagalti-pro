@@ -1,14 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Scan, Calculator, ChevronDown, Plus, X, Trash2, AlertTriangle } from 'lucide-react';
 import { db, convertSaleUnitsToBaseUnits } from '../../../db/sqlite-simulation.ts';
-import { calculatePiecePurchaseBreakdown } from '../../../utils/appRules.ts';
+import { calculatePiecePurchaseBreakdown, normalizeBarcode } from '../../../utils/appRules.ts';
 import { BarcodeScannerModal } from '../BarcodeScannerModal.tsx';
 import { useTheme } from '../../../context/ThemeContext.tsx';
 
 interface Props {
   storeId: number;
   initialBarcode?: string;
+  isActive?: boolean;
+  navigationKey?: number;
   onNavigate: (screen: string, params?: Record<string, unknown>) => void;
+  onBack?: () => void;
 }
 type BuyMode = 'piece' | 'carton' | 'gram' | 'litre';
 
@@ -24,12 +27,27 @@ const CATEGORIES = [
   'منظفات وعناية',
 ];
 
-export const AddProductScreen: React.FC<Props> = ({ storeId, initialBarcode = '', onNavigate }) => {
+export const AddProductScreen: React.FC<Props> = ({
+  storeId,
+  initialBarcode = '',
+  navigationKey = 0,
+  onNavigate,
+  onBack,
+}) => {
   const { theme } = useTheme();
   const restriction = db.getStoreRestriction(storeId);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const lastNavKeyRef = useRef<number>(navigationKey);
   const [name, setName] = useState('');
-  const [barcode, setBarcode] = useState(initialBarcode);
+  const [barcode, setBarcode] = useState(() => normalizeBarcode(initialBarcode));
   const [mode, setMode] = useState<BuyMode>('piece');
+
+  useEffect(() => {
+    const clean = normalizeBarcode(initialBarcode);
+    if (clean) {
+      setBarcode(clean);
+    }
+  }, [initialBarcode]);
   const [category, setCategory] = useState('بدون تصنيف');
   const [baseUnit, setBaseUnit] = useState('حبة');
   const [quantity, setQuantity] = useState('0');
@@ -56,7 +74,7 @@ export const AddProductScreen: React.FC<Props> = ({ storeId, initialBarcode = ''
   const [notice, setNotice] = useState('');
 
   const duplicateProduct = useMemo(() => {
-    const clean = barcode.trim();
+    const clean = normalizeBarcode(barcode);
     if (!clean) return null;
     return db.getProductByBarcode(storeId, clean);
   }, [barcode, storeId]);
@@ -129,12 +147,14 @@ export const AddProductScreen: React.FC<Props> = ({ storeId, initialBarcode = ''
       setError('يرجى إدخال اسم الصنف');
       return false;
     }
-    if (!barcode.trim()) {
+    const normalizedBarcode = normalizeBarcode(barcode);
+    if (!normalizedBarcode) {
       setError('يرجى إدخال الباركود أو الضغط على «توليد تلقائي»');
       return false;
     }
-    if (duplicateProduct) {
-      setError(`الباركود مسجل مسبقاً للمنتج: ${duplicateProduct.name}`);
+    const existingByBarcode = db.getProductByBarcode(storeId, normalizedBarcode);
+    if (existingByBarcode) {
+      setError(`الباركود مسجل مسبقاً للمنتج: ${existingByBarcode.name}`);
       return false;
     }
 
@@ -203,7 +223,7 @@ export const AddProductScreen: React.FC<Props> = ({ storeId, initialBarcode = ''
       db.insertProduct({
         store_id: storeId,
         name: name.trim(),
-        barcode: barcode.trim(),
+        barcode: normalizedBarcode,
         unit_type: unitType,
         base_unit_name: finalBaseUnit,
         units_per_pack: unitsPerPack,
@@ -231,7 +251,12 @@ export const AddProductScreen: React.FC<Props> = ({ storeId, initialBarcode = ''
       setNotice('تم الحفظ بنجاح. يمكنك إضافة صنف آخر');
       window.setTimeout(() => setNotice(''), 3000);
     } else {
-      onNavigate('inventory');
+      reset();
+      if (onBack) {
+        onBack();
+      } else {
+        onNavigate('inventory');
+      }
     }
     return true;
   };
@@ -276,7 +301,7 @@ export const AddProductScreen: React.FC<Props> = ({ storeId, initialBarcode = ''
               </p>
             </div>
           </div>
-          <button onClick={() => onNavigate('inventory')} aria-label="إغلاق" className="rounded-full p-2 hover:bg-gray-500/10">
+          <button type="button" onClick={() => (onBack ? onBack() : onNavigate('inventory'))} aria-label="رجوع" className="rounded-full p-2 hover:bg-gray-500/10">
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -310,6 +335,7 @@ export const AddProductScreen: React.FC<Props> = ({ storeId, initialBarcode = ''
               <div>
                 <label className="mb-2 block text-sm font-bold">1. اسم الصنف *</label>
                 <input
+                  ref={nameInputRef}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="مثال: حليب مراعي 1 لتر أو بهارات مشكلة"
@@ -320,10 +346,22 @@ export const AddProductScreen: React.FC<Props> = ({ storeId, initialBarcode = ''
               <div>
                 <label className="mb-2 block text-sm font-bold">2. الباركود *</label>
                 <input
+                  dir="ltr"
                   value={barcode}
                   onChange={(e) => setBarcode(e.target.value)}
+                  onBlur={() => setBarcode((prev) => normalizeBarcode(prev))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      const clean = normalizeBarcode(e.currentTarget.value);
+                      setBarcode(clean);
+                      if (!name.trim()) {
+                        nameInputRef.current?.focus();
+                      }
+                    }
+                  }}
                   placeholder="امسح الباركود بالكاميرا أو اضغط توليد"
-                  className={`${inputClass} font-mono`}
+                  className={`${inputClass} font-mono text-left`}
                 />
                 {duplicateProduct && (
                   <div role="alert" className="mt-2 rounded-xl border border-amber-400 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 flex items-center gap-1.5">
@@ -614,7 +652,18 @@ export const AddProductScreen: React.FC<Props> = ({ storeId, initialBarcode = ''
           </div>
 
           <div className="grid grid-cols-3 gap-2 border-t px-5 py-3 shadow-[0_-8px_20px_rgba(0,0,0,.04)]">
-            <button type="button" onClick={() => onNavigate('inventory')} className="rounded-xl border px-2 py-3 text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => {
+                reset();
+                if (onBack) {
+                  onBack();
+                } else {
+                  onNavigate('inventory');
+                }
+              }}
+              className="rounded-xl border px-2 py-3 text-xs font-bold"
+            >
               إلغاء
             </button>
             <button
@@ -638,9 +687,10 @@ export const AddProductScreen: React.FC<Props> = ({ storeId, initialBarcode = ''
       <BarcodeScannerModal
         storeId={storeId}
         isOpen={scanner}
+        mode="register"
         onClose={() => setScanner(false)}
         onBarcodeDetected={(code) => {
-          setBarcode(code);
+          setBarcode(normalizeBarcode(code));
           setScanner(false);
         }}
       />

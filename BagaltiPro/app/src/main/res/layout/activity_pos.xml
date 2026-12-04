@@ -1,7 +1,140 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:gravity="center">
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="شاشة نقطة البيع" android:textSize="24sp" />
-    <Button android:id="@+id/btnClearPos" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مسح الحالة" />
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/background_ivory"
+    android:layoutDirection="rtl"
+    android:orientation="vertical">
+
+    <androidx.appcompat.widget.Toolbar
+        android:id="@+id/toolbar"
+        android:layout_width="match_parent"
+        android:layout_height="?attr/actionBarSize"
+        android:background="@color/primary_emerald"
+        app:title="نقطة البيع السريعة"
+        app:titleTextColor="@color/white" />
+
+    <TextView
+        android:id="@+id/tvPosLockBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/danger_red"
+        android:padding="10dp"
+        android:text="الاشتراك منتهي: تم إيقاف البيع والفواتير الحرة"
+        android:textAlignment="center"
+        android:textColor="@color/white"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <!-- Search & Barcode scan controls -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="10dp">
+
+        <EditText
+            android:id="@+id/etPosSearch"
+            android:layout_width="0dp"
+            android:layout_height="46dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_input_rounded"
+            android:hint="ابحث بالاسم أو الباركود..."
+            android:inputType="text"
+            android:paddingHorizontal="12dp"
+            android:textColor="@color/text_dark"
+            android:textSize="14sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnPosScan"
+            android:layout_width="wrap_content"
+            android:layout_height="46dp"
+            android:layout_marginStart="6dp"
+            android:text="باركود"
+            android:textColor="@color/white"
+            app:backgroundTint="@color/primary_emerald" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnFreeInvoice"
+            android:layout_width="wrap_content"
+            android:layout_height="46dp"
+            android:layout_marginStart="6dp"
+            android:text="فاتورة حرة"
+            android:textColor="@color/primary_dark"
+            app:backgroundTint="@color/secondary_gold" />
+    </LinearLayout>
+
+    <!-- Product catalog picker list -->
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvPosProducts"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:paddingHorizontal="10dp" />
+
+    <!-- Cart summary & checkout actions -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/white"
+        android:elevation="6dp"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <TextView
+            android:id="@+id/tvCartSummary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="السلة: 0 صنف | الإجمالي: 0 ر.ي"
+            android:textColor="@color/primary_emerald"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnCheckoutCash"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1"
+                android:text="حفظ نقداً"
+                android:textColor="@color/white"
+                app:backgroundTint="@color/primary_emerald" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnCheckoutCredit"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="بيع آجل (دين)"
+                android:textColor="@color/primary_dark"
+                app:backgroundTint="@color/secondary_gold" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnClearPos"
+                android:layout_width="wrap_content"
+                android:layout_height="46dp"
+                android:layout_marginStart="6dp"
+                android:text="مسح"
+                android:textColor="@color/white"
+                app:backgroundTint="@color/danger_red" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <com.google.android.material.bottomnavigation.BottomNavigationView
+        android:id="@+id/bottomNav"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/white"
+        app:itemIconTint="@color/primary_emerald"
+        app:itemTextColor="@color/primary_emerald"
+        app:menu="@menu/bottom_nav_menu" />
 </LinearLayout>
