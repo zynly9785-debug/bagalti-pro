@@ -4,8 +4,8 @@ plugins {
     id 'com.google.devtools.ksp'
 }
 
-def supabaseUrlProp = (project.findProperty('SUPABASE_URL') ?: System.getenv('SUPABASE_URL') ?: '').toString()
-def supabaseAnonProp = (project.findProperty('SUPABASE_ANON_KEY') ?: System.getenv('SUPABASE_ANON_KEY') ?: '').toString()
+def supabaseUrlProp = (project.findProperty('SUPABASE_URL') ?: System.getenv('SUPABASE_URL') ?: '').toString().replaceAll(/[\r\n]+/, '').trim()
+def supabaseAnonProp = (project.findProperty('SUPABASE_ANON_KEY') ?: System.getenv('SUPABASE_ANON_KEY') ?: '').toString().replaceAll(/[\r\n]+/, '').trim()
 
 def appVersionCode = ((project.findProperty('ANDROID_VERSION_CODE') ?: System.getenv('ANDROID_VERSION_CODE') ?: '100').toString()).toInteger()
 def appVersionName = (project.findProperty('ANDROID_VERSION_NAME') ?: System.getenv('ANDROID_VERSION_NAME') ?: '1.0.0').toString()
