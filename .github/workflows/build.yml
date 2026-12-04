@@ -141,13 +141,13 @@ jobs:
           elif [ "${{ github.event_name }}" != "pull_request" ] && [ -n "${GH_SECRETS_TOKEN:-}" ]; then
             echo "Generating brand-new independent Android release keystore inside GitHub Actions..."
             STORE_PASS="$(openssl rand -hex 16)"
-            KEY_PASS="$(openssl rand -hex 16)"
+            KEY_PASS="$STORE_PASS"
             KEY_ALIAS="baqalaty_release"
 
             echo "::add-mask::$STORE_PASS"
-            echo "::add-mask::$KEY_PASS"
 
             keytool -genkeypair -noprompt \
+              -storetype PKCS12 \
               -keystore "$KS_FILE" \
               -alias "$KEY_ALIAS" \
               -keyalg RSA \

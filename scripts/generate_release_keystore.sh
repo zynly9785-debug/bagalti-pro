@@ -17,13 +17,12 @@ if [[ -f "$KEYSTORE_FILE" ]]; then
   exit 1
 fi
 
-read -rsp "أدخل كلمة مرور مخزن المفاتيح (ANDROID_KEYSTORE_PASSWORD - 6 أحرف على الأقل): " STORE_PASS
+read -rsp "أدخل كلمة مرور مخزن المفاتيح والمفتاح (ANDROID_KEYSTORE_PASSWORD - 6 أحرف على الأقل): " STORE_PASS
 echo
-read -rsp "أدخل كلمة مرور المفتاح (ANDROID_KEY_PASSWORD - اضغط Enter لاستخدام نفس الكلمة): " KEY_PASS
-echo
-KEY_PASS="${KEY_PASS:-$STORE_PASS}"
+KEY_PASS="$STORE_PASS"
 
 keytool -genkeypair -v \
+  -storetype PKCS12 \
   -keystore "$KEYSTORE_FILE" \
   -alias "$KEY_ALIAS" \
   -keyalg RSA \
