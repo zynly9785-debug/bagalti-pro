@@ -155,10 +155,6 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
       .join('\n');
   };
   const shareExpense = async (item: Expense) => {
-    if (isRestricted) {
-      setNotice('الحساب مقيد حالياً — المشاركة معطلة.');
-      return;
-    }
     try {
       const outcome = await shareTextEverywhere(`إيصال مصروف EXP-${item.id}`, receiptText(item));
       setNotice(formatShareOutcomeToast(outcome, 'إيصال المصروف'));
@@ -242,7 +238,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
               </div>
               {item.notes && <p className={`text-[10px] ${theme.textSecondary}`}>{item.notes}</p>}
               <div className={`grid grid-cols-3 gap-1.5 pt-2 border-t ${theme.borderColor}`}>
-                <button disabled={isRestricted} onClick={() => void shareExpense(item)} className="rounded-lg py-1.5 bg-emerald-50 text-emerald-800 text-[10px] font-bold flex justify-center items-center gap-1 disabled:opacity-40">
+                <button onClick={() => void shareExpense(item)} className="rounded-lg py-1.5 bg-emerald-50 text-emerald-800 text-[10px] font-bold flex justify-center items-center gap-1 disabled:opacity-40">
                   <Share2 className="w-3 h-3" />
                   مشاركة الإيصال
                 </button>
@@ -268,7 +264,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
               سيتم حذف مصروف {formatCurrency(deleteTarget.amount)} بتاريخ {deleteTarget.date}.
             </p>
             <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={confirmRemoveExpense} className="bg-red-700 text-white py-2.5 rounded-xl text-xs font-bold">
+              <button type="button" disabled={isRestricted} onClick={confirmRemoveExpense} className="bg-red-700 text-white py-2.5 rounded-xl text-xs font-bold">
                 تأكيد الحذف
               </button>
               <button type="button" onClick={() => setDeleteTarget(null)} className="border py-2.5 rounded-xl text-xs font-bold">
@@ -297,7 +293,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
             <form onSubmit={saveExpense} className="space-y-2.5">
               <label className={`block text-xs font-bold ${theme.textSecondary}`}>
                 التصنيف
-                <select value={category} onChange={(e) => setCategory(e.target.value)} className={`mt-1 w-full rounded-xl p-2 border ${theme.inputBg} ${theme.textPrimary}`}>
+                <select disabled={isRestricted} value={category} onChange={(e) => setCategory(e.target.value)} className={`mt-1 w-full rounded-xl p-2 border ${theme.inputBg} ${theme.textPrimary}`}>
                   {CATEGORIES.map((value) => (
                     <option key={value}>{value}</option>
                   ))}
@@ -306,16 +302,16 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
               <div className="grid grid-cols-2 gap-2">
                 <label className={`text-xs font-bold ${theme.textSecondary}`}>
                   المبلغ
-                  <input type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" required className={`mt-1 w-full rounded-xl p-2 border ${theme.inputBg} ${theme.textPrimary}`} />
+                  <input disabled={isRestricted} type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" required className={`mt-1 w-full rounded-xl p-2 border ${theme.inputBg} ${theme.textPrimary}`} />
                 </label>
                 <label className={`text-xs font-bold ${theme.textSecondary}`}>
                   التاريخ
-                  <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required className={`mt-1 w-full rounded-xl p-2 border ${theme.inputBg} ${theme.textPrimary}`} />
+                  <input disabled={isRestricted} type="date" value={date} onChange={(e) => setDate(e.target.value)} required className={`mt-1 w-full rounded-xl p-2 border ${theme.inputBg} ${theme.textPrimary}`} />
                 </label>
               </div>
               <label className={`block text-xs font-bold ${theme.textSecondary}`}>
                 طريقة الدفع
-                <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} className={`mt-1 w-full rounded-xl p-2 border ${theme.inputBg} ${theme.textPrimary}`}>
+                <select disabled={isRestricted} value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} className={`mt-1 w-full rounded-xl p-2 border ${theme.inputBg} ${theme.textPrimary}`}>
                   {PAYMENT_METHODS.map((value) => (
                     <option key={value}>{value}</option>
                   ))}
@@ -335,7 +331,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
               </label>
               {error && <p className="text-red-500 text-xs font-bold">{error}</p>}
               <div className="flex gap-2 pt-2">
-                <button type="submit" className="flex-1 bg-[#0B3D2E] text-white rounded-xl py-2.5 text-xs font-bold flex items-center justify-center gap-1">
+                <button disabled={isRestricted} type="submit" className="flex-1 bg-[#0B3D2E] text-white rounded-xl py-2.5 text-xs font-bold flex items-center justify-center gap-1">
                   <Check className="w-4 h-4" />
                   حفظ وإصدار الإيصال
                 </button>

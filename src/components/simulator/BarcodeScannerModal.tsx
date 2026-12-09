@@ -30,6 +30,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   const videoRef = useRef<HTMLVideoElement>(null);
   const sessionRef = useRef<BarcodeScannerSession | null>(null);
   const startingRef = useRef(false);
+  const startGenerationRef = useRef(0);
   const handledRef = useRef(false);
   const activeProducts = db.getProducts(storeId);
   const idleTimerRef = useRef<number | null>(null);
@@ -38,7 +39,6 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     if (isOpen) {
       setCameraError(null);
       handledRef.current = false;
-      void startCamera();
     } else {
       stopCamera();
       setManualCode('');
@@ -60,6 +60,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   const startCamera = async () => {
     if (startingRef.current || sessionRef.current || !videoRef.current) return;
     startingRef.current = true;
+    const generation = ++startGenerationRef.current;
     handledRef.current = false;
     setCameraError(null);
 
@@ -85,6 +86,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         },
       });
 
+      if (generation !== startGenerationRef.current) {
+        session.stop();
+        return;
+      }
       sessionRef.current = session;
       if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
       idleTimerRef.current = window.setTimeout(() => {
@@ -102,6 +107,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   };
 
   const stopCamera = () => {
+    startGenerationRef.current += 1;
     if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
     idleTimerRef.current = null;
     sessionRef.current?.stop();

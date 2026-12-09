@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 import { db } from '../../../db/sqlite-simulation.ts';
 import { formatCurrency, checkItemExpiryStatus } from '../../../utils/pureLogic.ts';
-import { evaluateCalculatorExpression } from '../../../utils/appRules.ts';
+import { evaluateCalculatorExpression, OWNER_SUPPORT_WHATSAPP_DIGITS } from '../../../utils/appRules.ts';
 import { synchronizeStore } from '../../../services/syncService.ts';
 import { subscribeToStoreNotifications, syncCloudStoreNotifications } from '../../../services/notificationsService.ts';
 import { Product } from '../../../types/index.ts';
@@ -180,12 +180,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   };
 
   const handleOpenDrawer = () => {
+    if (isRestricted) return;
     setShiftUserName(activeShift?.operator_name || '');
     setOpeningCash(String(activeShift?.opening_amount ?? ''));
     setIsOpenShiftModal(true);
   };
 
   const confirmOpenDrawer = () => {
+    if (isRestricted) return;
     try {
       const shift = db.openDrawerShift(storeId, shiftUserName, Number(openingCash) || 0);
       setActiveShift(shift);
@@ -199,6 +201,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   };
 
   const confirmCloseDrawer = async () => {
+    if (isRestricted) return;
     let closed: ReturnType<typeof db.closeDrawerShift>;
     try {
       const closing = Number(closingCash);
@@ -296,6 +299,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <span className="font-normal">
               {suspensionReason || restriction.message || 'تصفح التقارير والنسخ الاحتياطي وإدارة العملاء والديون فقط متاحة حالياً.'}
             </span>
+            <a
+              href={`https://wa.me/${OWNER_SUPPORT_WHATSAPP_DIGITS}?text=${encodeURIComponent(`أريد متابعة استخدام متجري ${storeName} في بقالتي برو`)}`}
+              className="mt-1 inline-flex rounded-lg bg-white/15 px-2.5 py-1.5 font-bold underline underline-offset-2"
+              aria-label="التواصل مع مالك التطبيق عبر واتساب لتجديد الاشتراك"
+            >
+              تواصل مع مالك التطبيق عبر واتساب
+            </a>
           </div>
         </div>
       )}
@@ -605,7 +615,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               <input type="number" min="0" value={openingCash} onChange={(e) => setOpeningCash(e.target.value)} placeholder="مثال: 5000" className="w-full rounded-xl border border-gray-300 p-2.5 text-sm font-mono" required />
             </div>
             <div className="flex gap-2">
-              <button onClick={confirmOpenDrawer} className="flex-1 bg-[#0B3D2E] text-white py-2.5 rounded-xl text-xs font-bold">
+              <button onClick={confirmOpenDrawer} disabled={isRestricted} className="flex-1 bg-[#0B3D2E] text-white py-2.5 rounded-xl text-xs font-bold">
                 فتح الدرج وبدء الوردية
               </button>
               <button onClick={() => setIsOpenShiftModal(false)} className="px-4 border border-gray-300 rounded-xl text-xs">
@@ -791,6 +801,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     </div>
                     <button
                       onClick={() => {
+                        if (isRestricted) return;
                         db.restoreSale(storeId, sale.id);
                         setIsArchiveOpen(false);
                         loadData();
@@ -815,6 +826,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     </div>
                     <button
                       onClick={() => {
+                        if (isRestricted) return;
                         db.restoreCustomer(storeId, customer.id);
                         loadData();
                       }}
@@ -836,6 +848,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     </div>
                     <button
                       onClick={() => {
+                        if (isRestricted) return;
                         db.restoreProduct(storeId, product.id);
                         loadData();
                       }}

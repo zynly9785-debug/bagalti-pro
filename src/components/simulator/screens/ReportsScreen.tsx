@@ -178,10 +178,6 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
   }, [fromDate, toDate, totals, bestSellers, lowStock, debtors, debtTotal]);
 
   const handleCopy = async (textToCopy = reportText) => {
-    if (isRestricted) {
-      notify('الحساب مقيد — النسخ والمشاركة معطلان حالياً');
-      return;
-    }
     setIsWorking(true);
     try {
       const ok = await copyTextOffline(textToCopy);
@@ -192,10 +188,6 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
   };
 
   const handleShare = async (textToShare = reportText, title = 'تقرير المتجر') => {
-    if (isRestricted) {
-      notify('الحساب مقيد — النسخ والمشاركة معطلان حالياً');
-      return;
-    }
     setIsWorking(true);
     try {
       const outcome = await shareTextEverywhere(title, textToShare);
@@ -232,7 +224,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
       {isRestricted && (
         <div className="bg-amber-800 text-white px-3 py-2 text-[11px] font-bold flex items-center gap-1.5">
           <Lock className="w-3.5 h-3.5 shrink-0" />
-          <span>الحساب مقيد حالياً — يمكنك تصفح التقارير فقط مع تعطيل النسخ والمشاركة.</span>
+          <span>الحساب مقيد حالياً — يمكنك تصفح التقارير ومشاركة البيانات التاريخية.</span>
         </div>
       )}
 
@@ -352,7 +344,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
           <div className="grid grid-cols-2 gap-2 pt-1">
             <button
               onClick={() => void handleCopy()}
-              disabled={isWorking || isRestricted}
+              disabled={isWorking}
               className="flex items-center justify-center gap-2 rounded-xl border border-[#0B3D2E] bg-white px-3 py-2.5 text-xs font-bold text-[#0B3D2E] disabled:opacity-40"
             >
               <Clipboard className="h-4 w-4" />
@@ -360,7 +352,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
             </button>
             <button
               onClick={() => void handleShare()}
-              disabled={isWorking || isRestricted}
+              disabled={isWorking}
               className="flex items-center justify-center gap-2 rounded-xl bg-[#0B3D2E] px-3 py-2.5 text-xs font-bold text-white shadow-sm disabled:opacity-40"
             >
               <Share2 className="h-4 w-4" />
@@ -419,7 +411,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
                     </div>
                     <button
                       type="button"
-                      disabled={isRestricted || isWorking}
+                      disabled={isWorking}
                       onClick={() => void handleShare(selectedDrawerReport.report_text, `تقرير إغلاق وردية #${selectedDrawerReport.shift_id}`)}
                       className="rounded-xl bg-[#0B3D2E] text-white px-3 py-1.5 text-xs font-bold flex items-center gap-1 disabled:opacity-40"
                     >

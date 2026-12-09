@@ -73,7 +73,14 @@ export function translatePasswordChangeError(message: string): string {
   ) {
     return 'انتهت جلسة الدخول. سجّل الدخول مجدداً ثم أعد المحاولة.';
   }
-  if (lower.includes('network') || lower.includes('failed to fetch') || lower.includes('timeout')) {
+  if (
+    lower.includes('network')
+    || lower.includes('failed to fetch')
+    || lower.includes('fetch failed')
+    || lower.includes('load failed')
+    || lower.includes('connection')
+    || lower.includes('timeout')
+  ) {
     return 'تعذر الاتصال بالخادم. تحقق من اتصال الإنترنت وأعد المحاولة.';
   }
   return message;
@@ -337,38 +344,13 @@ export async function changeMerchantPassword(
   confirmPassword?: string,
 ): Promise<{ biometricCleared: boolean }> {
   validatePasswordChangeInput(currentPassword, newPassword, confirmPassword);
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('يتطلب تغيير كلمة المرور اتصالاً بالإنترنت للتحقق من كلمة المرور الحالية لدى الخادم.');
+  }
+  const client = requireSupabase();
   const prefs = db.getSharedPreferences();
   const localStore = db.findUserById(storeId);
   const fallbackPhone = tryNormalizePhone(localStore?.phone) || tryNormalizePhone(prefs.last_phone);
-
-  if (!supabase) {
-    if (!fallbackPhone) {
-      throw new Error('تعذر تحديد رقم هاتف الحساب المسجل لتغيير كلمة المرور.');
-    }
-    const storedHash = getStoredOfflinePasswordHash(fallbackPhone);
-    if (storedHash) {
-      const currentHash = await hashOfflineCredential(fallbackPhone, currentPassword);
-      if (currentHash !== storedHash) {
-        throw new Error('كلمة المرور الحالية أو المؤقتة غير صحيحة.');
-      }
-    }
-    const newHash = await hashOfflineCredential(fallbackPhone, newPassword);
-    persistOfflineCredentialState(fallbackPhone, newHash, false, true);
-
-    let biometricCleared = false;
-    if (prefs.biometric_enabled) {
-      await clearBiometricCredentials().catch(() => undefined);
-      db.saveSharedPreferences({ biometric_enabled: false });
-      biometricCleared = true;
-    }
-    return { biometricCleared };
-  }
-
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    throw new Error('يتطلب تغيير كلمة المرور اتصالاً بالإنترنت لتحديث الحساب السحابي.');
-  }
-
-  const client = requireSupabase();
   let currentUser: SupabaseUser | null = null;
   const { data: userRes, error: userErr } = await client.auth.getUser();
   if (!userErr && userRes.user) {
@@ -404,6 +386,17 @@ export async function changeMerchantPassword(
 
   const reauth = await client.auth.signInWithPassword(reauthCredentials);
   if (reauth.error) {
+    const authErrorText = (reauth.error.message || '').toLowerCase();
+    if (
+      authErrorText.includes('network')
+      || authErrorText.includes('failed to fetch')
+      || authErrorText.includes('fetch failed')
+      || authErrorText.includes('load failed')
+      || authErrorText.includes('connection')
+      || authErrorText.includes('timeout')
+    ) {
+      throw new Error('لا يتوفر اتصال بالإنترنت بالخادم. اتصل بالإنترنت ثم أعد محاولة تغيير كلمة المرور.');
+    }
     throw new Error('كلمة المرور الحالية أو المؤقتة غير صحيحة.');
   }
   if (reauth.data.user?.id !== currentUser.id) {

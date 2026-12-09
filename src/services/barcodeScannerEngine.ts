@@ -119,19 +119,26 @@ export function createConfiguredReader(scanIntervalMs = 190): BrowserMultiFormat
   });
 }
 
-async function ensureNativeCameraPermission(): Promise<boolean> {
-  if (!Capacitor.isNativePlatform()) return true;
+type NativeCameraPermission = 'granted' | 'prompt' | 'denied' | 'permanently-denied';
+
+async function ensureNativeCameraPermission(): Promise<NativeCameraPermission> {
+  if (!Capacitor.isNativePlatform()) return 'granted';
   try {
     const status = await Camera.checkPermissions();
-    if (status?.camera === 'granted') {
-      return true;
-    }
-
+    if (status?.camera === 'granted') return 'granted';
     const req = await Camera.requestPermissions({ permissions: ['camera'] });
-    return req?.camera === 'granted';
+    if (req?.camera === 'granted') return 'granted';
+    return req?.camera === 'denied' ? 'permanently-denied' : 'denied';
   } catch {
-    return false;
+    return 'denied';
   }
+}
+
+function permissionMessage(permission: NativeCameraPermission): string {
+  if (permission === 'permanently-denied') {
+    return 'إذن الكاميرا مرفوض أو لم يعد النظام يعرض نافذة الإذن. افتح إعدادات Android > التطبيقات > Bagalati Pro > الأذونات واسمح بالكاميرا، ثم أعد المحاولة.';
+  }
+  return 'لم يُمنح إذن الكاميرا. اضغط تشغيل الكاميرا ووافق على نافذة الإذن للمتابعة.';
 }
 
 function mapCameraErrorToArabic(error: unknown): string {
@@ -218,9 +225,9 @@ export async function startUnifiedBarcodeScanner(
     throw new Error(errMsg);
   }
 
-  const permitted = await ensureNativeCameraPermission();
-  if (!permitted) {
-    const permMsg = 'تعذر الوصول إلى الكاميرا. تأكد من منح صلاحية الكاميرا للتطبيق من إعدادات الهاتف ثم أعد المحاولة.';
+  const permission = await ensureNativeCameraPermission();
+  if (permission !== 'granted') {
+    const permMsg = permissionMessage(permission);
     onCameraError?.(permMsg);
     throw new Error(permMsg);
   }

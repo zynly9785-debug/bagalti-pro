@@ -72,6 +72,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const sessionRef = useRef<BarcodeScannerSession | null>(null);
   const startingCameraRef = useRef(false);
+  const cameraGenerationRef = useRef(0);
   const lastScanRef = useRef<{ code: string | null; at: number }>({ code: null, at: 0 });
   const [scannerExpanded, setScannerExpanded] = useState(true);
   const [scannerPaused, setScannerPaused] = useState(false);
@@ -142,6 +143,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
   }, [customerQuery, storeId]);
 
   const stopEmbeddedCamera = useCallback(() => {
+    cameraGenerationRef.current += 1;
     sessionRef.current?.stop();
     sessionRef.current = null;
     startingCameraRef.current = false;
@@ -247,11 +249,12 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
     [storeId, soundOn, addProductDirectly, showToast],
   );
 
-  const startEmbeddedCamera = useCallback(async () => {
-    if (startingCameraRef.current || sessionRef.current || !videoRef.current || scannerPaused || !scannerExpanded) {
+  const startEmbeddedCamera = useCallback(async (fromUserAction = false) => {
+    if (startingCameraRef.current || sessionRef.current || !videoRef.current || (scannerPaused && !fromUserAction) || !scannerExpanded) {
       return;
     }
     startingCameraRef.current = true;
+    const generation = ++cameraGenerationRef.current;
     setCameraError(null);
     try {
       const session = await startUnifiedBarcodeScanner({
@@ -270,6 +273,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
           processBarcodeDetection(code, false);
         },
       });
+      if (generation !== cameraGenerationRef.current) {
+        session.stop();
+        return;
+      }
       sessionRef.current = session;
     } catch (error) {
       setCameraError(error instanceof Error ? error.message : 'تعذر تشغيل الكاميرا');
@@ -280,23 +287,11 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
   }, [scannerPaused, scannerExpanded, processBarcodeDetection]);
 
   useEffect(() => {
-    const prefs = db.getSharedPreferences();
-    if (prefs.barcode_source !== 'external' && scannerExpanded && !scannerPaused) {
-      void startEmbeddedCamera();
-    } else {
-      stopEmbeddedCamera();
-    }
+    if (scannerPaused || !scannerExpanded) stopEmbeddedCamera();
 
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
         stopEmbeddedCamera();
-      } else if (
-        document.visibilityState === 'visible' &&
-        db.getSharedPreferences().barcode_source !== 'external' &&
-        scannerExpanded &&
-        !scannerPaused
-      ) {
-        void startEmbeddedCamera();
       }
     };
 
@@ -305,11 +300,12 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
       document.removeEventListener('visibilitychange', onVisibility);
       stopEmbeddedCamera();
     };
-  }, [scannerExpanded, scannerPaused, startEmbeddedCamera, stopEmbeddedCamera]);
+  }, [scannerExpanded, scannerPaused, stopEmbeddedCamera]);
 
   const handleTogglePause = () => {
     if (scannerPaused) {
       setScannerPaused(false);
+      void startEmbeddedCamera(true);
     } else {
       setScannerPaused(true);
       stopEmbeddedCamera();
@@ -381,6 +377,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
   };
 
   const handleParkSale = () => {
+    if (isRestricted) {
+      showToast(restriction.message || 'الحساب موقوف أو منتهي الاشتراك — لا يمكن إنشاء عملية جديدة.');
+      return;
+    }
     if (cart.length === 0) {
       showToast('⚠️ السلة فارغة، لا يوجد ما يتم تعليقه!');
       return;
@@ -408,6 +408,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
   };
 
   const handleResumeParkedSale = (parked: ParkedSale) => {
+    if (isRestricted) {
+      showToast(restriction.message || 'الحساب موقوف أو منتهي الاشتراك — لا يمكن تعديل الفواتير المعلقة.');
+      return;
+    }
     setCart(parked.cart);
     setDiscountInput(parked.discount > 0 ? parked.discount.toString() : '');
     if (parked.customer_id) {
@@ -425,6 +429,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
   };
 
   const handleDeleteParkedSale = (id: string) => {
+    if (isRestricted) {
+      showToast(restriction.message || 'الحساب موقوف أو منتهي الاشتراك — بيانات المتجر محفوظة للعرض والمشاركة فقط.');
+      return;
+    }
     db.removeParkedSale(id);
     loadParked();
   };
@@ -683,13 +691,13 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
                       ? 'المسح متوقف مؤقتاً — اضغط «استئناف» للمتابعة'
                       : cameraError || 'جاهز لتشغيل الكاميرا أو استخدام الماسح الخارجي أدناه'}
                   </p>
-                  {!scannerPaused && cameraError && (
+                  {!scannerPaused && (
                     <button
                       type="button"
                       onClick={() => void startEmbeddedCamera()}
                       className="bg-[#C9A961] text-[#0B3D2E] px-2.5 py-0.5 rounded-lg text-[10px] font-bold"
                     >
-                      إعادة المحاولة
+                      {cameraError ? 'إعادة المحاولة' : 'تشغيل الكاميرا'}
                     </button>
                   )}
                 </div>

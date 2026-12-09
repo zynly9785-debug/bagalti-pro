@@ -18,6 +18,8 @@ interface CustomersScreenProps {
 
 export const CustomersScreen: React.FC<CustomersScreenProps> = ({ storeId, onNavigate }) => {
   const { theme, isDarkMode } = useTheme();
+  const restriction = db.getStoreRestriction(storeId);
+  const isRestricted = restriction.restricted;
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [repayTargetCustomer, setRepayTargetCustomer] = useState<Customer | null>(null);
@@ -68,7 +70,7 @@ export const CustomersScreen: React.FC<CustomersScreenProps> = ({ storeId, onNav
   const totalDebtSum = customers.reduce((acc, c) => acc + c.total_debt, 0);
 
   const handleConfirmRepay = async () => {
-    if (!repayTargetCustomer) return;
+    if (isRestricted || !repayTargetCustomer) return;
     const amount = Number(repayAmount) || 0;
     if (amount > 0) {
       const prev = repayTargetCustomer.total_debt;
@@ -103,7 +105,7 @@ export const CustomersScreen: React.FC<CustomersScreenProps> = ({ storeId, onNav
   };
 
   const handleSaveCreditLimit = () => {
-    if (!editingCreditLimitCustomer) return;
+    if (isRestricted || !editingCreditLimitCustomer) return;
     const limit = Math.max(0, Number(limitInput) || 50000);
     db.updateCustomer(storeId, editingCreditLimitCustomer.id, { credit_limit: limit });
     setEditingCreditLimitCustomer(null);
@@ -112,7 +114,7 @@ export const CustomersScreen: React.FC<CustomersScreenProps> = ({ storeId, onNav
 
   const handleSaveCustomerDetails = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingCustomer) return;
+    if (isRestricted || !editingCustomer) return;
     const name = editName.trim();
     const phone = editPhone.trim();
     if (!name || !phone) {
@@ -129,7 +131,7 @@ export const CustomersScreen: React.FC<CustomersScreenProps> = ({ storeId, onNav
 
   const handleCreateCustomer = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim()) return;
+    if (isRestricted || !newName.trim()) return;
 
     const newCust = db.insertCustomer(
       storeId,
@@ -222,6 +224,7 @@ export const CustomersScreen: React.FC<CustomersScreenProps> = ({ storeId, onNav
                   <div className="flex items-center gap-1">
                     <h3 className={`font-bold text-xs ${theme.textPrimary}`}>{c.name}</h3>
                     <button
+                      disabled={isRestricted}
                       onClick={() => {
                         setEditingCustomer(c);
                         setEditName(c.name);
@@ -247,6 +250,7 @@ export const CustomersScreen: React.FC<CustomersScreenProps> = ({ storeId, onNav
                       <span>سقف الائتمان: {c.credit_limit ? formatCurrency(c.credit_limit) : '50,000 ر.ي'}</span>
                     </span>
                     <button
+                      disabled={isRestricted}
                       onClick={() => {
                         setEditingCreditLimitCustomer(c);
                         setLimitInput((c.credit_limit || 50000).toString());
@@ -275,6 +279,7 @@ export const CustomersScreen: React.FC<CustomersScreenProps> = ({ storeId, onNav
               <div className={`grid grid-cols-3 gap-1.5 mt-3 pt-2 border-t ${theme.borderColor} text-xs`}>
                 {/* 1. تسديد */}
                 <button
+                  disabled={isRestricted}
                   onClick={() => {
                     setRepayTargetCustomer(c);
                     setRepayAmount('');
@@ -328,6 +333,7 @@ export const CustomersScreen: React.FC<CustomersScreenProps> = ({ storeId, onNav
 
       {/* FAB: Add Customer */}
       <button
+        disabled={isRestricted}
         onClick={() => setShowAddCustomerModal(true)}
         className="absolute bottom-4 left-4 w-12 h-12 rounded-2xl bg-[#0B3D2E] text-white flex items-center justify-center shadow-xl hover:bg-[#06231A] active:scale-95 transition border border-[#C9A961]"
         title="إضافة عميل جديد"
@@ -348,7 +354,7 @@ export const CustomersScreen: React.FC<CustomersScreenProps> = ({ storeId, onNav
               <input type="tel" dir="ltr" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} required className={`w-full text-right ${theme.inputBg} border ${theme.borderColor} ${theme.textPrimary} rounded-xl p-2 text-xs`} />
             </div>
             <div className="flex gap-2 pt-2">
-              <button type="submit" className="flex-1 bg-[#0B3D2E] text-white py-2 rounded-xl font-bold text-xs border border-[#C9A961]/40">حفظ التعديل</button>
+              <button type="submit" disabled={isRestricted} className="flex-1 bg-[#0B3D2E] text-white py-2 rounded-xl font-bold text-xs border border-[#C9A961]/40">حفظ التعديل</button>
               <button type="button" onClick={() => setEditingCustomer(null)} className={`px-3 py-2 border ${theme.borderColor} rounded-xl text-xs font-bold ${theme.textSecondary}`}>إلغاء</button>
             </div>
           </form>

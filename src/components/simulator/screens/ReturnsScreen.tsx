@@ -331,6 +331,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
               <div>
                 <label className={`block text-xs font-bold ${theme.textPrimary} mb-1`}>اختر العميل:</label>
                 <select
+                  disabled={isRestricted}
                   value={creditCustomerId}
                   onChange={(e) => setCreditCustomerId(Number(e.target.value))}
                   className={`w-full ${theme.inputBg} border ${theme.borderColor} ${theme.textPrimary} rounded-xl p-2 text-xs`}
@@ -348,6 +349,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
               <div>
                 <label className={`block text-xs font-bold ${theme.textPrimary} mb-1`}>المبلغ المراد خصمه (ر.ي):</label>
                 <input
+                  disabled={isRestricted}
                   type="number"
                   placeholder="أدخل قيمة المرتجع..."
                   value={creditAmount}
@@ -360,7 +362,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
               <div className="flex gap-2 pt-2">
                 <button
                   type="submit"
-                  disabled={!creditCustomerId || !creditAmount}
+                  disabled={isRestricted || !creditCustomerId || !creditAmount}
                   className="flex-1 bg-amber-700 text-white py-2.5 rounded-xl font-bold text-xs hover:bg-amber-800 disabled:opacity-50 border border-amber-500/40"
                 >
                   تأكيد الخصم من الدين

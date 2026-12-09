@@ -36,6 +36,7 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
   onNavigate,
 }) => {
   const { theme, isDarkMode } = useTheme();
+  const isRestricted = db.getStoreRestriction(storeId).restricted;
   const [salesWithItems, setSalesWithItems] = useState<Array<{ sale: Sale; items: SaleItem[] }>>([]);
   const [payments, setPayments] = useState<CustomerPayment[]>([]);
   const [filter, setFilter] = useState<StatementFilter>('all');
@@ -388,7 +389,8 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
                   {!s.is_archived && (
                     <button
                       type="button"
-                      onClick={() => setArchiveSaleId(s.id)}
+                      disabled={isRestricted}
+                      onClick={() => { if (!isRestricted) setArchiveSaleId(s.id); }}
                       className={`mt-1 w-full rounded-xl border py-1.5 text-[10px] font-bold ${
                         isDarkMode
                           ? 'border-amber-700 bg-amber-950/50 text-amber-200 hover:bg-amber-950'
@@ -435,6 +437,7 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  if (isRestricted) return;
                   db.archiveSale(storeId, archiveSaleId);
                   setArchiveSaleId(null);
                   loadCustomerData();

@@ -121,6 +121,7 @@ export const SettingsScreen: React.FC<Props> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [passwordBusy, setPasswordBusy] = useState(false);
+  const [showQuickGuide, setShowQuickGuide] = useState(false);
 
   // In-app confirmation / prompt modals (replaces window.confirm / window.prompt)
   const [showBiometricPrompt, setShowBiometricPrompt] = useState(false);
@@ -473,6 +474,11 @@ export const SettingsScreen: React.FC<Props> = ({
   };
 
   const handleConfirmDeleteAccountAndLogout = async () => {
+    if (isRestricted) {
+      notify('الحساب مقيد حالياً — بيانات المتجر محفوظة ولا يمكن حذفها.');
+      setShowDeleteAccountConfirm(false);
+      return;
+    }
     await clearBiometricCredentials().catch(() => undefined);
     await signOutMerchantSession().catch(() => undefined);
     db.deleteLocalAccountAndLogout(storeId);
@@ -963,8 +969,9 @@ export const SettingsScreen: React.FC<Props> = ({
 
               <button
                 type="button"
+                disabled={isRestricted}
                 onClick={() => setShowDeleteAccountConfirm(true)}
-                className="w-full rounded-xl bg-[#8B2E2E] py-3 text-xs font-bold text-white flex items-center justify-center gap-1.5"
+                className="w-full rounded-xl bg-[#8B2E2E] py-3 text-xs font-bold text-white flex items-center justify-center gap-1.5 disabled:opacity-40"
               >
                 <LogOut className="w-4 h-4" />
                 <span>تسجيل الخروج وحذف حسابي</span>
@@ -1171,7 +1178,7 @@ export const SettingsScreen: React.FC<Props> = ({
                   <Share2 className="w-4 h-4 text-[#C9A961]" />
                   <span>مشاركة التطبيق (رابط التحميل الرسمي)</span>
                 </button>
-                <button onClick={() => notify('تطبيق بقالتي برو — نسخة 1.4.6 الموحدة لإدارة المبيعات والمخزون والعملاء')} className="rounded-xl border p-3 text-right text-xs font-bold">
+                <button type="button" onClick={() => setShowQuickGuide(true)} className="rounded-xl border p-3 text-right text-xs font-bold">
                   دليل الاستخدام السريع
                 </button>
                 <a
@@ -1191,6 +1198,30 @@ export const SettingsScreen: React.FC<Props> = ({
           )}
         </main>
       </div>
+
+      {showQuickGuide && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" role="presentation">
+          <section role="dialog" aria-modal="true" aria-labelledby="quick-guide-title" className={`${theme.cardBg} w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl p-5 space-y-4`}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="quick-guide-title" className="text-base font-bold">دليل الاستخدام السريع</h2>
+                <p className={`mt-1 text-xs ${theme.textSecondary}`}>استخدم القائمة الرئيسية للتنقل بين الشاشات، ثم اختر الإجراء المناسب.</p>
+              </div>
+              <button type="button" onClick={() => setShowQuickGuide(false)} aria-label="إغلاق الدليل" className="rounded-lg border px-3 py-1.5 text-xs font-bold">إغلاق</button>
+            </div>
+            <div className="space-y-3 text-xs leading-relaxed">
+              <article><h3 className="font-bold">تسجيل الدخول</h3><p>أدخل رقم الهاتف وكلمة المرور ثم اضغط «دخول». استخدم إنشاء حساب عند عدم وجود حساب، واتصل بالإنترنت للدخول السحابي.</p></article>
+              <article><h3 className="font-bold">البيع</h3><p>من شاشة البيع ابحث عن صنف أو امسح باركوده، واضغط الصنف لإضافته إلى السلة. غيّر الكمية أو احذف الصنف، ثم اختر العميل وطريقة الدفع. استخدم «إتمام البيع» لحفظ الفاتورة؛ ويمكن حفظها معلقة أو فتح فاتورة معلقة لاحقاً.</p></article>
+              <article><h3 className="font-bold">المخزون</h3><p>ابحث عن الأصناف أو اضغط «إضافة صنف» لإدخال الاسم والباركود والأسعار والكمية والوحدة والصلاحية. استخدم «مسح» لقراءة الباركود، وأزرار تعديل السعر/المخزون أو تعطيل الصنف لإدارة الموجود.</p></article>
+              <article><h3 className="font-bold">العملاء والديون</h3><p>أضف عميلاً بالاسم والهاتف، وسجّل سقف الائتمان أو ديناً سابقاً عند الحاجة. من بطاقة العميل استخدم «تسديد» لتسجيل دفعة، و«كشف حساب» لمراجعة الفواتير، أو «مرتجع» لتسوية الدين.</p></article>
+              <article><h3 className="font-bold">المرتجعات</h3><p>اختر «مرتجع من فاتورة» للبحث عن فاتورة وصنف وكمية مرتجعة، أو «مرتجع دائن» لتحديد العميل المدين والمبلغ المراد خصمه. راجع سجل العمليات بعد الحفظ.</p></article>
+              <article><h3 className="font-bold">المصروفات</h3><p>أضف مصروفاً مع تفاصيله ومبلغه وتاريخه، واستخدم البحث وفلاتر التاريخ لمراجعة السجل. يمكن فتح الإيصال أو حذف السجل من إجراءاته.</p></article>
+              <article><h3 className="font-bold">التقارير</h3><p>حدد فترة «من تاريخ» و«إلى تاريخ»، ثم اضغط «تحديث» لعرض المبيعات والمرتجعات وصافي المبيعات والربح التقديري والديون والمخزون المنخفض. استخدم «مشاركة التقرير» أو النسخ عند توفرهما.</p></article>
+              <article><h3 className="font-bold">الإعدادات</h3><p>تضم القائمة الجانبية بيانات المتجر، رسائل الإدارة، البيع والإيصالات، الأمان، الأجهزة الطرفية، النسخ الاحتياطي، جرد المخزون، المالية، الاشتراك، حول التطبيق، والمظهر. اضغط «حفظ» بعد تعديل البيانات أو إعدادات الإيصال. من الأمان غيّر كلمة المرور وPIN والقفل؛ ومن النسخ أنشئ نسخة أو استعدها. «مشاركة التطبيق» يرسل رابط التنزيل الرسمي، والدليل الحالي يشرح بقية الشاشات.</p></article>
+            </div>
+          </section>
+        </div>
+      )}
 
       {showPin && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
@@ -1259,8 +1290,9 @@ export const SettingsScreen: React.FC<Props> = ({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
+                disabled={isRestricted}
                 onClick={() => void handleConfirmDeleteAccountAndLogout()}
-                className="rounded-xl bg-[#8B2E2E] py-2.5 text-xs font-bold text-white"
+                className="rounded-xl bg-[#8B2E2E] py-2.5 text-xs font-bold text-white disabled:opacity-40"
               >
                 موافق
               </button>
