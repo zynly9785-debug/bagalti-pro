@@ -46,6 +46,7 @@ export function serializeDatabaseState(value: unknown): StoredRow[] {
   append('share_outbox', state.share_outbox, (record) => record.id, (record) => record.store_id);
   append('store_notifications', state.store_notifications, (record) => record.id, (record) => record.store_id);
   append('drawer_close_reports', state.drawer_close_reports, (record) => record.id, (record) => record.store_id);
+  append('sync_tombstones', state.sync_tombstones, (record) => `${record.entity}:${record.sync_id}`, (record) => record.store_id);
   return rows;
 }
 
@@ -176,7 +177,14 @@ export class NativeSqliteStore {
     });
   }
 
-  async flush(): Promise<void> { await this.writeQueue; }
+  async flush(): Promise<void> {
+    await this.writeQueue;
+    if (this.lastError) {
+      const message = this.lastError;
+      this.lastError = null;
+      throw new Error(message);
+    }
+  }
 
   private enqueue(task: () => Promise<void>): void {
     this.writeQueue = this.writeQueue

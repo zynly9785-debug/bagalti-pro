@@ -286,7 +286,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
     }
   };
 
-  const handleSavePaymentReceipt = (
+  const handleSavePaymentReceipt = async (
     payload: {
       amount: number;
       method: CustomerPayment['method'];
@@ -301,6 +301,14 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       notes: payload.notes,
       idempotencyKey: payload.idempotencyKey,
     });
+    try {
+      await db.flushPendingWrites();
+    } catch (error) {
+      setPaymentCustomer(null);
+      load();
+      notify(`تعذر تأكيد حفظ سند القبض في SQLite؛ لا تكرر السداد (${error instanceof Error ? error.message : 'خطأ تخزين'}).`);
+      return;
+    }
     const updatedCustomer = db.getCustomerById(storeId, paymentCustomer.id) || paymentCustomer;
     setPaymentCustomer(null);
     load();

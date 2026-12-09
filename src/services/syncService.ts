@@ -25,7 +25,7 @@ function attachSyncIds(state: DatabaseState, storeId: number) {
   state.quick_products = (state.quick_products || []).map((row) => ({ ...row, sync_id: row.sync_id || getUuid() }));
 }
 
-function buildRows(state: DatabaseState, preferences: SharedPreferences, cloudStoreId: string, localStoreId: number, deviceId: string): SyncRow[] {
+export function buildRows(state: DatabaseState, preferences: SharedPreferences, cloudStoreId: string, localStoreId: number, deviceId: string): SyncRow[] {
   const productSync = new Map(state.products.map((x) => [x.id, x.sync_id!]));
   const customerSync = new Map(state.customers.map((x) => [x.id, x.sync_id!]));
   const saleSync = new Map(state.sales.map((x) => [x.id, x.sync_id!]));
@@ -66,23 +66,52 @@ function buildRows(state: DatabaseState, preferences: SharedPreferences, cloudSt
     receipt_width_mm: preferences.receipt_width_mm || '80',
     low_stock_alerts_enabled: preferences.low_stock_alerts_enabled !== false,
   };
+  const liveKeys = new Set(rows.map((row) => `${row.entity}:${row.record_id}`));
+  for (const tombstone of (state.sync_tombstones || []).filter((row) => row.store_id === localStoreId)) {
+    const key = `${tombstone.entity}:${tombstone.sync_id}`;
+    if (liveKeys.has(key)) continue;
+    rows.push({
+      store_id: cloudStoreId,
+      entity: tombstone.entity,
+      record_id: tombstone.sync_id,
+      record_data: { _sync_updated_at: tombstone.deleted_at },
+      device_id: deviceId,
+      updated_at: tombstone.deleted_at,
+      deleted_at: tombstone.deleted_at,
+    });
+  }
   append('store_preferences', preferenceId, { ...preferenceRecord, _sync_updated_at: preferences.store_preferences_updated_at || '1970-01-01T00:00:00.000Z' });
   return rows;
 }
 
-function mergeRemote(state: DatabaseState, remoteRows: SyncRow[], localStoreId: number) {
+export function mergeRemote(state: DatabaseState, remoteRows: SyncRow[], localStoreId: number) {
   const byEntity = new Map<Entity, SyncRow[]>();
   for (const row of remoteRows) byEntity.set(row.entity, [...(byEntity.get(row.entity) || []), row]);
   const productMap = new Map<string, number>();
   const customerMap = new Map<string, number>();
   const saleMap = new Map<string, number>();
   const nextId = (items: Array<{ id: number }>) => items.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0) + 1;
+  const applyRemoteTombstones = <T extends { sync_id?: string; store_id?: number }>(local: T[], remote: SyncRow[]) => {
+    const deletedAtById = new Map(remote.filter((row) => row.deleted_at).map((row) => [row.record_id, String(row.deleted_at)]));
+    if (!deletedAtById.size) return;
+    const retained = local.filter((row) => {
+      if (row.store_id !== localStoreId) return true;
+      const deletedAt = deletedAtById.get(String(row.sync_id || ''));
+      if (!deletedAt) return true;
+      const localUpdatedAt = Date.parse(syncTime(row as Record<string, unknown>)) || 0;
+      return (Date.parse(deletedAt) || 0) < localUpdatedAt;
+    });
+    local.splice(0, local.length, ...retained);
+  };
 
   const mergeEntity = <T extends { id: number; sync_id?: string; store_id?: number }>(
     local: T[], remote: SyncRow[], map: Map<string, number>, kind: 'product' | 'customer' | 'sale',
   ) => {
-    const index = new Map(local.map((row, i) => [row.sync_id, i]));
+    applyRemoteTombstones(local, remote);
+    const index = new Map<string | undefined, number>();
+    local.forEach((row, i) => { if (row.store_id === localStoreId) index.set(row.sync_id, i); });
     for (const remoteRow of remote) {
+      if (remoteRow.deleted_at) continue;
       const data = remoteRow.record_data || {};
       const syncId = remoteRow.record_id;
       const existingIndex = index.get(syncId);
@@ -108,8 +137,11 @@ function mergeRemote(state: DatabaseState, remoteRows: SyncRow[], localStoreId: 
   const mergeDependent = <T extends { id: number; sync_id?: string; store_id?: number }>(
     local: T[], remote: SyncRow[], setRelations: (record: Record<string, unknown>) => void,
   ) => {
-    const index = new Map(local.map((row, i) => [row.sync_id, i]));
+    applyRemoteTombstones(local, remote);
+    const index = new Map<string | undefined, number>();
+    local.forEach((row, i) => { if (row.store_id === localStoreId) index.set(row.sync_id, i); });
     for (const remoteRow of remote) {
+      if (remoteRow.deleted_at) continue;
       const data = { ...remoteRow.record_data };
       setRelations(data);
       const syncId = remoteRow.record_id;
@@ -151,8 +183,11 @@ function mergeRemote(state: DatabaseState, remoteRows: SyncRow[], localStoreId: 
   mergeDependent((state.drawer_shifts || []) as Array<{ id: number; sync_id?: string; store_id?: number }>, byEntity.get('drawer_shift') || [], () => {});
 
   const quickLocal = state.quick_products || [];
-  const quickIndex = new Map(quickLocal.map((row, i) => [row.sync_id, i]));
+  applyRemoteTombstones(quickLocal, byEntity.get('quick_product') || []);
+  const quickIndex = new Map<string | undefined, number>();
+  quickLocal.forEach((row, i) => { if (row.store_id === localStoreId) quickIndex.set(row.sync_id, i); });
   for (const remoteRow of byEntity.get('quick_product') || []) {
+    if (remoteRow.deleted_at) continue;
     const data = remoteRow.record_data;
     const syncId = remoteRow.record_id;
     const productId = productMap.get(String(data._product_sync_id || '')) ?? numericId(data.product_id, 0);

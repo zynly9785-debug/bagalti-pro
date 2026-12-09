@@ -56,11 +56,12 @@ test('SQLite يحفظ كل مجموعات البيانات المالية وال
     customer_communications: [{ id: 13, store_id: 1 }],
     customer_merge_records: [{ id: 14, store_id: 1 }],
     drawer_shifts: [{ id: 15, store_id: 1 }],
+    sync_tombstones: [{ store_id: 1, entity: 'customer', sync_id: 'deleted-customer', deleted_at: '2026-12-01T00:00:00.000Z' }],
   });
 
   assert.deepEqual(
     [...new Set(rows.map((row) => row.entity))].sort(),
-    ['customer_communications', 'customer_ledger', 'customer_merge_records', 'customer_payment_plans', 'customer_payments', 'customers', 'drawer_shifts', 'expenses', 'parked_sales', 'products', 'quick_products', 'returns', 'sale_items', 'sales', 'subscription_packages', 'users'].sort(),
+    ['customer_communications', 'customer_ledger', 'customer_merge_records', 'customer_payment_plans', 'customer_payments', 'customers', 'drawer_shifts', 'expenses', 'parked_sales', 'products', 'quick_products', 'returns', 'sale_items', 'sales', 'subscription_packages', 'sync_tombstones', 'users'].sort(),
   );
   assert.equal(rows.find((row) => row.entity === 'customer_payments')?.record_id, '10');
   assert.equal(rows.find((row) => row.entity === 'sale_items')?.store_id, 1);
@@ -116,6 +117,53 @@ test('يسمح باسترجاع جزء من بند فاتورة ثم يمنع ت
   assert.throws(() => db.returnFromInvoice({ store_id: 1, sale_id: result.sale.id, customer_id: null, product_id: 1, qty: 2.01, amount: 301.5 }), /الكمية المتاحة/);
   db.returnFromInvoice({ store_id: 1, sale_id: result.sale.id, customer_id: null, product_id: 1, qty: 2, amount: 300 });
   assert.equal(db.getProducts(1)[0].quantity, 10);
+});
+
+test('يوزع خصم الفاتورة على المرتجع الجزئي ويقيد المرتجعات برصيد دين الفاتورة', () => {
+  db.restoreFromRawState(base() as any);
+  const customer = db.insertCustomer(1, 'عميل مرتجع', '770000099');
+  const { sale: invoice } = db.completeSale({ store_id: 1, customer_id: customer.id, total_amount: 500, discount_amount: 100, paid_amount: 0, remaining_amount: 500, payment_type: 'آجل', items: [{ product_id: 1, product_name: 'سكر', qty: 4, price: 150 }] });
+  const first = db.returnFromInvoice({ store_id: 1, sale_id: invoice.id, customer_id: customer.id, product_id: 1, qty: 1, amount: 150 });
+  assert.equal(first.amount, 125);
+  assert.equal(first.debt_credit_amount, 125);
+  assert.equal(first.cash_refund_amount, 0);
+  assert.equal(db.getCustomerById(1, customer.id)?.total_debt, 375);
+  assert.equal(db.getSaleById(1, invoice.id)?.remaining_amount, 375);
+  const final = db.returnFromInvoice({ store_id: 1, sale_id: invoice.id, customer_id: customer.id, product_id: 1, qty: 3, amount: 450 });
+  assert.equal(final.amount, 375);
+  assert.equal(db.getCustomerById(1, customer.id)?.total_debt, 0);
+  assert.throws(() => db.returnFromInvoice({ store_id: 1, sale_id: invoice.id, customer_id: customer.id, product_id: 1, qty: 0.1, amount: 15 }), /الكمية المتاحة/);
+});
+
+test('الجزء الزائد من المرتجع بعد إطفاء دين الفاتورة يخرج من الدرج نقداً', () => {
+  db.restoreFromRawState(base() as any);
+  const customer = db.insertCustomer(1, 'عميل مدفوع جزئياً', '770000098');
+  const shift = db.openDrawerShift(1, 'كاشير', 0);
+  const { sale: invoice } = db.completeSale({ store_id: 1, customer_id: customer.id, total_amount: 500, discount_amount: 100, paid_amount: 300, remaining_amount: 200, payment_type: 'آجل', items: [{ product_id: 1, product_name: 'سكر', qty: 4, price: 150 }] });
+  const returned = db.returnFromInvoice({ store_id: 1, sale_id: invoice.id, customer_id: customer.id, product_id: 1, qty: 3, amount: 450 });
+  assert.equal(returned.amount, 375);
+  assert.equal(returned.debt_credit_amount, 200);
+  assert.equal(returned.cash_refund_amount, 175);
+  assert.equal(db.getCustomerById(1, customer.id)?.total_debt, 0);
+  assert.equal(db.getDrawerShiftReport(1, shift.id).expectedCash, 125);
+});
+
+test('يرفض المرتجع عند عدم تطابق العميل أو المتجر دون تعديل المخزون', () => {
+  db.restoreFromRawState(base() as any);
+  const customer = db.insertCustomer(1, 'عميل صحيح', '770000097');
+  const other = db.insertCustomer(1, 'عميل آخر', '770000096');
+  const { sale: invoice } = db.completeSale({ store_id: 1, customer_id: customer.id, total_amount: 150, paid_amount: 150, remaining_amount: 0, payment_type: 'نقداً', items: [{ product_id: 1, product_name: 'سكر', qty: 1, price: 150 }] });
+  assert.throws(() => db.returnFromInvoice({ store_id: 1, sale_id: invoice.id, customer_id: other.id, product_id: 1, qty: 1, amount: 150 }), /لا يطابق/);
+  assert.equal(db.getProducts(1)[0].quantity, 9);
+  assert.throws(() => db.returnFromInvoice({ store_id: 2, sale_id: invoice.id, customer_id: customer.id, product_id: 1, qty: 1, amount: 150 }), /الفاتورة غير موجودة/);
+});
+
+test('يرفض المرتجع الدائن الذي يتجاوز الدين أو يربط منتجاً بمتجر آخر', () => {
+  db.restoreFromRawState(base() as any);
+  const customer = db.insertCustomer(1, 'عميل مرتجع دائن', '770000095', 100);
+  assert.throws(() => db.creditReturn({ store_id: 1, customer_id: customer.id, product_id: 1, amount: 100.02 }), /أكبر من دين العميل/);
+  assert.throws(() => db.creditReturn({ store_id: 2, customer_id: customer.id, product_id: 1, amount: 50 }), /العميل غير موجود/);
+  assert.equal(db.getCustomerById(1, customer.id)?.total_debt, 100);
 });
 
 test('يرفض البيع فوق رصيد المخزون ولا يغير البيانات', () => {
@@ -448,5 +496,3 @@ test('sendBroadcastNotification يرسل الرسالة لجميع المتاج�
   assert.equal(updatedU1.every((n) => Boolean(n.read_at)), true);
   assert.equal(db.getStoreNotifications(u2.id)[0].read_at, null);
 });
-
-

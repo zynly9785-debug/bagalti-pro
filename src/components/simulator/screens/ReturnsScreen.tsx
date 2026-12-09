@@ -88,10 +88,13 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
   };
 
   const selectedInvoiceLine = invoiceItems.find((it) => it.product_id === Number(selectedProductId));
+  const soldQtyForLine = selectedProductId
+    ? invoiceItems.filter((item) => item.product_id === Number(selectedProductId)).reduce((sum, item) => sum + item.qty, 0)
+    : 0;
   const returnedQtyForLine = selectedSaleId && selectedProductId ? db.getReturns(storeId).filter(r => r.type === 'invoice' && r.sale_id === Number(selectedSaleId) && r.product_id === Number(selectedProductId)).reduce((sum, r) => sum + r.qty, 0) : 0;
-  const availableReturnQty = Math.max(0, (selectedInvoiceLine?.qty || 0) - returnedQtyForLine);
+  const availableReturnQty = Math.max(0, soldQtyForLine - returnedQtyForLine);
 
-  const handleExecuteInvoiceReturn = (e: React.FormEvent) => {
+  const handleExecuteInvoiceReturn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isRestricted || !selectedSaleId || !selectedProductId) return;
 
@@ -101,12 +104,20 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
     const item = invoiceItems.find((it) => it.product_id === Number(selectedProductId));
     const qty = Number(returnQty);
     if (!Number.isFinite(qty) || qty <= 0 || !item || qty > availableReturnQty + 1e-9) { setNotice(`الكمية غير صالحة. المتاح للإرجاع: ${availableReturnQty}`); return; }
-    const itemPrice = item.price;
-    const amount = qty * itemPrice;
+    let savedReturn: ReturnItem;
+    try {
+      savedReturn = db.returnFromInvoice({ store_id: storeId, sale_id: sale.id, customer_id: sale.customer_id, product_id: Number(selectedProductId), qty });
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'تعذر تسجيل المرتجع');
+      return;
+    }
 
-    try { db.returnFromInvoice({ store_id: storeId, sale_id: sale.id, customer_id: sale.customer_id, product_id: Number(selectedProductId), qty, amount }); } catch (err) { setNotice(err instanceof Error ? err.message : 'تعذر تسجيل المرتجع'); return; }
+    let saveWarning = '';
+    try { await db.flushPendingWrites(); } catch (err) {
+      saveWarning = ` تحذير: تعذر تأكيد حفظ العملية في SQLite؛ لا تكررها ولا تغلق التطبيق قبل معالجة المشكلة (${err instanceof Error ? err.message : 'خطأ تخزين'}).`;
+    }
 
-    setNotice(`تم إرجاع الصنف بنجاح وإعادة الكمية للمخزون${sale.customer_id && sale.payment_type === 'آجل' ? ' وخصم القيمة من دين العميل' : ''}!`);
+    setNotice(`تم إرجاع ${qty} وحدة بقيمة ${formatCurrency(savedReturn.amount)}؛ خصم من الدين ${formatCurrency(savedReturn.debt_credit_amount || 0)}، ورد نقدي ${formatCurrency(savedReturn.cash_refund_amount || 0)}.${saveWarning}`);
     setShowFromInvoiceModal(false);
     setSelectedSaleId('');
     setSelectedProductId('');
@@ -115,7 +126,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
     setTimeout(() => setNotice(null), 3500);
   };
 
-  const handleExecuteCreditReturn = (e: React.FormEvent) => {
+  const handleExecuteCreditReturn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isRestricted || !creditCustomerId || !creditAmount) return;
 
@@ -132,7 +143,12 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
       return;
     }
 
-    setNotice(`تم خصم ${amount} ر.ي من دين العميل كمرتجع دائن بنجاح!`);
+    let saveWarning = '';
+    try { await db.flushPendingWrites(); } catch (err) {
+      saveWarning = ` تحذير: تعذر تأكيد حفظ العملية في SQLite؛ لا تكررها ولا تغلق التطبيق قبل معالجة المشكلة (${err instanceof Error ? err.message : 'خطأ تخزين'}).`;
+    }
+
+    setNotice(`تم خصم ${amount} ر.ي من دين العميل كمرتجع دائن بنجاح!${saveWarning}`);
     setShowCreditModal(false);
     setCreditAmount('');
     loadData();

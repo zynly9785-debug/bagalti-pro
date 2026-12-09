@@ -45,20 +45,27 @@ function fileDateStamp() {
   return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
 }
 export async function createLocalBackup(storeId: number): Promise<string> {
-  const snapshot = db.getRawState();
+  const snapshot = JSON.parse(JSON.stringify(db.getRawState())) as Record<string, unknown>;
+  if (Array.isArray(snapshot.users)) {
+    snapshot.users = snapshot.users.map((value) => {
+      if (!value || typeof value !== 'object') return value;
+      const { password: _password, pin_code: _pinCode, ...safeUser } = value as Record<string, unknown>;
+      return safeUser;
+    });
+  }
   const zip = new JSZip();
-  zip.file('grocery_pos_database.json', JSON.stringify({ app: 'بقالتي برو', version: 1, createdAt: new Date().toISOString(), storeId, data: snapshot }, null, 2));
+  zip.file('grocery_pos_database.json', JSON.stringify({ app: 'بقالتي برو', version: 1, createdAt: new Date().toISOString(), storeId, credentialsExcluded: true, data: snapshot }, null, 2));
   const base64 = await zip.generateAsync({ type: 'base64', compression: 'DEFLATE', compressionOptions: { level: 6 } });
   const name = `بقالتي برو/نسخة_${fileDateStamp()}.zip`;
   if (Capacitor.isNativePlatform()) {
     await Filesystem.writeFile({ path: name, data: base64, directory: Directory.Documents, recursive: true });
-    return `تم حفظ النسخة في مجلد مستندات التطبيق باسم ${name.split('/').pop()}`;
+    return `تم حفظ النسخة في مجلد مستندات التطبيق باسم ${name.split('/').pop()} (ملف ZIP غير مشفر؛ احفظه في مكان آمن)`;
   }
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a'); a.href = url; a.download = name.split('/').pop()!; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
-  return `تم تنزيل النسخة الاحتياطية باسم ${name.split('/').pop()}`;
+  return `تم تنزيل النسخة الاحتياطية باسم ${name.split('/').pop()} (ملف ZIP غير مشفر؛ احفظه في مكان آمن)`;
 }
 
 export type OfflineShareOutcome = 'shared' | 'copied' | 'downloaded';

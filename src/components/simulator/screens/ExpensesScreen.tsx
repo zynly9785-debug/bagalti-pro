@@ -79,7 +79,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
     setError('');
     setIsFormOpen(true);
   };
-  const saveExpense = (event: React.FormEvent) => {
+  const saveExpense = async (event: React.FormEvent) => {
     event.preventDefault();
     if (isRestricted) {
       setError('الحساب مقيد حالياً — لا يمكن حفظ أو تعديل المصروفات.');
@@ -90,6 +90,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
       setError('أدخل مبلغاً موجباً وتاريخاً صحيحاً.');
       return;
     }
+    let operationApplied = false;
     try {
       const payload = {
         category,
@@ -102,18 +103,35 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
       };
       if (editing) db.updateExpense(storeId, editing.id, payload);
       else db.insertExpense({ ...payload, store_id: storeId });
+      operationApplied = true;
+      await db.flushPendingWrites();
       refresh();
       setIsFormOpen(false);
       resetForm();
       setNotice(editing ? 'تم تحديث المصروف.' : 'تم حفظ المصروف وإصدار إيصال له.');
       window.setTimeout(() => setNotice(''), 3000);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'تعذر حفظ المصروف.');
+      if (operationApplied) {
+        refresh();
+        setIsFormOpen(false);
+        resetForm();
+        setNotice(`لم يمكن تأكيد حفظ المصروف في SQLite؛ لا تكرر العملية ولا تغلق التطبيق (${e instanceof Error ? e.message : 'خطأ تخزين'}).`);
+      } else {
+        setError(e instanceof Error ? e.message : 'تعذر حفظ المصروف.');
+      }
     }
   };
-  const confirmRemoveExpense = () => {
+  const confirmRemoveExpense = async () => {
     if (!deleteTarget || isRestricted) return;
-    db.deleteExpense(storeId, deleteTarget.id);
+    try {
+      db.deleteExpense(storeId, deleteTarget.id);
+      await db.flushPendingWrites();
+    } catch (error) {
+      setNotice(`تعذر تأكيد حفظ حذف المصروف في SQLite؛ لا تكرر العملية (${error instanceof Error ? error.message : 'خطأ تخزين'}).`);
+      setDeleteTarget(null);
+      refresh();
+      return;
+    }
     setDeleteTarget(null);
     refresh();
     setNotice('تم حذف سجل المصروف.');

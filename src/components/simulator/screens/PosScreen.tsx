@@ -429,7 +429,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
     loadParked();
   };
 
-  const handleCompleteSale = () => {
+  const handleCompleteSale = async () => {
     if (isRestricted) {
       showToast(restriction.message || '⚠️ الحساب موقوف أو منتهي الاشتراك! لا يمكنك إجراء عمليات بيع.');
       return;
@@ -481,6 +481,14 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
       return;
     }
 
+    let persistenceFailed = false;
+    try {
+      await db.flushPendingWrites();
+    } catch (error) {
+      persistenceFailed = true;
+      showToast(`تحذير: تعذر تأكيد حفظ البيع في قاعدة SQLite (${error instanceof Error ? error.message : 'خطأ تخزين'}). لا تغلق التطبيق قبل معالجة المشكلة.`);
+    }
+
     if (result.customerCreated) {
       showToast(`🎉 تم فتح حساب جديد تلقائياً للعميل: ${result.customerCreated.name} وقيد الدين عليه!`);
     }
@@ -502,6 +510,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
     setProductQuery('');
     setCustomerQuery('');
     setSelectedCustomer(null);
+    if (!persistenceFailed) showToast('تم حفظ الفاتورة محلياً بنجاح');
   };
 
   const generateWhatsAppInvoiceText = () => {

@@ -40,6 +40,7 @@ export interface DatabaseState {
   share_outbox?: ShareOutboxItem[];
   store_notifications?: StoreNotification[];
   drawer_close_reports?: DrawerCloseReportSnapshot[];
+  sync_tombstones?: { store_id: number; entity: 'customer' | 'expense' | 'quick_product'; sync_id: string; deleted_at: string }[];
 }
 
 // الباقات والأسعار ينشئها مالك التطبيق؛ لا توجد بيانات افتراضية تجريبية.
@@ -92,6 +93,11 @@ class SQLiteDatabaseHelper {
     localStorage.removeItem(PREFS_KEY);
   }
 
+  /** Wait until pending native SQLite writes finish; rejects if a write failed. */
+  public async flushPendingWrites(): Promise<void> {
+    if (Capacitor.isNativePlatform() && this.nativeStore.isOpen) await this.nativeStore.flush();
+  }
+
   private defaultPreferences(): SharedPreferences {
     return { user_id: null, store_id: null, status: 'active', is_suspended_flag: false, biometric_enabled: false };
   }
@@ -123,6 +129,7 @@ class SQLiteDatabaseHelper {
       share_outbox: parsed.share_outbox || [],
       store_notifications: parsed.store_notifications || [],
       drawer_close_reports: parsed.drawer_close_reports || [],
+      sync_tombstones: parsed.sync_tombstones || [],
     };
   }
 
@@ -212,6 +219,16 @@ class SQLiteDatabaseHelper {
     }
   }
 
+  private tombstone(state: DatabaseState, storeId: number, entity: 'customer' | 'expense' | 'quick_product', syncId?: string) {
+    if (!syncId) return;
+    const tombstones = state.sync_tombstones || [];
+    const deletedAt = new Date().toISOString();
+    state.sync_tombstones = [
+      ...tombstones.filter((row) => !(row.store_id === storeId && row.entity === entity && row.sync_id === syncId)),
+      { store_id: storeId, entity, sync_id: syncId, deleted_at: deletedAt },
+    ];
+  }
+
   public resetToDefaults() {
     const defaultState: DatabaseState = {
       users: JSON.parse(JSON.stringify(INITIAL_USERS)),
@@ -233,6 +250,7 @@ class SQLiteDatabaseHelper {
       share_outbox: [],
       store_notifications: [],
       drawer_close_reports: [],
+      sync_tombstones: [],
     };
     this.persist(defaultState);
     return defaultState;
@@ -480,12 +498,15 @@ class SQLiteDatabaseHelper {
       ? (this.state.quick_products || []).filter((entry) => entry.store_id === store_id).map((entry) => entry.product_id)
       : JSON.parse(localStorage.getItem(`bagalti_quick_${store_id}`) || '[]') as number[];
     const next = ids.includes(productId) ? ids.filter(id => id !== productId) : [...ids, productId];
-    if (Capacitor.isNativePlatform() && this.nativeStore.isOpen) {
-      const otherStores = (this.state.quick_products || []).filter((entry) => entry.store_id !== store_id);
-      this.persist({ ...this.state, quick_products: [...otherStores, ...next.map((id) => ({ store_id, product_id: id }))] });
-    } else {
-      localStorage.setItem(`bagalti_quick_${store_id}`, JSON.stringify(next));
-    }
+    const otherStores = (this.state.quick_products || []).filter((entry) => entry.store_id !== store_id);
+    const oldEntry = (this.state.quick_products || []).find((entry) => entry.store_id === store_id && entry.product_id === productId);
+    const newState = { ...this.state, quick_products: [...otherStores, ...next.map((id) => {
+      const existing = (this.state.quick_products || []).find((entry) => entry.store_id === store_id && entry.product_id === id);
+      return { store_id, product_id: id, ...(existing?.sync_id ? { sync_id: existing.sync_id } : {}) };
+    })] };
+    if (ids.includes(productId)) this.tombstone(newState, store_id, 'quick_product', oldEntry?.sync_id);
+    this.persist(newState);
+    if (!(Capacitor.isNativePlatform() && this.nativeStore.isOpen)) localStorage.setItem(`bagalti_quick_${store_id}`, JSON.stringify(next));
     return this.getQuickProducts(store_id);
   }
 
@@ -697,9 +718,20 @@ class SQLiteDatabaseHelper {
   public archiveCustomer(store_id: number, customerId: number) { this.updateCustomer(store_id, customerId, { status: 'archived' }); }
 
   public deleteCustomerSafely(store_id: number, customerId: number) {
-    const hasHistory = this.getCustomerSales(store_id, customerId).length > 0 || this.getCustomerPayments(store_id, customerId).length > 0 || this.getReturns(store_id).some((r) => r.customer_id === customerId);
+    this.assertStoreWritable(store_id);
+    const customer = this.getCustomerById(store_id, customerId);
+    if (!customer) throw new Error('العميل غير موجود في هذا المتجر');
+    const hasHistory = customer.total_debt > 0 || Number(customer.opening_balance || 0) > 0
+      || this.getCustomerSales(store_id, customerId).length > 0
+      || this.getCustomerPayments(store_id, customerId).length > 0
+      || this.getReturns(store_id).some((r) => r.customer_id === customerId)
+      || (this.state.customer_ledger || []).some((entry) => entry.store_id === store_id && entry.customer_id === customerId)
+      || (this.state.customer_payment_plans || []).some((plan) => plan.store_id === store_id && plan.customer_id === customerId)
+      || (this.state.customer_communications || []).some((entry) => entry.store_id === store_id && entry.customer_id === customerId);
     if (hasHistory) throw new Error('لا يمكن حذف عميل له سجلات مالية؛ استخدم الأرشفة أو دمج الحسابات');
-    this.persist({ ...this.state, customers: this.state.customers.filter((c) => !(c.store_id === store_id && c.id === customerId)) });
+    const newState = { ...this.state, customers: this.state.customers.filter((c) => !(c.store_id === store_id && c.id === customerId)) };
+    this.tombstone(newState, store_id, 'customer', customer.sync_id);
+    this.persist(newState);
   }
 
   public mergeCustomers(store_id: number, primaryId: number, mergedId: number, reason = '') {
@@ -719,11 +751,13 @@ class SQLiteDatabaseHelper {
     const payments = (this.state.customer_payments || []).map((p) => p.store_id === store_id && p.customer_id === mergedId ? { ...p, customer_id: primaryId } : p);
     const ledger = (this.state.customer_ledger || []).map((e) => e.store_id === store_id && e.customer_id === mergedId ? { ...e, customer_id: primaryId } : e);
     ledger.unshift({ id: ledger.length ? Math.max(...ledger.map((e) => e.id)) + 1 : 1, store_id, customer_id: primaryId, date: record.created_at, reference: `MERGE-${mergeId}`, description: `دمج العميل رقم ${mergedId}`, debit: 0, credit: 0, kind: 'merge', source_id: mergeId });
-    this.persist({ ...this.state, customers: updatedCustomers, sales, returns,
+    const newState = { ...this.state, customers: updatedCustomers, sales, returns,
       customer_payments: payments, customer_ledger: ledger,
       customer_payment_plans: (this.state.customer_payment_plans || []).map((p) => p.store_id === store_id && p.customer_id === mergedId ? { ...p, customer_id: primaryId } : p),
       customer_communications: (this.state.customer_communications || []).map((c) => c.store_id === store_id && c.customer_id === mergedId ? { ...c, customer_id: primaryId } : c),
-      customer_merge_records: [...records, record] });
+      customer_merge_records: [...records, record] };
+    this.tombstone(newState, store_id, 'customer', merged.sync_id);
+    this.persist(newState);
     return record;
   }
 
@@ -752,7 +786,11 @@ class SQLiteDatabaseHelper {
 
   public deleteExpense(store_id: number, expenseId: number): void {
     this.assertStoreWritable(store_id);
-    this.persist({ ...this.state, expenses: (this.state.expenses || []).filter((expense) => expense.store_id !== store_id || expense.id !== expenseId) });
+    const expense = (this.state.expenses || []).find((item) => item.store_id === store_id && item.id === expenseId);
+    if (!expense) return;
+    const newState = { ...this.state, expenses: (this.state.expenses || []).filter((item) => item.store_id !== store_id || item.id !== expenseId) };
+    this.tombstone(newState, store_id, 'expense', expense.sync_id);
+    this.persist(newState);
   }
 
   // --- Sales & Sale Items operations ---
@@ -1110,7 +1148,25 @@ class SQLiteDatabaseHelper {
   }): { sale: Sale; items: SaleItem[]; customerCreated?: Customer } {
     this.assertStoreWritable(params.store_id);
     if (!params.items.length || params.items.some(i => !Number.isFinite(i.qty) || i.qty <= 0 || !Number.isFinite(i.price) || i.price < 0)) throw new Error('يوجد صنف بكمية أو سعر غير صحيح');
-    for (const item of params.items) { const product = this.state.products.find(p => p.id === item.product_id && p.store_id === params.store_id && p.is_active === 1); if (!product) throw new Error('أحد الأصناف لم يعد متاحاً'); if (item.qty > product.quantity + 1e-9) throw new Error(`المخزون غير كافٍ للصنف ${product.name} (المتاح ${product.quantity})`); }
+    const discountAmount = params.discount_amount ?? 0;
+    if (!Number.isFinite(discountAmount) || discountAmount < 0) throw new Error('قيمة الخصم غير صالحة');
+    const productIds = new Set<number>();
+    let grossSubtotal = 0;
+    for (const item of params.items) {
+      if (productIds.has(item.product_id)) throw new Error('يوجد صنف مكرر في السلة؛ حدّث الكمية في سطر الصنف نفسه');
+      productIds.add(item.product_id);
+      const product = this.state.products.find(p => p.id === item.product_id && p.store_id === params.store_id && p.is_active === 1);
+      if (!product) throw new Error('أحد الأصناف لم يعد متاحاً');
+      if (!Number.isFinite(product.quantity) || item.qty > product.quantity + 1e-9) throw new Error(`المخزون غير كافٍ للصنف ${product.name} (المتاح ${product.quantity})`);
+      grossSubtotal += item.qty * item.price;
+    }
+    if (discountAmount > grossSubtotal + 1e-9) throw new Error('الخصم أكبر من إجمالي الأصناف');
+    const expectedTotal = Math.round((grossSubtotal - discountAmount) * 100) / 100;
+    if (!Number.isFinite(params.total_amount) || params.total_amount < 0 || Math.abs(params.total_amount - expectedTotal) > 0.01) throw new Error('إجمالي الفاتورة لا يطابق الأصناف والخصم');
+    if (!Number.isFinite(params.paid_amount) || params.paid_amount < 0 || params.paid_amount > params.total_amount + 0.01) throw new Error('المبلغ المدفوع يجب أن يكون بين صفر وإجمالي الفاتورة');
+    const expectedRemaining = Math.round(Math.max(0, params.total_amount - params.paid_amount) * 100) / 100;
+    if (!Number.isFinite(params.remaining_amount) || params.remaining_amount < 0 || Math.abs(params.remaining_amount - expectedRemaining) > 0.01) throw new Error('المبلغ المتبقي غير متوافق مع الإجمالي والمدفوع');
+    if (params.payment_type === 'نقداً' && expectedRemaining > 0.01) throw new Error('الفاتورة ذات المبلغ المتبقي يجب تسجيلها كبيع آجل');
     const now = new Date();
     const formattedDate = `${now.toISOString().split('T')[0]} ${now.toTimeString().split(' ')[0]}`;
 
@@ -1147,6 +1203,9 @@ class SQLiteDatabaseHelper {
       if (c) customerName = c.name;
     }
 
+    if (activeCustomerId && !customerName) throw new Error('العميل المحدد غير موجود في هذا المتجر');
+    if (expectedRemaining > 0.01 && !activeCustomerId) throw new Error('يجب ربط المبلغ المتبقي بحساب عميل');
+
     if (activeCustomerId && params.remaining_amount > 0) {
       const creditCustomer = updatedCustomers.find((c) => c.id === activeCustomerId && c.store_id === params.store_id);
       if (creditCustomer) {
@@ -1172,7 +1231,7 @@ class SQLiteDatabaseHelper {
       customer_id: activeCustomerId,
       customer_name: customerName || undefined,
       total_amount: params.total_amount,
-      discount_amount: params.discount_amount || 0,
+      discount_amount: discountAmount,
       paid_amount: params.paid_amount,
       initial_paid_amount: params.paid_amount,
       remaining_amount: params.remaining_amount,
@@ -1190,14 +1249,13 @@ class SQLiteDatabaseHelper {
       product_name: it.product_name,
       qty: it.qty,
       price: it.price,
+      cost_price_at_sale: this.state.products.find((product) => product.id === it.product_id && product.store_id === params.store_id)?.cost_price ?? 0,
     }));
 
     // Deduct quantity from products
     const updatedProducts = this.state.products.map((p) => {
       const sold = params.items.find((it) => it.product_id === p.id && p.store_id === params.store_id);
-      if (sold) {
-        return { ...p, quantity: Math.max(0, p.quantity - sold.qty) };
-      }
+      if (sold) return { ...p, quantity: p.quantity - sold.qty };
       return p;
     });
 
@@ -1308,14 +1366,31 @@ class SQLiteDatabaseHelper {
     customer_id: number | null;
     product_id: number;
     qty: number;
-    amount: number;
+    amount?: number;
   }) {
     this.assertStoreWritable(params.store_id);
-    if (!Number.isFinite(params.qty) || params.qty <= 0 || !Number.isFinite(params.amount) || params.amount < 0) throw new Error('كمية أو قيمة المرتجع غير صالحة');
-    const soldItem = this.state.sale_items.find(i => i.sale_id === params.sale_id && i.product_id === params.product_id);
-    if (!soldItem) throw new Error('الصنف غير موجود في الفاتورة المحددة');
-    const alreadyReturned = this.state.returns.filter(r => r.type === 'invoice' && r.sale_id === params.sale_id && r.product_id === params.product_id).reduce((n,r) => n + r.qty, 0);
-    if (params.qty > soldItem.qty - alreadyReturned + 1e-9) throw new Error(`الكمية المتاحة للإرجاع هي ${Math.max(0, soldItem.qty - alreadyReturned)}`);
+    if (!Number.isFinite(params.qty) || params.qty <= 0) throw new Error('كمية المرتجع غير صالحة');
+    const sale = this.state.sales.find((item) => item.id === params.sale_id && item.store_id === params.store_id);
+    if (!sale) throw new Error('الفاتورة غير موجودة في هذا المتجر');
+    if ((sale.customer_id ?? null) !== params.customer_id) throw new Error('العميل المحدد لا يطابق العميل المسجل في الفاتورة');
+    const soldItems = this.state.sale_items.filter(i => i.sale_id === params.sale_id && i.product_id === params.product_id);
+    if (!soldItems.length) throw new Error('الصنف غير موجود في الفاتورة المحددة');
+    if (!this.state.products.some((product) => product.id === params.product_id && product.store_id === params.store_id)) throw new Error('الصنف لا يتبع هذا المتجر');
+    const soldQty = soldItems.reduce((sum, item) => sum + item.qty, 0);
+    const lineGross = soldItems.reduce((sum, item) => sum + item.qty * item.price, 0);
+    const invoiceGross = this.state.sale_items.filter((item) => item.sale_id === params.sale_id).reduce((sum, item) => sum + item.qty * item.price, 0);
+    if (!(invoiceGross > 0) || !Number.isFinite(sale.total_amount) || sale.total_amount < 0) throw new Error('تعذر حساب قيمة المرتجع من بيانات الفاتورة');
+    const priorReturns = this.state.returns.filter(r => r.type === 'invoice' && r.sale_id === params.sale_id && r.product_id === params.product_id);
+    const alreadyReturned = priorReturns.reduce((sum, item) => sum + item.qty, 0);
+    if (params.qty > soldQty - alreadyReturned + 1e-9) throw new Error(`الكمية المتاحة للإرجاع هي ${Math.max(0, soldQty - alreadyReturned)}`);
+    const lineNet = lineGross * (sale.total_amount / invoiceGross);
+    const alreadyRefunded = priorReturns.reduce((sum, item) => sum + item.amount, 0);
+    if (alreadyRefunded > lineNet + 0.01) throw new Error('قيمة المرتجعات السابقة تتجاوز صافي هذا الصنف؛ راجع الفاتورة قبل المتابعة');
+    const remainingQty = Math.max(0, soldQty - alreadyReturned);
+    const remainingLineNet = Math.max(0, lineNet - alreadyRefunded);
+    const amount = params.qty >= remainingQty - 1e-9
+      ? Math.round(remainingLineNet * 100) / 100
+      : Math.round((lineNet * params.qty / soldQty) * 100) / 100;
     const activeShift = this.getActiveDrawerShift(params.store_id);
     const newId = this.state.returns.length ? Math.max(...this.state.returns.map((r) => r.id)) + 1 : 1;
     const now = new Date();
@@ -1328,7 +1403,9 @@ class SQLiteDatabaseHelper {
       customer_id: params.customer_id,
       product_id: params.product_id,
       qty: params.qty,
-      amount: params.amount,
+      amount,
+      cash_refund_amount: 0,
+      debt_credit_amount: 0,
       type: 'invoice',
       created_at: dateStr,
       operator_name: activeShift?.operator_name,
@@ -1343,23 +1420,37 @@ class SQLiteDatabaseHelper {
       return p;
     });
 
-    // If sale was credit (آجل) or has customer debt, reduce debt
+    // Apply the return to this invoice's unpaid balance first; only the excess is a cash refund.
     let updatedCustomers = [...this.state.customers];
-    if (params.customer_id) {
+    const customer = params.customer_id
+      ? updatedCustomers.find((item) => item.id === params.customer_id && item.store_id === params.store_id)
+      : undefined;
+    if (params.customer_id && !customer) throw new Error('العميل المسجل في الفاتورة غير موجود');
+    const debtCreditAmount = customer
+      ? Math.min(amount, Math.max(0, sale.remaining_amount), Math.max(0, customer.total_debt))
+      : 0;
+    const cashRefundAmount = Math.max(0, Math.round((amount - debtCreditAmount) * 100) / 100);
+    returnRecord.debt_credit_amount = debtCreditAmount;
+    returnRecord.cash_refund_amount = cashRefundAmount;
+    if (customer && debtCreditAmount > 0) {
       updatedCustomers = updatedCustomers.map((c) => {
         if (c.id === params.customer_id && c.store_id === params.store_id) {
-          return { ...c, total_debt: Math.max(0, c.total_debt - params.amount) };
+          return { ...c, total_debt: Math.max(0, c.total_debt - debtCreditAmount) };
         }
         return c;
       });
     }
 
     const ledger = [...(this.state.customer_ledger || [])];
-    if (params.customer_id) ledger.unshift({ id: ledger.length ? Math.max(...ledger.map((e) => e.id)) + 1 : 1,
+    if (params.customer_id && debtCreditAmount > 0) ledger.unshift({ id: ledger.length ? Math.max(...ledger.map((e) => e.id)) + 1 : 1,
       store_id: params.store_id, customer_id: params.customer_id, date: dateStr, reference: `RET-${returnRecord.id}`,
-      description: 'مرتجع من فاتورة', debit: 0, credit: params.amount, kind: 'return', source_id: returnRecord.id });
+      description: 'مرتجع من فاتورة', debit: 0, credit: debtCreditAmount, kind: 'return', source_id: returnRecord.id });
+    const updatedSales = this.state.sales.map((item) => item.id === sale.id && item.store_id === params.store_id
+      ? { ...item, remaining_amount: Math.max(0, item.remaining_amount - debtCreditAmount) }
+      : item);
     this.persist({
       ...this.state,
+      sales: updatedSales,
       returns: [returnRecord, ...this.state.returns],
       products: updatedProducts,
       customers: updatedCustomers,
@@ -1376,6 +1467,12 @@ class SQLiteDatabaseHelper {
     qty?: number;
   }) {
     this.assertStoreWritable(params.store_id);
+    if (!Number.isFinite(params.amount) || params.amount <= 0) throw new Error('أدخل مبلغاً موجباً وصحيحاً للمرتجع الدائن');
+    if (params.qty !== undefined && (!Number.isFinite(params.qty) || params.qty <= 0)) throw new Error('كمية المرتجع غير صالحة');
+    const customer = this.state.customers.find((item) => item.id === params.customer_id && item.store_id === params.store_id);
+    if (!customer) throw new Error('العميل غير موجود في هذا المتجر');
+    if (!this.state.products.some((product) => product.id === params.product_id && product.store_id === params.store_id)) throw new Error('الصنف لا يتبع هذا المتجر');
+    if (params.amount > customer.total_debt + 0.01) throw new Error(`قيمة المرتجع أكبر من دين العميل الحالي (${customer.total_debt})`);
     const newId = this.state.returns.length ? Math.max(...this.state.returns.map((r) => r.id)) + 1 : 1;
     const activeShift = this.getActiveDrawerShift(params.store_id);
     const now = new Date();
@@ -1389,6 +1486,8 @@ class SQLiteDatabaseHelper {
       product_id: params.product_id,
       qty: params.qty || 1,
       amount: params.amount,
+      cash_refund_amount: 0,
+      debt_credit_amount: params.amount,
       type: 'credit',
       created_at: dateStr,
       operator_name: activeShift?.operator_name,
@@ -1989,10 +2088,11 @@ class SQLiteDatabaseHelper {
     const shiftReturns = returns.filter((r) => r.shift_id === shift.id || (!r.shift_id && inPeriod(r.created_at)));
     const shiftExpenses = expenses.filter((e) => e.shift_id === shift.id || (!e.shift_id && inPeriod(e.created_at)));
     const returnsTotal = shiftReturns.reduce((n, r) => n + r.amount, 0);
+    const cashReturnsTotal = shiftReturns.reduce((n, r) => n + (typeof r.cash_refund_amount === 'number' ? r.cash_refund_amount : r.type === 'invoice' ? r.amount : 0), 0);
     const expensesTotal = shiftExpenses.reduce((n, e) => n + e.amount, 0);
-    const totals = calculateZReportBreakdown(shiftSales, returnsTotal);
+    const totals = calculateZReportBreakdown(shiftSales, cashReturnsTotal);
     const cashPayments = shiftPayments.filter((p) => p.method === 'نقداً').reduce((n, p) => n + p.amount, 0);
-    const expectedCash = shift.opening_amount + totals.totalCashSales + cashPayments - returnsTotal - expensesTotal;
+    const expectedCash = shift.opening_amount + totals.totalCashSales + cashPayments - cashReturnsTotal - expensesTotal;
     return {
       shift,
       sales: shiftSales,
@@ -2002,6 +2102,7 @@ class SQLiteDatabaseHelper {
       openingAmount: shift.opening_amount,
       ...totals,
       totalReturnsAmount: returnsTotal,
+      cashReturnsTotal,
       totalExpensesAmount: expensesTotal,
       totalSalesCount: shiftSales.length,
       cashPayments,

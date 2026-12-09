@@ -5,6 +5,8 @@
 
 import { BrowserMultiFormatReader, type IScannerControls } from '@zxing/browser';
 import { BarcodeFormat, DecodeHintType } from '@zxing/library';
+import { Camera } from '@capacitor/camera';
+import { Capacitor } from '@capacitor/core';
 
 export const SUPPORTED_BARCODE_FORMATS = [
   BarcodeFormat.EAN_13,
@@ -118,40 +120,17 @@ export function createConfiguredReader(scanIntervalMs = 190): BrowserMultiFormat
 }
 
 async function ensureNativeCameraPermission(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return true;
   try {
-    const cap = (window as unknown as {
-      Capacitor?: {
-        isNativePlatform?: () => boolean;
-        getPlatform?: () => string;
-      };
-    }).Capacitor;
-
-    if (!cap?.isNativePlatform || !cap.isNativePlatform()) {
-      return true;
-    }
-
-    const modName = '@capacitor/camera';
-    const cameraMod = await (new Function('p', 'return import(p)')(modName) as Promise<{
-      Camera?: {
-        checkPermissions?: () => Promise<{ camera?: string }>;
-        requestPermissions?: (opts?: { permissions?: string[] }) => Promise<{ camera?: string }>;
-      };
-    }>).catch(() => null);
-
-    const Camera = cameraMod?.Camera;
-    if (!Camera?.checkPermissions || !Camera?.requestPermissions) {
-      return true;
-    }
-
     const status = await Camera.checkPermissions();
     if (status?.camera === 'granted') {
       return true;
     }
 
     const req = await Camera.requestPermissions({ permissions: ['camera'] });
-    return req?.camera === 'granted' || req?.camera === 'limited';
+    return req?.camera === 'granted';
   } catch {
-    return true;
+    return false;
   }
 }
 

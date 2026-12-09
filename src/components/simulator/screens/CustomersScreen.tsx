@@ -67,7 +67,7 @@ export const CustomersScreen: React.FC<CustomersScreenProps> = ({ storeId, onNav
 
   const totalDebtSum = customers.reduce((acc, c) => acc + c.total_debt, 0);
 
-  const handleConfirmRepay = () => {
+  const handleConfirmRepay = async () => {
     if (!repayTargetCustomer) return;
     const amount = Number(repayAmount) || 0;
     if (amount > 0) {
@@ -77,6 +77,15 @@ export const CustomersScreen: React.FC<CustomersScreenProps> = ({ storeId, onNav
       const dateStr = `${now.toISOString().split('T')[0]} ${now.toTimeString().split(' ')[0]}`;
 
       db.payCustomerDebt(storeId, repayTargetCustomer.id, amount);
+      try {
+        await db.flushPendingWrites();
+      } catch (error) {
+        setRepayTargetCustomer(null);
+        setRepayAmount('');
+        loadCustomers();
+        window.alert(`تعذر تأكيد حفظ السداد في SQLite؛ لا تكرر العملية (${error instanceof Error ? error.message : 'خطأ تخزين'}).`);
+        return;
+      }
 
       setRepaymentReceipt({
         customerName: repayTargetCustomer.name,

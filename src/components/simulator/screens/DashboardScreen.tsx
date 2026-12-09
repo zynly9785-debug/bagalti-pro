@@ -199,19 +199,32 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   };
 
   const confirmCloseDrawer = async () => {
+    let closed: ReturnType<typeof db.closeDrawerShift>;
     try {
       const closing = Number(closingCash);
-      const closed = db.closeDrawerShift(storeId, closing, activeShift?.operator_name);
-      setZReportData(closed.report);
-      setActiveShift(null);
-      setClosingCash('');
-      await createLocalBackup(storeId).catch(() => undefined);
-      setBackupNotice(`تم إغلاق الدرج للمستخدم ${closed.operator_name} وحفظ التقرير في قسم التقارير`);
-      window.setTimeout(() => setBackupNotice(null), 6000);
+      closed = db.closeDrawerShift(storeId, closing, activeShift?.operator_name);
     } catch (error) {
       setBackupNotice(error instanceof Error ? error.message : 'تعذر إغلاق الدرج');
       window.setTimeout(() => setBackupNotice(null), 5000);
+      return;
     }
+
+    setZReportData(closed.report);
+    setActiveShift(null);
+    setClosingCash('');
+    try {
+      await db.flushPendingWrites();
+    } catch (error) {
+      setBackupNotice(`أُغلق الدرج في الجلسة الحالية، لكن تعذر تأكيد حفظه في SQLite؛ لا تغلق التطبيق (${error instanceof Error ? error.message : 'خطأ تخزين'}).`);
+      return;
+    }
+    try {
+      const backupMessage = await createLocalBackup(storeId);
+      setBackupNotice(`تم إغلاق الدرج للمستخدم ${closed.operator_name} وحفظ التقرير. ${backupMessage}`);
+    } catch (error) {
+      setBackupNotice(`تم إغلاق الدرج وحفظ التقرير، لكن فشل إنشاء النسخة الاحتياطية: ${error instanceof Error ? error.message : 'خطأ غير معروف'}`);
+    }
+    window.setTimeout(() => setBackupNotice(null), 7000);
   };
 
   return (

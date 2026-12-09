@@ -240,6 +240,8 @@ export interface SaleItem {
   product_name?: string;
   qty: number;
   price: number;
+  /** Unit acquisition cost captured at sale time; absent on legacy rows. */
+  cost_price_at_sale?: number;
   price_entered?: boolean;
 }
 
@@ -269,6 +271,10 @@ export interface ReturnItem {
   product_id: number;
   qty: number;
   amount: number;
+  /** Portion of the return paid out of the cash drawer; older records may omit it. */
+  cash_refund_amount?: number;
+  /** Portion applied against the customer's unpaid balance; older records may omit it. */
+  debt_credit_amount?: number;
   type: 'invoice' | 'credit';
   created_at: string;
   operator_name?: string;
