@@ -176,14 +176,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate, onOpenOwne
                 بيع أسرع، مخزون أدق، وحسابات أوضح — كل شيء في مكان واحد.
               </p>
             </div>
-            <button
-              type="button"
+            <div
               onClick={handleLogoClick}
-              aria-label="شعار بقالتي برو"
-              className="h-[4.5rem] w-[4.5rem] shrink-0 overflow-hidden rounded-2xl border-2 border-[#F5D989]/80 bg-[#0B3D2E] p-0.5 shadow-[0_8px_24px_rgba(0,0,0,0.26)] outline-none transition active:scale-95 focus-visible:ring-2 focus-visible:ring-[#F5D989]"
+              aria-hidden="true"
+              className="h-[4.5rem] w-[4.5rem] shrink-0 select-none overflow-hidden rounded-2xl border-2 border-[#F5D989]/80 bg-[#0B3D2E] p-0.5 shadow-[0_8px_24px_rgba(0,0,0,0.26)]"
             >
-              <img src="/assets/bagalati-pro-logo.jpg" alt="" className="h-full w-full rounded-[0.8rem] object-cover" />
-            </button>
+              <img src="/assets/bagalati-pro-logo.jpg" alt="" draggable={false} className="h-full w-full rounded-[0.8rem] object-cover" />
+            </div>
           </div>
           <div className="relative mt-4 flex min-h-9 items-center justify-between gap-2 border-t border-white/10 pt-3">
             {showWelcome ? (
@@ -295,7 +294,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate, onOpenOwne
           </form>
         </section>
 
-        <footer className="space-y-3 pb-1 text-center">
+        <footer className="space-y-2.5 pb-1 pt-1 text-center">
           <button
             type="button"
             onClick={() => onNavigate('register')}
@@ -303,14 +302,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate, onOpenOwne
           >
             ليس لديك حساب؟ <span className="text-[#C9A961]">إنشاء حساب</span>
           </button>
-          <div className={`mx-auto flex max-w-xs items-center justify-center gap-2 text-xs ${mutedText}`}>
-            <MessageCircle className="h-4 w-4 shrink-0 text-[#25D366]" />
-            للتواصل مع مالك التطبيق، انقر على الرقم
+          <div className={`mx-auto w-full max-w-sm rounded-2xl border px-3 py-2.5 ${isDarkMode ? 'border-[#C9A961]/30 bg-white/[0.04]' : 'border-[#C9A961]/35 bg-[#C9A961]/[0.08]'}`}>
+            <p className={`text-[11px] font-bold ${mutedText}`}>للتواصل مع مالك التطبيق، انقر على الرقم</p>
+            <a href={`https://wa.me/${supportDigits}`} dir="ltr" target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex min-h-10 items-center justify-center gap-2 rounded-full border border-[#C9A961]/45 bg-[#C9A961]/15 px-4 font-mono text-sm font-black text-[#C9A961] transition hover:bg-[#C9A961]/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A961]">
+              <MessageCircle className="h-4 w-4 text-[#25D366]" />
+              <span>+967778228995</span>
+            </a>
           </div>
-          <a href={`https://wa.me/${supportDigits}`} dir="ltr" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center justify-center gap-2 rounded-full border border-[#C9A961]/35 bg-[#C9A961]/10 px-4 font-mono text-sm font-black text-[#C9A961] transition hover:bg-[#C9A961]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A961]">
-            <MessageCircle className="h-4 w-4" />
-            {supportPhone}
-          </a>
+          <p className={`text-[10px] font-bold leading-5 ${mutedText}`}>برمجة وتطوير المهندس: زين العابدين الزبادي</p>
         </footer>
       </div>
     </div>
