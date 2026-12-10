@@ -20,6 +20,7 @@ import {
   Moon,
 } from 'lucide-react';
 import { AndroidPhoneFrame } from './components/simulator/AndroidPhoneFrame.tsx';
+import { StoreBottomNavigation } from './components/simulator/StoreBottomNavigation.tsx';
 import { OwnerSecretDialog } from './components/simulator/OwnerSecretDialog.tsx';
 import { AndroidCodeInspector } from './components/code-inspector/AndroidCodeInspector.tsx';
 import { PublishModal } from './components/PublishModal.tsx';
@@ -97,14 +98,18 @@ function AppContent() {
     return startAutoSync();
   }, [currentScreen, activeStoreId]);
 
-  const navigateTo = (screen: string, params: Record<string, any> = {}) => {
+  const navigateTo = (screen: string, params: Record<string, any> = {}, replaceHistory = false) => {
     const prefs = db.getSharedPreferences();
     if (prefs.store_id) {
       setActiveStoreId(prefs.store_id);
     }
     setScreenParams(params);
     setCurrentScreen(screen);
-    setScreenHistory((prev) => [...prev, screen]);
+    setScreenHistory((prev) => {
+      if (replaceHistory) return [screen];
+      if (prev[prev.length - 1] === screen) return prev;
+      return [...prev, screen];
+    });
   };
 
   const handleBack = useCallback(() => {
@@ -174,6 +179,7 @@ function AppContent() {
             storeId={activeStoreId}
             isSuspended={isSuspended}
             suspensionReason={currentUser?.suspension_reason || storeRestriction.message}
+            showBottomNavigation={!isNativeApp}
             onNavigate={navigateTo}
           />
         );
@@ -248,6 +254,7 @@ function AppContent() {
             storeId={activeStoreId}
             isSuspended={isSuspended}
             suspensionReason={currentUser?.suspension_reason || storeRestriction.message}
+            showBottomNavigation={!isNativeApp}
             onNavigate={navigateTo}
           />
         );
@@ -262,6 +269,13 @@ function AppContent() {
         <div className="flex-1 w-full overflow-y-auto flex flex-col relative">
           {renderActiveScreen()}
         </div>
+
+        {!['login', 'register', 'owner'].includes(currentScreen) && (
+          <StoreBottomNavigation
+            activeScreen={currentScreen}
+            onNavigate={(screen) => navigateTo(screen, {}, true)}
+          />
+        )}
 
         <OwnerSecretDialog
           isOpen={isOwnerDoorOpen}

@@ -40,6 +40,7 @@ interface DashboardScreenProps {
   storeId: number;
   isSuspended: boolean;
   suspensionReason?: string | null;
+  showBottomNavigation?: boolean;
   onNavigate: (screen: string, params?: Record<string, unknown>) => void;
 }
 
@@ -47,6 +48,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   storeId,
   isSuspended,
   suspensionReason,
+  showBottomNavigation = true,
   onNavigate,
 }) => {
   const { isDarkMode, theme } = useTheme();
@@ -866,7 +868,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         </div>
       )}
 
-      {/* BottomNavigationView */}
+      {showBottomNavigation && (
       <div className="bg-white border-t border-gray-200 px-2 py-1.5 flex items-center justify-around shadow-lg">
         <button onClick={() => onNavigate('dashboard')} className="flex flex-col items-center p-1 text-[#0B3D2E]">
           <div className="w-5 h-5 flex items-center justify-center">
@@ -908,6 +910,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <span className="text-[10px] font-medium mt-0.5">الإعدادات</span>
         </button>
       </div>
+      )}
     </div>
   );
 };
