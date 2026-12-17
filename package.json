@@ -13,7 +13,7 @@
   "dependencies": {
     "@capacitor-community/sqlite": "^8.1.1",
     "@capacitor/app": "^8.1.2",
-    "@capacitor/camera": "^9.0.1",
+    "@capacitor/camera": "^8.2.7",
     "@capacitor/core": "^8.6.2",
     "@capacitor/filesystem": "^8.1.5",
     "@capacitor/share": "^8.0.3",
@@ -46,5 +46,10 @@
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "@capacitor/cli": {
+      "tar": "^8.0.2"
+    }
   }
 }
