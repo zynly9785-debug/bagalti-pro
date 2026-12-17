@@ -1,0 +1,112 @@
+- generic [ref=e3]:
+  - banner [ref=e4]:
+    - generic [ref=e5]:
+      - generic [ref=e12]:
+        - generic [ref=e13]:
+          - heading "بقالتي برو (Android POS)" [level=1] [ref=e14]
+          - generic [ref=e15]: Native Java & XML
+        - paragraph [ref=e16]: نظام إدارة البقالات ونقاط البيع المتكامل • متوافق مع Android Studio
+      - generic [ref=e17]:
+        - button "الوضع الداكن" [ref=e18]
+        - button "محاكي التطبيق الحي (Live Android)" [ref=e22]
+        - button "مستودع كود Java و XML (.ZIP)" [ref=e26]
+        - button "مجلد ملفات وأكواد التطبيق (ZIP)" [ref=e32]
+  - main [ref=e40]:
+    - generic [ref=e41]:
+      - generic [ref=e48]:
+        - generic [ref=e49]:
+          - generic [ref=e50]: ١٦:٣٣
+          - generic [ref=e51]: 5G
+        - generic [ref=e62]:
+          - generic [ref=e63]:
+            - generic [ref=e67]:
+              - generic [ref=e68]: رفيقك الذكي لإدارة المتجر
+              - heading "بقالتي برو" [level=1] [ref=e72]
+              - paragraph [ref=e73]: بيع أسرع، مخزون أدق، وحسابات أوضح — كل شيء في مكان واحد.
+            - generic [ref=e75]:
+              - status [ref=e76]: مرحباً بك في متجرك الذكي
+              - generic [ref=e80]: إصدار التاجر
+          - generic [ref=e81]:
+            - generic [ref=e83]:
+              - heading "سجّل دخولك" [level=2] [ref=e84]
+              - paragraph [ref=e85]: أدخل بيانات حساب متجرك للمتابعة
+            - generic [ref=e90]:
+              - generic [ref=e91]:
+                - generic [ref=e92]: رقم الهاتف
+                - textbox "رقم الهاتف" [ref=e94]:
+                  - /placeholder: أدخل رقم هاتفك
+              - generic [ref=e95]:
+                - generic [ref=e96]: كلمة المرور
+                - generic [ref=e97]:
+                  - textbox "كلمة المرور" [ref=e98]:
+                    - /placeholder: أدخل كلمة المرور
+                  - button "إظهار كلمة المرور" [ref=e99]
+              - button "دخول إلى متجرك" [ref=e103]
+              - button "نسيت كلمة المرور؟ تواصل مع الإدارة" [ref=e107]
+          - generic [ref=e111]:
+            - button "ليس لديك حساب؟ إنشاء حساب" [ref=e112]:
+              - text: ليس لديك حساب؟
+              - generic [ref=e113]: إنشاء حساب
+            - generic [ref=e114]:
+              - paragraph [ref=e115]: للتواصل مع مالك التطبيق، انقر على الرقم
+              - link "+967778228995" [ref=e116] [cursor=pointer]:
+                - /url: https://wa.me/967778228995
+            - paragraph [ref=e120]: "برمجة وتطوير المهندس: زين العابدين الزبادي"
+        - generic [ref=e121]:
+          - button "رجوع (Back)" [ref=e122]
+          - button "الرئيسية (Home)" [ref=e125]
+          - button "التطبيقات المفتوحة (Recents)" [ref=e128]
+      - generic [ref=e131]:
+        - generic [ref=e132]:
+          - generic [ref=e133]:
+            - heading "الانتقال السريع بين شاشات التطبيق:" [level=3] [ref=e134]
+            - generic [ref=e139]: "الشاشة الحالية: login"
+          - generic [ref=e140]:
+            - button "1. الدخول (LoginActivity)" [ref=e141]
+            - button "2. إنشاء حساب (Register)" [ref=e142]
+            - button "3. الرئيسية (Dashboard)" [ref=e143]
+            - button "4. نقطة البيع (POS)" [ref=e144]
+            - button "5. المخزون (Inventory)" [ref=e145]
+            - button "6. إضافة منتج (AddProduct)" [ref=e146]
+            - button "7. العملاء (Customers)" [ref=e147]
+            - button "8. كشف الحساب (Statement)" [ref=e148]
+            - button "9. المرتجعات (Returns)" [ref=e149]
+            - button "10. المصروفات (Expenses)" [ref=e150]
+            - button "11. الإعدادات (Settings)" [ref=e151]
+            - button "لوحة المالك (10 نقرات)" [ref=e152]
+        - generic [ref=e157]:
+          - heading "الميزات والقواعد المطبقة في النظام:" [level=3] [ref=e158]
+          - list [ref=e163]:
+            - listitem [ref=e164]:
+              - generic [ref=e166]:
+                - strong [ref=e167]: "الوضع الداكن المريح للعين:"
+                - text: دعم كامل للوضع الداكن (Dark Mode) في جميع شاشات محاكي الأندرويد وإعدادات النظام لحماية العين وتوفير طاقة شاشات AMOLED.
+            - listitem [ref=e168]:
+              - generic [ref=e170]:
+                - strong [ref=e171]: "الألوان المحددة:"
+                - text: الأساسي الزمردي
+                - code [ref=e172]: "#0B3D2E"
+                - text: ، الثانوي الذهبي
+                - code [ref=e173]: "#C9A961"
+                - text: ، الداكن
+                - code [ref=e174]: "#0F1715"
+                - text: .
+            - listitem [ref=e175]:
+              - generic [ref=e177]:
+                - strong [ref=e178]: "عزل بيانات المتاجر:"
+                - text: جميع دوال جلب البيانات مقيدة بشرط
+                - code [ref=e179]: WHERE store_id = ?
+                - text: لمنع اختلاط بيانات البقالات.
+            - listitem [ref=e180]:
+              - generic [ref=e182]:
+                - strong [ref=e183]: "حسابات الكرتون الذكية:"
+                - text: في شاشة إضافة المنتج، عند اختيار "كرتون" يقسم سعر شراء الكرتون على عدد القطع لحساب تكلفة القطعة الواحدة برمجياً.
+            - listitem [ref=e184]:
+              - generic [ref=e186]:
+                - strong [ref=e187]: "بوابة الإدارة:"
+                - text: الوصول إليها محمي بتحقق منفصل عن حسابات مالكي المتاجر.
+        - generic [ref=e188]:
+          - generic [ref=e189]:
+            - generic [ref=e190]: "SharedPreferences المخزنة:"
+            - generic [ref=e191]: "user_id: 1 | store_id: 1 | dark_mode: false"
+          - button "تبديل المتجر (إلى الموقوف)" [ref=e192]

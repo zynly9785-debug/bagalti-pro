@@ -1,0 +1,182 @@
+name: Build Capacitor APK
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      build_release:
+        description: Build signed Release APK
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify Supabase publishable key (value hidden)
+        env:
+          VITE_SUPABASE_URL: https://unylexdkocktkzwvawsu.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          set -euo pipefail
+          expected_url="https://unylexdkocktkzwvawsu.supabase.co"
+          if [[ ! "${VITE_SUPABASE_PUBLISHABLE_KEY:-}" =~ ^sb_publishable_[A-Za-z0-9_-]+$ ]]; then
+            echo "::error::VITE_SUPABASE_PUBLISHABLE_KEY is missing or is not an sb_publishable key."
+            exit 1
+          fi
+          if ! curl --fail --silent --show-error --output /dev/null \
+            --header "apikey: ${VITE_SUPABASE_PUBLISHABLE_KEY}" \
+            "${expected_url}/auth/v1/settings"; then
+            echo "::error::Supabase did not accept the configured publishable key."
+            exit 1
+          fi
+          echo "Supabase project and publishable-key format verified; key value was not logged."
+
+      - name: Smoke-test deployed authentication gates
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_release }}
+        env:
+          VITE_SUPABASE_URL: https://unylexdkocktkzwvawsu.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          set -euo pipefail
+          base_url="${VITE_SUPABASE_URL%/}"
+          owner_body="$RUNNER_TEMP/owner-login-smoke.json"
+          reset_body="$RUNNER_TEMP/admin-reset-smoke.json"
+
+          owner_status=$(curl --silent --show-error --output "$owner_body" --write-out '%{http_code}' \
+            --request POST \
+            --header "apikey: ${VITE_SUPABASE_PUBLISHABLE_KEY}" \
+            --header 'Content-Type: application/json' \
+            --data-raw '{"phone":"+100000000000","password":"not-a-real-password"}' \
+            "${base_url}/functions/v1/owner-sign-in-by-phone")
+          if [[ "$owner_status" != "401" ]]; then
+            echo "::error::Owner sign-in smoke test returned an unexpected status."
+            exit 1
+          fi
+          if ! python - "$owner_body" <<'PY'
+          import json
+          import pathlib
+          import sys
+          payload = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          if not str(payload.get("error", "")).startswith("تعذر تسجيل الدخول"):
+              raise SystemExit(1)
+          PY
+          then
+            echo "::error::Owner sign-in did not reach the credential-validation response."
+            exit 1
+          fi
+
+          reset_status=$(curl --silent --show-error --output "$reset_body" --write-out '%{http_code}' \
+            --request POST \
+            --header "apikey: ${VITE_SUPABASE_PUBLISHABLE_KEY}" \
+            --header 'Content-Type: application/json' \
+            --data-raw '{"store_id":"00000000-0000-4000-8000-000000000000","password":"not-a-real-password"}' \
+            "${base_url}/functions/v1/admin-reset-store-password")
+          if [[ "$reset_status" != "401" ]]; then
+            echo "::error::Admin password reset did not require an authenticated user JWT."
+            exit 1
+          fi
+          rm -f "$owner_body" "$reset_body"
+          echo "Invalid owner login was rejected and password reset required a user JWT; no account data was changed."
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Android SDK
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          mkdir -p "$SDK/cmdline-tools"
+          curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/sdk.zip
+          unzip -q /tmp/sdk.zip -d /tmp/sdk_dir
+          rm -rf "$SDK/cmdline-tools/latest"
+          mv /tmp/sdk_dir/cmdline-tools "$SDK/cmdline-tools/latest"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" --licenses > /dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Prepare env and install dependencies
+        env:
+          VITE_SUPABASE_URL: https://unylexdkocktkzwvawsu.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          cat <<EOF > .env.local
+          VITE_SUPABASE_URL=${VITE_SUPABASE_URL}
+          VITE_SUPABASE_PUBLISHABLE_KEY=${VITE_SUPABASE_PUBLISHABLE_KEY}
+          EOF
+          npm install --legacy-peer-deps
+
+      - name: Build web and sync Capacitor Android
+        run: |
+          npm run build
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Build Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Prepare Release signing
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_release }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          : "${ANDROID_KEYSTORE_BASE64:?Missing RELEASE_KEYSTORE_BASE64 GitHub secret}"
+          KEYSTORE_PATH="$RUNNER_TEMP/baqalaty-pro-release.p12"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
+      - name: Build signed Release APK
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_release }}
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing RELEASE_KEYSTORE_PASSWORD GitHub secret}"
+          : "${ANDROID_KEY_ALIAS:?Missing RELEASE_KEY_ALIAS GitHub secret}"
+          : "${ANDROID_KEY_PASSWORD:?Missing RELEASE_KEY_PASSWORD GitHub secret}"
+          cd android
+          ./gradlew assembleRelease
+
+      - name: Prepare Debug APK
+        run: |
+          mkdir -p dist-apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist-apk/baqalaty-pro-debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Capacitor-Debug-APK
+          path: dist-apk/baqalaty-pro-debug.apk
+
+      - name: Prepare Release APK
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_release }}
+        run: |
+          mkdir -p dist-apk
+          cp android/app/build/outputs/apk/release/app-release.apk dist-apk/baqalaty-pro-release.apk
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_release }}
+        with:
+          name: Baqalati-Pro-Release-APK
+          path: dist-apk/baqalaty-pro-release.apk
