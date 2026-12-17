@@ -2,16 +2,11 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 import { db } from './db/sqlite-simulation.ts';
-import { dailyLocalSync } from './services/dailyLocalSyncService.ts';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing app root element');
 
 void db.initialize().then(() => {
-  void dailyLocalSync.initialize(db.getRawState());
-  db.subscribeMutations((previousState, nextState) => {
-    void dailyLocalSync.syncDatabaseChange(previousState, nextState);
-  });
   createRoot(root).render(<App />);
 }).catch((error: unknown) => {
   const message = error instanceof Error ? error.message : 'تعذر تهيئة قاعدة البيانات الآمنة.';

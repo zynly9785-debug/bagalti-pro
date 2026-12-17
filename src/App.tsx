@@ -9,6 +9,7 @@ import { App as CapApp } from '@capacitor/app';
 import {
   Smartphone,
   Code2,
+  Store,
   ShieldCheck,
   RotateCcw,
   Sparkles,
@@ -43,7 +44,6 @@ import { OwnerScreen } from './components/simulator/screens/OwnerScreen.tsx';
 
 import { db } from './db/sqlite-simulation.ts';
 import { startAutoSync } from './services/syncService.ts';
-import { dailyLocalSync } from './services/dailyLocalSyncService.ts';
 import { supabase } from './supabaseClient.ts';
 
 function AppContent() {
@@ -97,8 +97,6 @@ function AppContent() {
     if (currentScreen !== 'dashboard' || !db.getSharedPreferences().cloud_store_id) return;
     return startAutoSync();
   }, [currentScreen, activeStoreId]);
-
-  useEffect(() => dailyLocalSync.startLifecycle(() => db.getRawState()), []);
 
   const navigateTo = (screen: string, params: Record<string, any> = {}, replaceHistory = false) => {
     const prefs = db.getSharedPreferences();
@@ -299,12 +297,8 @@ function AppContent() {
       <header className="bg-[#0B3D2E] text-white border-b-2 border-[#C9A961] shadow-lg sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-[#072452] overflow-hidden shadow-md border-2 border-[#C9A961] shrink-0">
-              <img
-                src="/assets/aistudio/file_0000000083c08211aa41021f4ced65a1_ffc5d54c.png"
-                alt="بقالتي برو"
-                className="w-full h-full scale-[1.04] object-cover"
-              />
+            <div className="w-10 h-10 rounded-2xl bg-[#C9A961] text-[#0B3D2E] flex items-center justify-center font-black shadow-md border-2 border-white/20">
+              <Store className="w-6 h-6" />
             </div>
             <div>
               <div className="flex items-center gap-2">

@@ -6,7 +6,6 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(android.os.Bundle savedInstanceState) {
         registerPlugin(BluetoothPrinterPlugin.class);
-        registerPlugin(ContactsPickerPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
