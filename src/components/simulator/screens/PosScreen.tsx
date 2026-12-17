@@ -77,6 +77,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
   const [scannerExpanded, setScannerExpanded] = useState(true);
   const [scannerPaused, setScannerPaused] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraStarting, setCameraStarting] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [torchOn, setTorchOn] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
@@ -147,6 +148,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
     sessionRef.current?.stop();
     sessionRef.current = null;
     startingCameraRef.current = false;
+    setCameraStarting(false);
     setCameraActive(false);
     setTorchOn(false);
   }, []);
@@ -249,12 +251,22 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
     [storeId, soundOn, addProductDirectly, showToast],
   );
 
+  const processBarcodeDetectionRef = useRef(processBarcodeDetection);
+  processBarcodeDetectionRef.current = processBarcodeDetection;
+
   const startEmbeddedCamera = useCallback(async (fromUserAction = false) => {
-    if (startingCameraRef.current || sessionRef.current || !videoRef.current || (scannerPaused && !fromUserAction) || !scannerExpanded) {
+    if (
+      startingCameraRef.current ||
+      sessionRef.current ||
+      !videoRef.current ||
+      (scannerPaused && !fromUserAction) ||
+      !scannerExpanded
+    ) {
       return;
     }
     startingCameraRef.current = true;
     const generation = ++cameraGenerationRef.current;
+    setCameraStarting(true);
     setCameraError(null);
     try {
       const session = await startUnifiedBarcodeScanner({
@@ -263,14 +275,16 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
         scanIntervalMs: 185,
         onReady: () => {
           setCameraActive(true);
+          setCameraStarting(false);
           setCameraError(null);
         },
         onCameraError: (arabicMsg) => {
           setCameraError(arabicMsg);
           setCameraActive(false);
+          setCameraStarting(false);
         },
         onDetected: (code) => {
-          processBarcodeDetection(code, false);
+          processBarcodeDetectionRef.current(code, false);
         },
       });
       if (generation !== cameraGenerationRef.current) {
@@ -283,15 +297,27 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
       setCameraActive(false);
     } finally {
       startingCameraRef.current = false;
+      setCameraStarting(false);
     }
-  }, [scannerPaused, scannerExpanded, processBarcodeDetection]);
+  }, [scannerPaused, scannerExpanded]);
 
   useEffect(() => {
-    if (scannerPaused || !scannerExpanded) stopEmbeddedCamera();
+    if (scannerPaused || !scannerExpanded || isScannerOpen) {
+      stopEmbeddedCamera();
+    } else {
+      void startEmbeddedCamera();
+    }
 
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
         stopEmbeddedCamera();
+      } else if (
+        document.visibilityState === 'visible' &&
+        scannerExpanded &&
+        !scannerPaused &&
+        !isScannerOpen
+      ) {
+        void startEmbeddedCamera();
       }
     };
 
@@ -300,15 +326,14 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
       document.removeEventListener('visibilitychange', onVisibility);
       stopEmbeddedCamera();
     };
-  }, [scannerExpanded, scannerPaused, stopEmbeddedCamera]);
+  }, [scannerExpanded, scannerPaused, isScannerOpen, startEmbeddedCamera, stopEmbeddedCamera]);
 
   const handleTogglePause = () => {
     if (scannerPaused) {
+      setCameraError(null);
       setScannerPaused(false);
-      void startEmbeddedCamera(true);
     } else {
       setScannerPaused(true);
-      stopEmbeddedCamera();
     }
   };
 
@@ -685,19 +710,19 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
                 </div>
               ) : (
                 <div className="absolute inset-0 flex flex-col items-center justify-center p-2 text-center gap-1">
-                  <Camera className="w-5 h-5 text-gray-300" />
+                  <Camera className={`w-5 h-5 text-gray-300 ${cameraStarting ? 'animate-pulse text-emerald-400' : ''}`} />
                   <p className="text-[10px] text-white/85 max-w-[260px]">
                     {scannerPaused
                       ? 'المسح متوقف مؤقتاً — اضغط «استئناف» للمتابعة'
-                      : cameraError || 'جاهز لتشغيل الكاميرا أو استخدام الماسح الخارجي أدناه'}
+                      : cameraError || (cameraStarting ? 'جاري تشغيل الكاميرا تلقائياً...' : 'جاري تفعيل المسح التلقائي...')}
                   </p>
-                  {!scannerPaused && (
+                  {!scannerPaused && cameraError && (
                     <button
                       type="button"
-                      onClick={() => void startEmbeddedCamera()}
+                      onClick={() => void startEmbeddedCamera(true)}
                       className="bg-[#C9A961] text-[#0B3D2E] px-2.5 py-0.5 rounded-lg text-[10px] font-bold"
                     >
-                      {cameraError ? 'إعادة المحاولة' : 'تشغيل الكاميرا'}
+                      إعادة المحاولة
                     </button>
                   )}
                 </div>

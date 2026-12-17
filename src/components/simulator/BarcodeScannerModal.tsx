@@ -39,6 +39,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     if (isOpen) {
       setCameraError(null);
       handledRef.current = false;
+      void startCamera();
     } else {
       stopCamera();
       setManualCode('');
@@ -47,6 +48,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
         stopCamera();
+      } else if (document.visibilityState === 'visible' && isOpen && !handledRef.current) {
+        void startCamera();
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
@@ -202,15 +205,19 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             />
             {!cameraActive && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center">
-                <Camera className="w-10 h-10 text-gray-400" />
-                <p className="text-xs text-white/80">وجّه كاميرا الهاتف إلى الباركود</p>
-                <button
-                  type="button"
-                  onClick={() => void startCamera()}
-                  className="bg-[#C9A961] text-[#0B3D2E] font-bold text-xs px-4 py-2 rounded-xl"
-                >
-                  تشغيل الكاميرا / إعادة المحاولة
-                </button>
+                <Camera className="w-10 h-10 text-gray-400 animate-pulse" />
+                <p className="text-xs text-white/80">
+                  {cameraError ? 'تعذر تشغيل الكاميرا تلقائياً' : 'جاري تشغيل الكاميرا تلقائياً... وجّه الهاتف نحو الباركود'}
+                </p>
+                {cameraError && (
+                  <button
+                    type="button"
+                    onClick={() => void startCamera()}
+                    className="bg-[#C9A961] text-[#0B3D2E] font-bold text-xs px-4 py-2 rounded-xl"
+                  >
+                    إعادة المحاولة
+                  </button>
+                )}
               </div>
             )}
             {cameraActive && (

@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Capacitor } from '@capacitor/core';
 import {
   ArrowRight,
   Store,
@@ -25,6 +24,8 @@ import {
   LogOut,
   AlertTriangle,
   RefreshCw,
+  Bluetooth,
+  Search,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import { db } from '../../../db/sqlite-simulation.ts';
@@ -62,11 +63,19 @@ import {
 } from '../../../services/notificationsService.ts';
 import { supabase } from '../../../supabaseClient.ts';
 import {
-  connectBluetoothPrinter,
-  listPairedBluetoothPrinters,
-  openBluetoothSettings,
+  connectBluetoothPrinterAction,
+  disconnectBluetoothPrinter,
+  openBluetoothAppSettings,
+  openBluetoothSettingsAction,
+  searchPairedPrintersAction,
+  translateBluetoothError,
   type PairedBluetoothDevice,
 } from '../../../services/bluetoothPrinter.ts';
+import {
+  dailyLocalSync,
+  downloadDailySyncFileOffline,
+  type DailySyncStatusSnapshot,
+} from '../../../services/dailyLocalSyncService.ts';
 
 const sections = [
   ['general', 'بيانات المتجر', Store],
@@ -134,6 +143,9 @@ export const SettingsScreen: React.FC<Props> = ({
   const [printerAddress, setPrinterAddress] = useState('');
   const [pairedPrinters, setPairedPrinters] = useState<PairedBluetoothDevice[]>([]);
   const [printerBusy, setPrinterBusy] = useState(false);
+  const [bluetoothSettingsBusy, setBluetoothSettingsBusy] = useState(false);
+  const [printerPermissionDenied, setPrinterPermissionDenied] = useState(false);
+  const [printerFeedback, setPrinterFeedback] = useState<{ type: 'success' | 'info' | 'error'; text: string } | null>(null);
   const [cloudFrequency, setCloudFrequency] = useState<'manual' | 'daily' | 'weekly' | 'shift_close'>('manual');
   const [retainCount, setRetainCount] = useState('7');
   const [taxNumber, setTaxNumber] = useState('');
@@ -145,6 +157,7 @@ export const SettingsScreen: React.FC<Props> = ({
   const [notifSyncing, setNotifSyncing] = useState(false);
   const [notifError, setNotifError] = useState('');
   const [packages, setPackages] = useState<SubscriptionPackage[]>([]);
+  const [dailySyncStatus, setDailySyncStatus] = useState<DailySyncStatusSnapshot | null>(null);
 
   const restriction = db.getStoreRestriction(storeId);
   const isRestricted = restriction.restricted;
@@ -153,6 +166,8 @@ export const SettingsScreen: React.FC<Props> = ({
     setNotice(text);
     window.setTimeout(() => setNotice(''), 4200);
   };
+
+  useEffect(() => dailyLocalSync.subscribeStatus(setDailySyncStatus), []);
 
   useEffect(() => {
     if (initialSection) setSection(initialSection);
@@ -428,46 +443,69 @@ export const SettingsScreen: React.FC<Props> = ({
   };
 
   const pairPrinter = async () => {
-    if (!Capacitor.isNativePlatform()) {
-      notify('اقتران الطابعة مدعوم من تطبيق Android.');
-      return;
-    }
     setPrinterBusy(true);
+    setPrinterPermissionDenied(false);
+    setPrinterFeedback(null);
     try {
-      const devices = await listPairedBluetoothPrinters();
-      setPairedPrinters(devices);
-      if (!devices.length) {
-        await openBluetoothSettings();
-        notify('لم نعثر على أجهزة مقترنة. اقترن بالطابعة من إعدادات Bluetooth في الهاتف ثم ارجع واضغط البحث مرة أخرى.');
-        return;
-      }
-      notify('اختر الطابعة من قائمة الأجهزة المقترنة.');
+      const outcome = await searchPairedPrintersAction();
+      setPairedPrinters(outcome.devices);
+      setPrinterPermissionDenied(Boolean(outcome.permissionDenied));
+      setPrinterFeedback({ type: outcome.tone, text: outcome.message });
+      notify(outcome.message);
     } catch (e) {
-      notify(e instanceof Error ? e.message : 'تعذر البحث عن الطابعات');
+      const msg = translateBluetoothError(e);
+      setPrinterFeedback({ type: 'error', text: msg });
+      notify(msg);
     } finally {
       setPrinterBusy(false);
     }
   };
 
   const showBluetoothSettings = async () => {
+    setBluetoothSettingsBusy(true);
+    setPrinterFeedback(null);
     try {
-      if (!Capacitor.isNativePlatform()) throw new Error('افتح إعدادات Bluetooth في هاتف Android لاقتران الطابعة.');
-      await openBluetoothSettings();
+      const outcome = await openBluetoothSettingsAction();
+      setPrinterFeedback({ type: outcome.tone, text: outcome.message });
+      notify(outcome.message);
     } catch (e) {
-      notify(e instanceof Error ? e.message : 'تعذر فتح إعدادات Bluetooth');
+      const msg = translateBluetoothError(e);
+      setPrinterFeedback({ type: 'error', text: msg });
+      notify(msg);
+    } finally {
+      setBluetoothSettingsBusy(false);
     }
   };
 
   const connectPrinter = async (device: PairedBluetoothDevice) => {
     setPrinterBusy(true);
+    setPrinterFeedback(null);
     try {
-      await connectBluetoothPrinter(device.address);
-      setPrinter(device.name);
-      setPrinterAddress(device.address);
-      db.saveSharedPreferences({ thermal_printer: device.name, thermal_printer_address: device.address });
-      notify(`تم الاتصال بالطابعة ${device.name}`);
+      const result = await connectBluetoothPrinterAction(device);
+      setPrinter(result.device.name);
+      setPrinterAddress(result.device.address);
+      db.saveSharedPreferences({ thermal_printer: result.device.name, thermal_printer_address: result.device.address });
+      setPrinterFeedback({ type: 'success', text: result.message });
+      notify(result.message);
     } catch (e) {
-      notify(e instanceof Error ? e.message : 'تعذر الاتصال بالطابعة');
+      const msg = translateBluetoothError(e);
+      setPrinterFeedback({ type: 'error', text: msg });
+      notify(msg);
+    } finally {
+      setPrinterBusy(false);
+    }
+  };
+
+  const unbindPrinter = async () => {
+    setPrinterBusy(true);
+    try {
+      await disconnectBluetoothPrinter().catch(() => undefined);
+      setPrinter('غير مربوط');
+      setPrinterAddress('');
+      db.saveSharedPreferences({ thermal_printer: 'غير مربوط', thermal_printer_address: '' });
+      const msg = 'تم فصل الطابعة الحرارية الحالية.';
+      setPrinterFeedback({ type: 'info', text: msg });
+      notify(msg);
     } finally {
       setPrinterBusy(false);
     }
@@ -796,31 +834,92 @@ export const SettingsScreen: React.FC<Props> = ({
           {section === 'peripherals' && (
             <div className={card}>
               <h2 className="text-sm font-bold">الأجهزة الطرفية</h2>
-              <div className="rounded-xl border p-3">
-                <p className="text-xs font-bold">ربط الطابعة الحرارية</p>
-                <p className="mt-1 text-[10px] text-gray-500">
-                  الطابعة الحالية: {printer}
-                  {printerAddress ? ` • ${printerAddress}` : ''}
-                </p>
-                <button disabled={isRestricted} onClick={() => void showBluetoothSettings()} className="mt-3 w-full rounded-xl border py-2.5 text-xs font-bold disabled:opacity-40">
-                  فتح إعدادات اقتران Bluetooth
+              <div className="rounded-xl border p-3 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold">ربط الطابعة الحرارية</p>
+                    <p className="mt-1 text-[10px] text-gray-500">
+                      الطابعة الحالية: {printer}
+                      {printerAddress ? ` • ${printerAddress}` : ''}
+                    </p>
+                  </div>
+                  {printerAddress && (
+                    <button
+                      type="button"
+                      disabled={printerBusy || isRestricted}
+                      onClick={() => void unbindPrinter()}
+                      className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[10px] font-bold text-red-700 hover:bg-red-100 disabled:opacity-40"
+                    >
+                      فصل الطابعة
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={bluetoothSettingsBusy || isRestricted}
+                  onClick={() => void showBluetoothSettings()}
+                  className="w-full rounded-xl border py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-2 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-40 transition"
+                >
+                  <Bluetooth className="h-4 w-4 text-blue-600 shrink-0" />
+                  <span>{bluetoothSettingsBusy ? 'جارٍ فتح الإعدادات…' : 'فتح إعدادات اقتران Bluetooth'}</span>
                 </button>
-                <button disabled={printerBusy || isRestricted} onClick={() => void pairPrinter()} className="mt-2 w-full rounded-xl bg-emerald-700 py-2.5 text-xs font-bold text-white disabled:opacity-50">
-                  {printerBusy ? 'جارٍ البحث…' : 'البحث عن الطابعات المقترنة'}
+
+                <button
+                  type="button"
+                  disabled={printerBusy || isRestricted}
+                  onClick={() => void pairPrinter()}
+                  className="w-full rounded-xl bg-emerald-700 hover:bg-emerald-800 py-2.5 px-3 text-xs font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50 transition"
+                >
+                  <Search className="h-4 w-4 shrink-0" />
+                  <span>{printerBusy ? 'جارٍ البحث…' : 'البحث عن الطابعات المقترنة'}</span>
                 </button>
+
+                {printerFeedback && (
+                  <div
+                    role={printerFeedback.type === 'error' ? 'alert' : 'status'}
+                    className={`rounded-xl border p-2.5 text-[11px] font-semibold leading-5 ${
+                      printerFeedback.type === 'error'
+                        ? 'border-red-200 bg-red-50 text-red-800'
+                        : printerFeedback.type === 'success'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                          : 'border-amber-200 bg-amber-50 text-amber-900'
+                    }`}
+                  >
+                    <p>{printerFeedback.text}</p>
+                    {printerPermissionDenied && (
+                      <button
+                        type="button"
+                        onClick={() => void openBluetoothAppSettings().catch(() => undefined)}
+                        className="mt-2 rounded-lg bg-red-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-red-800"
+                      >
+                        فتح إعدادات أذونات التطبيق
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {pairedPrinters.map((device) => (
                   <button
+                    type="button"
                     key={device.address}
                     disabled={printerBusy || isRestricted}
                     onClick={() => void connectPrinter(device)}
-                    className={`mt-2 w-full rounded-xl border p-2 text-right text-xs ${
-                      printerAddress === device.address ? 'border-emerald-600 bg-emerald-50' : 'border-gray-300'
+                    className={`w-full rounded-xl border p-2.5 text-right text-xs flex items-center justify-between gap-2 ${
+                      printerAddress === device.address ? 'border-emerald-600 bg-emerald-50 text-emerald-950' : 'border-gray-300'
                     }`}
                   >
-                    {device.name}
-                    <span className="block text-[10px] text-gray-500" dir="ltr">
-                      {device.address}
-                    </span>
+                    <div>
+                      <span className="font-bold block">{device.name}</span>
+                      <span className="block text-[10px] text-gray-500" dir="ltr">
+                        {device.address}
+                      </span>
+                    </div>
+                    {printerAddress === device.address && (
+                      <span className="rounded-full bg-emerald-700 px-2 py-0.5 text-[10px] font-bold text-white shrink-0">
+                        متصل
+                      </span>
+                    )}
                   </button>
                 ))}
               </div>
@@ -845,7 +944,85 @@ export const SettingsScreen: React.FC<Props> = ({
 
           {section === 'backup' && (
             <div className={card}>
-              <h2 className="text-sm font-bold">النسخ الاحتياطي وقاعدة البيانات</h2>
+              <div
+                data-testid="daily-local-sync-card"
+                className={`rounded-xl border p-3 space-y-2.5 ${
+                  isDarkMode
+                    ? 'border-emerald-700/60 bg-emerald-950/30 text-emerald-100'
+                    : 'border-emerald-200 bg-emerald-50/70 text-[#0B3D2E]'
+                }`}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <Database className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold leading-snug">المزامنة المحلية اليومية التلقائية</p>
+                      <p className="text-[11px] opacity-80 leading-relaxed mt-0.5">
+                        تعمل تلقائياً فور كل عملية وتدور الملف عند 12:00 ليلاً
+                      </p>
+                    </div>
+                  </div>
+                  <span className="rounded-lg bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white shrink-0">
+                    {dailySyncStatus?.activeFileStatus === 'open' ? 'نشط اليوم' : 'جاهز'}
+                  </span>
+                </div>
+
+                {dailySyncStatus && (
+                  <div className="grid grid-cols-1 gap-1.5 text-[11px]">
+                    <div className="rounded-lg bg-white/75 dark:bg-slate-900/50 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                      <span className="opacity-70">المجلد الرئيسي</span>
+                      <strong className="font-bold">{dailySyncStatus.folderName}</strong>
+                    </div>
+                    <div className="rounded-lg bg-white/75 dark:bg-slate-900/50 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                      <span className="opacity-70">ملف اليوم المفتوح</span>
+                      <strong dir="ltr" className="font-bold break-all">{dailySyncStatus.activeFileName}</strong>
+                    </div>
+                    <div className="rounded-lg bg-white/75 dark:bg-slate-900/50 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                      <span className="opacity-70">العمليات المزامنة اليوم</span>
+                      <strong className="font-bold">{dailySyncStatus.operationCountToday} عملية</strong>
+                    </div>
+                    <div className="rounded-lg bg-white/75 dark:bg-slate-900/50 px-2.5 py-1.5 flex flex-col gap-0.5">
+                      <span className="opacity-70">مسار الحفظ</span>
+                      <strong className="font-bold break-words">{dailySyncStatus.storageLocationLabel}</strong>
+                    </div>
+                  </div>
+                )}
+
+                {dailySyncStatus?.lastClosedFile && (
+                  <p className="text-[11px] opacity-85">
+                    آخر ملف يوم سابق مغلق ومثبّت: <span dir="ltr" className="font-bold">{dailySyncStatus.lastClosedFile}</span>
+                  </p>
+                )}
+
+                {dailySyncStatus && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[10px] opacity-75">
+                      آخر تحديث:{' '}
+                      {dailySyncStatus.lastSyncedAt
+                        ? new Date(dailySyncStatus.lastSyncedAt).toLocaleTimeString('ar-YE')
+                        : 'الآن'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const doc = await dailyLocalSync.readDailyFile(dailySyncStatus.activeDate);
+                        if (!doc) {
+                          notify('تعذر قراءة ملف اليوم المحلي');
+                          return;
+                        }
+                        if (downloadDailySyncFileOffline(doc)) {
+                          notify(`تم تنزيل ملف المزامنة اليومي: ${doc.fileName}`);
+                        }
+                      }}
+                      className="rounded-lg border border-emerald-600/40 bg-white/85 dark:bg-slate-900/70 px-2.5 py-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap"
+                    >
+                      تصدير ملف اليوم
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <h2 className="text-sm font-bold pt-1">النسخ الاحتياطي وقاعدة البيانات</h2>
               <div className="grid gap-2 sm:grid-cols-3">
                 <button
                   onClick={async () => {

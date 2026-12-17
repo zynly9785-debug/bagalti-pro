@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, RefreshCw, Search, Store, Clock, Check, Ban, Plus, MessageSquare, Bell, Copy, Megaphone } from 'lucide-react';
+import { ArrowRight, RefreshCw, Search, Store, Clock, Check, Ban, Plus, MessageSquare, Bell, Copy, Megaphone, KeyRound, LockKeyhole, Eye, EyeOff } from 'lucide-react';
 import { supabase } from '../../../supabaseClient.ts';
 import { formatCurrency, validatePackageInput } from '../../../utils/pureLogic.ts';
 import { useTheme } from '../../../context/ThemeContext.tsx';
+import { changeOwnerPassword } from '../../../services/ownerPasswordService.ts';
 import {
   CloudNotificationError,
   NOTIFICATION_RELAY_PREFIX,
@@ -33,7 +34,7 @@ type StoreFilter = 'all' | 'active' | 'expired' | 'suspended' | 'soon';
 export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: Record<string, unknown>) => void }> = ({
   onNavigate,
 }) => {
-  const { theme } = useTheme();
+  const { theme, isDarkMode } = useTheme();
   const [tab, setTab] = useState<'stores' | 'packages'>('stores');
   const [stores, setStores] = useState<CloudStore[]>([]);
   const [packages, setPackages] = useState<CloudPackage[]>([]);
@@ -72,6 +73,14 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
   const [pkgDays, setPkgDays] = useState('30');
   const [pkgPrice, setPkgPrice] = useState('0');
   const [pkgDesc, setPkgDesc] = useState('');
+
+  const [ownerPasswordOpen, setOwnerPasswordOpen] = useState(false);
+  const [currentOwnerPassword, setCurrentOwnerPassword] = useState('');
+  const [newOwnerPassword, setNewOwnerPassword] = useState('');
+  const [confirmOwnerPassword, setConfirmOwnerPassword] = useState('');
+  const [showOwnerPasswords, setShowOwnerPasswords] = useState(false);
+  const [ownerPasswordError, setOwnerPasswordError] = useState('');
+  const [ownerPasswordBusy, setOwnerPasswordBusy] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -367,6 +376,45 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
     }
   };
 
+  const openOwnerPasswordModal = () => {
+    setCurrentOwnerPassword('');
+    setNewOwnerPassword('');
+    setConfirmOwnerPassword('');
+    setShowOwnerPasswords(false);
+    setOwnerPasswordError('');
+    setOwnerPasswordOpen(true);
+  };
+
+  const closeOwnerPasswordModal = () => {
+    if (ownerPasswordBusy) return;
+    setOwnerPasswordOpen(false);
+    setCurrentOwnerPassword('');
+    setNewOwnerPassword('');
+    setConfirmOwnerPassword('');
+    setShowOwnerPasswords(false);
+    setOwnerPasswordError('');
+  };
+
+  const handleChangeOwnerPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOwnerPasswordError('');
+    setOwnerPasswordBusy(true);
+    try {
+      await changeOwnerPassword(currentOwnerPassword, newOwnerPassword, confirmOwnerPassword);
+      setOwnerPasswordOpen(false);
+      setCurrentOwnerPassword('');
+      setNewOwnerPassword('');
+      setConfirmOwnerPassword('');
+      setShowOwnerPasswords(false);
+      setNotice('تم تغيير كلمة مرور الدخول إلى شاشة إدارة المنصة والاشتراكات بنجاح.');
+      window.setTimeout(() => setNotice(''), 5000);
+    } catch (err) {
+      setOwnerPasswordError(err instanceof Error ? err.message : 'تعذر تغيير كلمة المرور حالياً. أعد المحاولة.');
+    } finally {
+      setOwnerPasswordBusy(false);
+    }
+  };
+
   const active = stores.filter((s) => s.status === 'active' && left(s.subscription_end) > 0).length;
   const suspended = stores.filter((s) => s.status === 'suspended').length;
 
@@ -398,6 +446,19 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
             </div>
           ))}
         </section>
+
+        <button
+          type="button"
+          onClick={openOwnerPasswordModal}
+          className={`w-full rounded-xl border py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-2 transition ${
+            isDarkMode
+              ? 'border-[#C9A961]/60 bg-[#182520] hover:bg-[#22352D] text-[#E5C97B]'
+              : 'border-[#C9A961] bg-amber-50 hover:bg-amber-100 text-[#0B3D2E]'
+          }`}
+        >
+          <KeyRound className="w-4 h-4 text-[#C9A961] shrink-0" />
+          <span>تغيير كلمة المرور</span>
+        </button>
 
         <div className="flex gap-2">
           <button onClick={() => setTab('stores')} className={`flex-1 rounded-xl py-2 text-xs font-bold ${tab === 'stores' ? 'bg-[#0B3D2E] text-white' : 'bg-white border text-gray-700'}`}>
@@ -879,6 +940,123 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
               <button type="submit" disabled={busy} className="rounded-xl bg-[#0B3D2E] py-2 text-xs font-bold text-white">
                 {busy ? 'جارٍ التغيير…' : 'تأكيد منح كلمة المرور'}
               </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {ownerPasswordOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            noValidate
+            onSubmit={handleChangeOwnerPassword}
+            className="w-full max-w-sm max-h-[90vh] overflow-y-auto overflow-x-hidden rounded-2xl bg-[#FAF8F3] border-2 border-[#C9A961] shadow-2xl text-gray-900"
+          >
+            <div className="bg-[#0B3D2E] text-white px-4 py-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <LockKeyhole className="w-4 h-4 text-[#C9A961]" />
+                <b className="text-sm">تغيير كلمة مرور إدارة المنصة</b>
+              </div>
+              <button
+                type="button"
+                disabled={ownerPasswordBusy}
+                onClick={closeOwnerPasswordModal}
+                aria-label="إغلاق"
+                className="text-white/80 hover:text-white text-lg leading-none px-1"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3">
+              <p className="text-xs text-gray-600 leading-5">
+                أدخل كلمة المرور الحالية ثم كلمة المرور الجديدة لتحديث بيانات الدخول إلى شاشة إدارة المنصة والاشتراكات.
+              </p>
+
+              <label className="block text-xs font-bold text-gray-700">
+                كلمة المرور الحالية
+                <input
+                  required
+                  type={showOwnerPasswords ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  value={currentOwnerPassword}
+                  onChange={(e) => {
+                    setCurrentOwnerPassword(e.target.value);
+                    setOwnerPasswordError('');
+                  }}
+                  placeholder="أدخل كلمة المرور الحالية"
+                  className="mt-1 w-full border border-gray-300 rounded-xl p-2.5 text-xs bg-white focus:outline-none focus:border-[#0B3D2E]"
+                />
+              </label>
+
+              <label className="block text-xs font-bold text-gray-700">
+                كلمة المرور الجديدة
+                <input
+                  required
+                  minLength={8}
+                  maxLength={72}
+                  type={showOwnerPasswords ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  value={newOwnerPassword}
+                  onChange={(e) => {
+                    setNewOwnerPassword(e.target.value);
+                    setOwnerPasswordError('');
+                  }}
+                  placeholder="8 أحرف على الأقل"
+                  className="mt-1 w-full border border-gray-300 rounded-xl p-2.5 text-xs bg-white focus:outline-none focus:border-[#0B3D2E]"
+                />
+              </label>
+
+              <label className="block text-xs font-bold text-gray-700">
+                تأكيد كلمة المرور الجديدة
+                <input
+                  required
+                  minLength={8}
+                  maxLength={72}
+                  type={showOwnerPasswords ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  value={confirmOwnerPassword}
+                  onChange={(e) => {
+                    setConfirmOwnerPassword(e.target.value);
+                    setOwnerPasswordError('');
+                  }}
+                  placeholder="أعد كتابة كلمة المرور الجديدة"
+                  className="mt-1 w-full border border-gray-300 rounded-xl p-2.5 text-xs bg-white focus:outline-none focus:border-[#0B3D2E]"
+                />
+              </label>
+
+              <button
+                type="button"
+                onClick={() => setShowOwnerPasswords((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#0B3D2E] hover:underline"
+              >
+                {showOwnerPasswords ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>{showOwnerPasswords ? 'إخفاء كلمات المرور' : 'إظهار كلمات المرور'}</span>
+              </button>
+
+              {ownerPasswordError && (
+                <p role="alert" className="bg-red-50 border border-red-200 text-red-800 rounded-xl p-2.5 text-xs font-semibold">
+                  {ownerPasswordError}
+                </p>
+              )}
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={ownerPasswordBusy}
+                  onClick={closeOwnerPasswordModal}
+                  className="rounded-xl border border-gray-300 bg-white py-2.5 text-xs font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  disabled={ownerPasswordBusy}
+                  className="rounded-xl bg-[#0B3D2E] py-2.5 text-xs font-bold text-white hover:bg-[#06231A] disabled:opacity-60"
+                >
+                  {ownerPasswordBusy ? 'جارٍ الحفظ…' : 'حفظ كلمة المرور'}
+                </button>
+              </div>
             </div>
           </form>
         </div>

@@ -56,12 +56,30 @@ const INITIAL_RETURNS: ReturnItem[] = [];
 
 class SQLiteDatabaseHelper {
   private state: DatabaseState;
+  private lastCommittedSnapshot?: DatabaseState;
   private readonly nativeStore = new NativeSqliteStore();
   private sharedPreferences: SharedPreferences;
+  private readonly mutationListeners = new Set<
+    (previousState: DatabaseState | undefined, nextState: DatabaseState) => void
+  >();
 
   constructor() {
     this.state = this.loadState();
+    this.lastCommittedSnapshot = this.cloneState(this.state);
     this.sharedPreferences = this.loadSharedPreferencesFromLegacyStorage();
+  }
+
+  private cloneState(state: DatabaseState): DatabaseState {
+    return JSON.parse(JSON.stringify(state)) as DatabaseState;
+  }
+
+  public subscribeMutations(
+    listener: (previousState: DatabaseState | undefined, nextState: DatabaseState) => void,
+  ): () => void {
+    this.mutationListeners.add(listener);
+    return () => {
+      this.mutationListeners.delete(listener);
+    };
   }
 
   /** Initialize encrypted native SQLite, migrating the previous local snapshot once. */
@@ -89,6 +107,7 @@ class SQLiteDatabaseHelper {
     }
     await this.nativeStore.flush();
     if (this.nativeStore.error) throw new Error(this.nativeStore.error);
+    this.lastCommittedSnapshot = this.cloneState(this.state);
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(PREFS_KEY);
   }
@@ -180,7 +199,7 @@ class SQLiteDatabaseHelper {
   }
 
   private persist(state: DatabaseState) {
-    const previous = this.state as DatabaseState | undefined;
+    const previous = this.lastCommittedSnapshot ?? (this.state as DatabaseState | undefined);
     const syncCollections = ['products', 'customers', 'sales', 'sale_items', 'returns', 'expenses', 'customer_payments', 'customer_ledger', 'customer_payment_plans', 'customer_communications', 'customer_merge_records', 'drawer_shifts', 'quick_products'] as const;
     const timestamp = new Date().toISOString();
     for (const collection of syncCollections) {
@@ -217,6 +236,15 @@ class SQLiteDatabaseHelper {
     } catch {
       // ignore
     }
+    const nextSnapshot = this.cloneState(state);
+    this.lastCommittedSnapshot = nextSnapshot;
+    this.mutationListeners.forEach((listener) => {
+      try {
+        listener(previous, nextSnapshot);
+      } catch {
+        // Never allow listener errors to block database persistence
+      }
+    });
   }
 
   private tombstone(state: DatabaseState, storeId: number, entity: 'customer' | 'expense' | 'quick_product', syncId?: string) {
