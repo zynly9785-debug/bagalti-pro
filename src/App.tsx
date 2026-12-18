@@ -42,7 +42,7 @@ import { CloudOwnerScreen } from './components/simulator/screens/CloudOwnerScree
 import { OwnerScreen } from './components/simulator/screens/OwnerScreen.tsx';
 
 import { db } from './db/sqlite-simulation.ts';
-import { maybeRunScheduledCloudBackup, startAutoSync } from './services/syncService.ts';
+import { startAutoSync } from './services/syncService.ts';
 import { dailyLocalSync } from './services/dailyLocalSyncService.ts';
 import { supabase } from './supabaseClient.ts';
 
@@ -95,22 +95,7 @@ function AppContent() {
 
   useEffect(() => {
     if (currentScreen !== 'dashboard' || !db.getSharedPreferences().cloud_store_id) return;
-    const stopAutoSync = startAutoSync();
-    void maybeRunScheduledCloudBackup('startup');
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') {
-        void maybeRunScheduledCloudBackup('resume');
-      }
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    const stopShiftListener = db.subscribeShiftClosed(() => {
-      void maybeRunScheduledCloudBackup('shift_close');
-    });
-    return () => {
-      stopAutoSync();
-      document.removeEventListener('visibilitychange', onVisible);
-      stopShiftListener();
-    };
+    return startAutoSync();
   }, [currentScreen, activeStoreId]);
 
   useEffect(() => dailyLocalSync.startLifecycle(() => db.getRawState()), []);
@@ -196,7 +181,7 @@ function AppContent() {
             storeId={activeStoreId}
             isSuspended={isSuspended}
             suspensionReason={currentUser?.suspension_reason || storeRestriction.message}
-            showBottomNavigation={!isNativeApp}
+            showBottomNavigation={false}
             onNavigate={navigateTo}
           />
         );
@@ -271,7 +256,7 @@ function AppContent() {
             storeId={activeStoreId}
             isSuspended={isSuspended}
             suspensionReason={currentUser?.suspension_reason || storeRestriction.message}
-            showBottomNavigation={!isNativeApp}
+            showBottomNavigation={false}
             onNavigate={navigateTo}
           />
         );
@@ -369,7 +354,7 @@ function AppContent() {
               }`}
             >
               <Code2 className="w-4 h-4" />
-              <span>مستودع كود Android الأصلي</span>
+              <span>مستودع كود Java و XML (.ZIP)</span>
             </button>
 
             <button
@@ -393,6 +378,14 @@ function AppContent() {
             <div className="lg:col-span-6 flex flex-col items-center justify-center">
               <AndroidPhoneFrame
                 currentScreenName={currentScreen}
+                bottomNavigation={
+                  !['login', 'register', 'owner'].includes(currentScreen) ? (
+                    <StoreBottomNavigation
+                      activeScreen={currentScreen}
+                      onNavigate={(screen) => navigateTo(screen, {}, true)}
+                    />
+                  ) : undefined
+                }
                 onBack={handleBack}
                 onHome={handleHome}
                 onRecents={handleRecents}

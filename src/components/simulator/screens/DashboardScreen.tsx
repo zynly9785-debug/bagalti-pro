@@ -48,7 +48,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   storeId,
   isSuspended,
   suspensionReason,
-  showBottomNavigation = true,
+  showBottomNavigation = false,
   onNavigate,
 }) => {
   const { isDarkMode, theme } = useTheme();

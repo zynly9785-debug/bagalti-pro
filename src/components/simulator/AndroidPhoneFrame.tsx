@@ -10,6 +10,7 @@ import { useTheme } from '../../context/ThemeContext.tsx';
 interface AndroidPhoneFrameProps {
   children: React.ReactNode;
   currentScreenName?: string;
+  bottomNavigation?: React.ReactNode;
   onBack?: () => void;
   onHome?: () => void;
   onRecents?: () => void;
@@ -17,6 +18,7 @@ interface AndroidPhoneFrameProps {
 
 export const AndroidPhoneFrame: React.FC<AndroidPhoneFrameProps> = ({
   children,
+  bottomNavigation,
   onBack,
   onHome,
   onRecents,
@@ -61,6 +63,9 @@ export const AndroidPhoneFrame: React.FC<AndroidPhoneFrameProps> = ({
         <div className="flex-1 w-full overflow-y-auto flex flex-col relative" id="android-screen-viewport">
           {children}
         </div>
+
+        {/* Application Persistent Bottom Navigation */}
+        {bottomNavigation}
 
         {/* Android Bottom Navigation Bar */}
         <div className={`h-10 flex items-center justify-around px-6 z-40 transition-colors duration-300 ${theme.bottomNav}`}>
