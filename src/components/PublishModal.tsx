@@ -6,23 +6,17 @@
 import React, { useState } from 'react';
 import {
   X,
-  Share2,
   Copy,
   Check,
-  ExternalLink,
   Smartphone,
   Download,
   Terminal,
   Sparkles,
   CheckCircle2,
-  Package,
   KeyRound,
   ShieldAlert,
-  FileArchive,
-  ArrowDownToLine,
   FolderCode,
-  FileCode,
-  Globe,
+  Code2,
 } from 'lucide-react';
 
 interface PublishModalProps {
@@ -35,30 +29,15 @@ interface PublishModalProps {
 export const PublishModal: React.FC<PublishModalProps> = ({
   isOpen,
   onClose,
+  onSwitchToCodeTab,
   initialTab = 'download',
 }) => {
   const [activeTab, setActiveTab] = useState<'download' | 'apk' | 'owner' | 'link'>(initialTab);
-  const [copiedDevLink, setCopiedDevLink] = useState(false);
   const [copiedCommand, setCopiedCommand] = useState(false);
-  const [copiedItem, setCopiedItem] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
-  const devAppUrl = 'https://ais-dev-jmsewq6eu6wd22tiytbrnm-199478499524.europe-west2.run.app';
-
-  const handleCopyText = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedItem(id);
-    setTimeout(() => setCopiedItem(null), 2000);
-  };
-
-  const handleCopyDevLink = () => {
-    navigator.clipboard.writeText(devAppUrl);
-    setCopiedDevLink(true);
-    setTimeout(() => setCopiedDevLink(false), 2500);
-  };
-
-  const buildCommand = `cd "/storage/emulated/0/GroceryPOS_Android_Native_Project" && ./gradlew assembleDebug`;
+  const buildCommand = `npm ci --legacy-peer-deps && npm run build && npx cap sync android && cd android && ./gradlew assembleDebug`;
 
   const handleCopyCommand = () => {
     navigator.clipboard.writeText(buildCommand);
@@ -77,13 +56,13 @@ export const PublishModal: React.FC<PublishModalProps> = ({
             </div>
             <div>
               <h2 className="text-base font-bold text-white flex items-center gap-2">
-                <span>بقالتي برو • مجلد الأكواد وحزم النشر والـ APK</span>
+                <span>بقالتي برو • معلومات البناء والنشر والـ APK</span>
                 <span className="bg-[#C9A961] text-[#0B3D2E] text-[10px] font-black px-2 py-0.5 rounded-full">
-                  النسخة النظيفة 100%
+                  Capacitor + Android
                 </span>
               </h2>
               <p className="text-xs text-emerald-200/80">
-                تم مسح كافة البيانات التجريبية، الملفات جاهزة للاستخدام والإنتاج الفعلي
+                البناء الرسمي التلقائي عبر GitHub Actions وملف التطبيق الموقّع com.baqalatypro.pos
               </p>
             </div>
           </div>
@@ -106,7 +85,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
             }`}
           >
             <Download className="w-4 h-4 text-[#C9A961]" />
-            <span>1. تحميل مجلدات وأكواد التطبيق (.ZIP)</span>
+            <span>1. البناء الرسمي والشفرة</span>
           </button>
 
           <button
@@ -118,7 +97,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
             }`}
           >
             <Smartphone className="w-4 h-4 text-[#C9A961]" />
-            <span>2. طريقة بناء APK وتثبيته ونشره</span>
+            <span>2. طريقة بناء APK وتثبيته</span>
           </button>
 
           <button
@@ -130,215 +109,78 @@ export const PublishModal: React.FC<PublishModalProps> = ({
             }`}
           >
             <KeyRound className="w-4 h-4 text-[#C9A961]" />
-            <span>3. الباب السري للمالك العام</span>
+            <span>3. بوابة المالك العام</span>
           </button>
         </div>
 
         {/* Content Body */}
         <div className="p-5 sm:p-6 space-y-6">
-          {/* TAB 1: DOWNLOAD CODE PACKAGES */}
           {activeTab === 'download' && (
-            <div className="space-y-5">
+            <div className="space-y-4">
               <div className="bg-emerald-50 border-2 border-emerald-300 rounded-2xl p-4 space-y-2">
                 <div className="flex items-center justify-between">
                   <h3 className="font-extrabold text-sm text-[#0B3D2E] flex items-center gap-2">
                     <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                    <span>تم تجهيز 3 حزم مضغوطة نظيفة 100% للتنزيل المباشر:</span>
+                    <span>بيئة البناء الرسمية المعتمدة (Build Capacitor APK)</span>
                   </h3>
                   <span className="text-[10px] font-bold bg-emerald-700 text-white px-2.5 py-0.5 rounded-full">
-                    خالية من أي بيانات تجريبية
+                    النسخة النظيفة
                   </span>
                 </div>
                 <p className="text-xs text-gray-700 leading-relaxed">
-                  تم مسح كافة البيانات الوهمية والتجريبية من النظام (أصناف، عملاء، فواتير، وديون سابقة). التطبيق الآن يبدأ بسجل نظيف فارغ تسجل فيه بياناتك الحقيقية.
+                  يتم بناء ملفات <code className="font-mono font-bold">baqalaty-pro-debug.apk</code> و{' '}
+                  <code className="font-mono font-bold">baqalaty-pro-release.apk</code> مباشرة من مستودع GitHub الرسمي على الفرع <code className="font-mono font-bold">main</code> عبر Workflow{' '}
+                  <code className="font-mono font-bold">.github/workflows/build.yml</code>.
                 </p>
               </div>
 
-                            {/* Package 1: v1.4.6 Complete Source Code ZIP */}
-              <div className="bg-white border-2 border-emerald-500 rounded-2xl p-5 shadow-sm space-y-3 hover:border-emerald-600 transition">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-900 flex items-center justify-center font-bold">
-                      <FolderCode className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h4 className="font-black text-sm text-[#0B3D2E]">
-                        حزمة سورس كود الإصدار 1.4.6 الشاملة (bagalti-pro-v1.4.6.zip)
-                      </h4>
-                      <span className="text-[11px] text-gray-500">
-                        يشمل: كافة ملفات التحديث (مشاركة بدون إنترنت، أسماء 4 حقول مركبة، قاعدة البيانات)
-                      </span>
-                    </div>
-                  </div>
-                  <span className="text-xs font-mono font-bold bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded">
-                    الإصدار الأحدث v1.4.6
-                  </span>
-                </div>
-                <p className="text-xs text-gray-600 leading-relaxed">
-                  تحميل الحزمة المضغوطة الكاملة المحدثة للإصدار 1.4.6 جاهزة للاستخدام والاستنساخ والرفع اليدوي إلى المستودع الحالي.
-                </p>
-                <div className="pt-1">
-                  <a
-                    href="/bagalti-pro-v1.4.6.zip"
-                    download="bagalti-pro-v1.4.6.zip"
-                    className="w-full py-2.5 px-4 bg-emerald-800 hover:bg-emerald-900 text-white font-black text-xs rounded-xl flex items-center justify-center gap-2 transition shadow-md"
-                  >
-                    <ArrowDownToLine className="w-4 h-4 text-[#C9A961]" />
-                    <span>تحميل حزمة سورس كود الإصدار 1.4.6 (bagalti-pro-v1.4.6.zip)</span>
-                  </a>
-                </div>
-              </div>
-
-              {/* Package 2: Full Source Code Repository */}
-              <div className="bg-white border-2 border-amber-400 rounded-2xl p-5 shadow-sm space-y-3 hover:border-amber-500 transition">
+              <div className="bg-white border-2 border-amber-300 rounded-2xl p-5 shadow-sm space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
                     <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-900 flex items-center justify-center font-bold">
-                      <FolderCode className="w-5 h-5" />
+                      <Code2 className="w-5 h-5" />
                     </div>
                     <div>
-                      <h4 className="font-black text-sm text-gray-900">
-                        مشروع التطبيق الكامل الجاهز لـ GitHub وبناء APK تلقائياً
-                      </h4>
-                      <span className="text-[11px] text-gray-500">
-                        يشمل: .github/workflows/build-apk.yml + مجلد android (Capacitor) + src + public
-                      </span>
+                      <h4 className="font-black text-sm text-gray-900">استعراض ملفات الشفرة المرجعية</h4>
+                      <span className="text-[11px] text-gray-500">عرض بنية شاشات التطبيق والملفات المدمجة</span>
                     </div>
                   </div>
-                  <span className="text-xs font-mono font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded">
-                    جاهز لـ GitHub
-                  </span>
                 </div>
-                <p className="text-xs text-gray-600 leading-relaxed">
-                  ارفع محتويات هذا الملف إلى مستودع GitHub، وسيقوم <strong>GitHub Actions</strong> تلقائياً ببناء التطبيق وتوليد ملف <strong>app-debug.apk</strong> جاهز للتحميل من تبويب Actions!
-                </p>
-                <div className="pt-1">
-                  <a
-                    href="/BaqalatyPro_Full_Source_Code.zip"
-                    download="BaqalatyPro_Full_Source_Code.zip"
-                    className="w-full py-2.5 px-4 bg-gradient-to-r from-amber-600 to-[#C9A961] hover:from-amber-700 hover:to-[#be9c4e] text-[#0B3D2E] font-black text-xs rounded-xl flex items-center justify-center gap-2 transition shadow-md"
-                  >
-                    <ArrowDownToLine className="w-4 h-4" />
-                    <span>تحميل حزمة GitHub الكاملة لبناء APK (BaqalatyPro_Full_Source_Code.zip)</span>
-                  </a>
-                </div>
-              </div>
-
-              {/* Package 2: Web2APK Clean Package */}
-              <div className="bg-white border-2 border-emerald-600/40 rounded-2xl p-5 shadow-sm space-y-3 hover:border-emerald-600 transition">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-900 flex items-center justify-center font-bold">
-                      <Smartphone className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h4 className="font-black text-sm text-[#0B3D2E]">
-                        حزمة الويب النظيفة الجاهزة لبناء APK فوري (Web2APK Clean)
-                      </h4>
-                      <span className="text-[11px] text-gray-500">
-                        ملف index.html النظيف الشامل + manifest.json + الأيقونات
-                      </span>
-                    </div>
-                  </div>
-                  <span className="text-xs font-mono font-bold bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded">
-                    23 KB (.zip)
-                  </span>
-                </div>
-                <p className="text-xs text-gray-600 leading-relaxed">
-                  الحزمة المثالية لرفعها إلى مواقع تحويل الـ ZIP إلى APK مجاناً (مثل PWABuilder أو AppsGeyser) لتنزيل ملف <code className="font-mono text-[#0B3D2E] font-bold">BaqalatyPro.apk</code> في دقيقة واحدة!
-                </p>
-                <div className="pt-1">
-                  <a
-                    href="/BaqalatyPro_Web2APK_Clean.zip"
-                    download="BaqalatyPro_Web2APK_Clean.zip"
-                    className="w-full py-2.5 px-4 bg-[#0B3D2E] hover:bg-[#134937] text-white font-black text-xs rounded-xl flex items-center justify-center gap-2 transition shadow-md"
-                  >
-                    <ArrowDownToLine className="w-4 h-4 text-[#C9A961]" />
-                    <span>تحميل حزمة الويب لبناء APK النظيف (BaqalatyPro_Web2APK_Clean.zip)</span>
-                  </a>
-                </div>
-              </div>
-
-              {/* Package 3: Native Android Studio Project */}
-              <div className="bg-white border-2 border-gray-200 rounded-2xl p-5 shadow-sm space-y-3 hover:border-emerald-600 transition">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-gray-100 text-gray-800 flex items-center justify-center font-bold">
-                      <Terminal className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h4 className="font-black text-sm text-gray-900">
-                        مشروع أندرويد ستوديو الأصلي (Android Studio / AIDE Native Clean)
-                      </h4>
-                      <span className="text-[11px] text-gray-500">
-                        كود Java نقي + واجهات XML + قاعدة بيانات SQLite + ملفات Gradle
-                      </span>
-                    </div>
-                  </div>
-                  <span className="text-xs font-mono font-bold bg-gray-100 text-gray-800 px-2 py-0.5 rounded">
-                    43 KB (.zip)
-                  </span>
-                </div>
-                <p className="text-xs text-gray-600 leading-relaxed">
-                  مشروع أندرويد نيتف كامل جاهز للفتح في Android Studio على الكمبيوتر أو تطبيق AndroidIDE على الهاتف لبناء حزم debug.apk أو release.apk أو حزمة النشر لمتجر جوجل بلاي (.aab).
-                </p>
-                <div className="pt-1">
-                  <a
-                    href="/BaqalatyPro_Android_Native_Clean.zip"
-                    download="BaqalatyPro_Android_Native_Clean.zip"
-                    className="w-full py-2.5 px-4 bg-emerald-800 hover:bg-emerald-900 text-white font-black text-xs rounded-xl flex items-center justify-center gap-2 transition shadow-md"
-                  >
-                    <ArrowDownToLine className="w-4 h-4 text-[#C9A961]" />
-                    <span>تحميل سورس كود أندرويد ستوديو النظيف (BaqalatyPro_Android_Native_Clean.zip)</span>
-                  </a>
-                </div>
+                <button
+                  type="button"
+                  onClick={onSwitchToCodeTab}
+                  className="w-full py-2.5 px-4 bg-[#0B3D2E] hover:bg-[#134937] text-white font-black text-xs rounded-xl flex items-center justify-center gap-2 transition shadow-md"
+                >
+                  <FolderCode className="w-4 h-4 text-[#C9A961]" />
+                  <span>فتح مستعرض الأكواد</span>
+                </button>
               </div>
             </div>
           )}
 
-          {/* TAB 2: HOW TO BUILD APK */}
           {activeTab === 'apk' && (
             <div className="space-y-4">
               <h4 className="font-extrabold text-sm text-[#0B3D2E] flex items-center gap-2 border-b pb-2">
                 <Sparkles className="w-4 h-4 text-[#C9A961]" />
-                <span>كيف تبني ملف APK حقيقي وتثبته على هاتفك وتنشره للمستخدمين؟</span>
+                <span>خطوات بناء APK من المستودع الرسمي</span>
               </h4>
 
-              {/* Method 1: Phone */}
-              <div className="p-4 bg-amber-50/80 rounded-2xl border border-amber-200 space-y-2.5">
-                <div className="font-bold text-amber-950 flex items-center justify-between text-xs">
-                  <span>الطريقة 1 (الأسهل عبر الهاتف وبدون برامج): مواقع تحويل الـ ZIP إلى APK</span>
-                  <span className="bg-amber-200 text-amber-900 px-2 py-0.5 rounded text-[10px]">دقيقة واحدة</span>
-                </div>
-                <ol className="list-decimal list-inside space-y-1.5 text-xs text-gray-700 pr-1">
-                  <li>حمّل ملف <strong>BaqalatyPro_Web2APK_Clean.zip</strong> من التبويب السابق.</li>
-                  <li>
-                    افتح موقع <strong>PWABuilder.com</strong> أو <strong>AppsGeyser.com</strong> (اختر خيار ZIP App).
-                  </li>
-                  <li>ارفع ملف الـ ZIP واضغط <strong>Build APK</strong>.</li>
-                  <li>سيتم تنزيل ملف <strong>BaqalatyPro.apk</strong> فوراً في مجلد التنزيلات بهاتفك.</li>
-                  <li>ثبّته مباشرة، وشاركه في مجموعات الواتساب أو تيليجرام لأي شخص ليقوم بتثبيته بضغطة زر.</li>
-                </ol>
-              </div>
-
-              {/* Method 2: Android Studio */}
               <div className="p-4 bg-blue-50/80 rounded-2xl border border-blue-200 space-y-2 text-xs">
                 <div className="font-bold text-blue-950 flex items-center justify-between">
-                  <span>الطريقة 2 (عبر الحاسوب): Android Studio</span>
-                  <span className="bg-blue-200 text-blue-900 px-2 py-0.5 rounded text-[10px]">للمطورين</span>
+                  <span>1. البناء التلقائي عبر GitHub Actions</span>
+                  <span className="bg-blue-200 text-blue-900 px-2 py-0.5 rounded text-[10px]">CI/CD</span>
                 </div>
                 <ol className="list-decimal list-inside space-y-1 text-gray-700 pr-1">
-                  <li>فك ضغط ملف <strong>BaqalatyPro_Android_Native_Clean.zip</strong>.</li>
-                  <li>افتح Android Studio واختر <strong>File &gt; Open</strong> وحدد المجلد.</li>
-                  <li>اضغط من القائمة العلوية على: <strong>Build &gt; Build Bundle(s) / APK(s) &gt; Build APK(s)</strong>.</li>
-                  <li>ستجد ملف APK الناتج في المسار: <code className="bg-white px-1.5 py-0.5 rounded font-mono text-[#0B3D2E] font-bold">app/build/outputs/apk/debug/app-debug.apk</code>.</li>
+                  <li>افتح تبويب <strong>Actions</strong> في مستودع <code className="font-mono">zynly9785-debug/bagalti-pro</code>.</li>
+                  <li>اختر Workflow باسم <strong>Build Capacitor APK</strong>.</li>
+                  <li>شغّل البناء على الفرع <strong>main</strong> (مع تفعيل خيار Release عند الحاجة للنسخة الموقعة).</li>
+                  <li>حمّل ملفات APK من قسم <strong>Artifacts</strong> بعد اكتمال البناء.</li>
                 </ol>
               </div>
 
-              {/* Method 3: Command */}
               <div className="p-4 bg-gray-100 rounded-2xl border border-gray-200 space-y-2 text-xs">
                 <div className="font-bold text-gray-900 flex items-center justify-between">
-                  <span>الطريقة 3: في تطبيق AndroidIDE على الهاتف</span>
+                  <span>2. البناء المحلي (Node 24 + JDK 21 + Android SDK 36)</span>
                   <span className="bg-gray-200 text-gray-800 px-2 py-0.5 rounded text-[10px]">سطر الأوامر</span>
                 </div>
                 <div className="p-2.5 bg-gray-900 text-emerald-400 font-mono text-xs rounded-xl flex items-center justify-between gap-2 overflow-x-auto" dir="ltr">
@@ -354,7 +196,6 @@ export const PublishModal: React.FC<PublishModalProps> = ({
             </div>
           )}
 
-          {/* TAB 3: OWNER SECRET */}
           {activeTab === 'owner' && (
             <div className="space-y-4">
               <div className="bg-amber-50/90 rounded-2xl p-5 border-2 border-amber-300 space-y-3">

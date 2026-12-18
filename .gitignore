@@ -1,8 +1,38 @@
+# Dependencies & build outputs
 node_modules/
 build/
 dist/
+dist-apk/
 coverage/
-.DS_Store
-*.log
+
+# Android & Gradle temporary / generated artifacts
+.gradle/
+android/.gradle/
+android/app/build/
+android/local.properties
+android/capacitor-cordova-android-plugins/
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+android/app/src/main/res/xml/config.xml
+*.apk
+*.aab
+
+# Signing & Secrets (never commit!)
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.base64.txt
 .env*
 !.env.example
+
+# IDE, OS, logs & temporary tooling artifacts
+.DS_Store
+Thumbs.db
+*.log
+*.iml
+.idea/
+.vscode/
+.aistudio/
+.playwright-cli/
