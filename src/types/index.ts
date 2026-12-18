@@ -20,8 +20,6 @@ export interface User {
   status: 'active' | 'suspended';
   suspension_reason?: string | null;
   subscription_price?: number;
-  last_active_at?: string;
-  deletion_warned_at?: string | null;
 }
 
 export interface StoreNotification {
@@ -242,6 +240,8 @@ export interface SaleItem {
   product_name?: string;
   qty: number;
   price: number;
+  /** Unit acquisition cost captured at sale time; absent on legacy rows. */
+  cost_price_at_sale?: number;
   price_entered?: boolean;
 }
 
@@ -271,6 +271,10 @@ export interface ReturnItem {
   product_id: number;
   qty: number;
   amount: number;
+  /** Portion of the return paid out of the cash drawer; older records may omit it. */
+  cash_refund_amount?: number;
+  /** Portion applied against the customer's unpaid balance; older records may omit it. */
+  debt_credit_amount?: number;
   type: 'invoice' | 'credit';
   created_at: string;
   operator_name?: string;
@@ -359,8 +363,7 @@ export interface SharedPreferences {
   backup_retain_count?: number;
   sync_auto_enabled?: boolean;
   sync_wifi_only?: boolean;
-  cloud_backup_frequency?: 'manual' | 'three_times_daily' | 'daily' | 'weekly' | 'shift_close';
-  last_cloud_snapshot_at?: string;
+  cloud_backup_frequency?: 'manual' | 'daily' | 'weekly' | 'shift_close';
   auto_lock_minutes?: 1 | 5 | 15 | 30 | 60;
   thermal_printer?: string;
   thermal_printer_address?: string;

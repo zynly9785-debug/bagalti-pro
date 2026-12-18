@@ -42,7 +42,6 @@ export const FreeInvoiceModal: React.FC<FreeInvoiceModalProps> = ({
     amount: number;
     paymentType: 'نقداً' | 'آجل';
     dateStr: string;
-    customerTotalDebt?: number;
   } | null>(null);
 
   useEffect(() => {
@@ -104,21 +103,6 @@ export const FreeInvoiceModal: React.FC<FreeInvoiceModalProps> = ({
         amount,
         paymentType,
       });
-
-      let customerDebt: number | undefined;
-      if (paymentType === 'آجل') {
-        if (result.customer) {
-          customerDebt = result.customer.total_debt;
-        } else if (result.sale.customer_id) {
-          const cust = db.getCustomerById(storeId, result.sale.customer_id);
-          if (cust) customerDebt = cust.total_debt;
-        } else if (finalName) {
-          const allC = db.getCustomers(storeId);
-          const found = allC.find((c) => c.name.toLowerCase() === finalName.toLowerCase());
-          if (found) customerDebt = found.total_debt;
-        }
-      }
-
       setSavedInvoice({
         saleId: result.sale.id,
         customerName: finalName || undefined,
@@ -126,7 +110,6 @@ export const FreeInvoiceModal: React.FC<FreeInvoiceModalProps> = ({
         amount,
         paymentType,
         dateStr: result.sale.created_at,
-        customerTotalDebt: customerDebt,
       });
       onCreated?.(`تم حفظ الفاتورة الحرة #${result.sale.id} بمبلغ ${formatCurrency(amount)}`);
     } catch (err) {
@@ -137,18 +120,16 @@ export const FreeInvoiceModal: React.FC<FreeInvoiceModalProps> = ({
   const buildShareText = () => {
     if (!savedInvoice) return '';
     const store = db.findUserById(storeId);
-    const lines = [
+    return [
       `🧾 فاتورة حرة #${savedInvoice.saleId} — ${store?.store_name || 'بقالتي برو'}`,
       `التاريخ: ${savedInvoice.dateStr}`,
       savedInvoice.customerName ? `العميل: ${savedInvoice.customerName}` : '',
       `النوع: ${savedInvoice.paymentType}`,
       `التفاصيل: ${savedInvoice.details}`,
-      `إجمالي الفاتورة: ${formatCurrency(savedInvoice.amount)}`,
-    ];
-    if (savedInvoice.paymentType === 'آجل' && savedInvoice.customerTotalDebt !== undefined) {
-      lines.push(`إجمالي المديونية الحالية للزبون: ${formatCurrency(savedInvoice.customerTotalDebt)}`);
-    }
-    return lines.filter(Boolean).join('\n');
+      `الإجمالي: ${formatCurrency(savedInvoice.amount)}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
   };
 
   const handleShare = async () => {

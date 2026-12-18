@@ -22,9 +22,7 @@ interface StatementScreenProps {
   customerName: string;
   customerPhone?: string;
   totalDebt: number;
-  isActive?: boolean;
   onNavigate: (screen: string, params?: Record<string, unknown>) => void;
-  onBack?: () => void;
 }
 
 type StatementFilter = 'all' | 'credit' | 'cash' | 'payment';
@@ -35,11 +33,10 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
   customerName,
   customerPhone,
   totalDebt,
-  isActive = true,
   onNavigate,
-  onBack,
 }) => {
   const { theme, isDarkMode } = useTheme();
+  const isRestricted = db.getStoreRestriction(storeId).restricted;
   const [salesWithItems, setSalesWithItems] = useState<Array<{ sale: Sale; items: SaleItem[] }>>([]);
   const [payments, setPayments] = useState<CustomerPayment[]>([]);
   const [filter, setFilter] = useState<StatementFilter>('all');
@@ -58,16 +55,8 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
   };
 
   useEffect(() => {
-    setFilter('all');
-    setSearch('');
-    setArchiveSaleId(null);
-  }, [customerId]);
-
-  useEffect(() => {
-    if (isActive) {
-      loadCustomerData();
-    }
-  }, [storeId, customerId, isActive]);
+    loadCustomerData();
+  }, [storeId, customerId]);
 
   const customer = db.getCustomerById(storeId, customerId);
   const summary = db.getCustomerSummary(storeId, customerId);
@@ -134,7 +123,7 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
-            onClick={() => (onBack ? onBack() : onNavigate('customers'))}
+            onClick={() => onNavigate('customers')}
             aria-label="العودة إلى شاشة العملاء"
             className="p-1.5 hover:bg-white/10 rounded-xl"
           >
@@ -400,7 +389,8 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
                   {!s.is_archived && (
                     <button
                       type="button"
-                      onClick={() => setArchiveSaleId(s.id)}
+                      disabled={isRestricted}
+                      onClick={() => { if (!isRestricted) setArchiveSaleId(s.id); }}
                       className={`mt-1 w-full rounded-xl border py-1.5 text-[10px] font-bold ${
                         isDarkMode
                           ? 'border-amber-700 bg-amber-950/50 text-amber-200 hover:bg-amber-950'
@@ -438,7 +428,7 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
       {/* Archive Sale Confirmation Modal (replaces window.confirm) */}
       {archiveSaleId !== null && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" role="dialog" aria-modal="true">
-          <div className={`${theme.cardBg} w-full max-w-xs rounded-3xl border ${theme.borderColor} p-4 space-y-3 max-h-[90vh] overflow-y-auto`}>
+          <div className={`${theme.cardBg} w-full max-w-xs rounded-3xl border ${theme.borderColor} p-4 space-y-3`}>
             <h3 className="font-bold text-sm">أرشفة الفاتورة #{archiveSaleId}</h3>
             <p className={`text-xs ${theme.textSecondary}`}>
               هل تريد أرشفة هذه الفاتورة دون حذفها من كشف الحساب؟
@@ -447,6 +437,7 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  if (isRestricted) return;
                   db.archiveSale(storeId, archiveSaleId);
                   setArchiveSaleId(null);
                   loadCustomerData();

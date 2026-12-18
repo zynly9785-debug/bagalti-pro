@@ -29,30 +29,27 @@ import {
 } from 'lucide-react';
 import { db } from '../../../db/sqlite-simulation.ts';
 import { formatCurrency, checkItemExpiryStatus } from '../../../utils/pureLogic.ts';
-import { evaluateCalculatorExpression } from '../../../utils/appRules.ts';
+import { evaluateCalculatorExpression, OWNER_SUPPORT_WHATSAPP_DIGITS } from '../../../utils/appRules.ts';
 import { synchronizeStore } from '../../../services/syncService.ts';
 import { subscribeToStoreNotifications, syncCloudStoreNotifications } from '../../../services/notificationsService.ts';
 import { Product } from '../../../types/index.ts';
 import { useTheme } from '../../../context/ThemeContext.tsx';
 import { createLocalBackup, formatShareOutcomeToast, shareTextEverywhere } from '../../../utils/nativeServices.ts';
-import { isDeletionWarningNotification } from '../../../utils/cloudBackupSchedule.ts';
 
 interface DashboardScreenProps {
   storeId: number;
   isSuspended: boolean;
   suspensionReason?: string | null;
-  isActive?: boolean;
+  showBottomNavigation?: boolean;
   onNavigate: (screen: string, params?: Record<string, unknown>) => void;
-  onUnreadCountChange?: (count: number) => void;
 }
 
 export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   storeId,
   isSuspended,
   suspensionReason,
-  isActive = true,
+  showBottomNavigation = true,
   onNavigate,
-  onUnreadCountChange,
 }) => {
   const { isDarkMode, theme } = useTheme();
   const [stats, setStats] = useState({
@@ -65,7 +62,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const [recentSales, setRecentSales] = useState<any[]>([]);
   const [expiringProducts, setExpiringProducts] = useState<Product[]>([]);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
-  const [hasDeletionWarning, setHasDeletionWarning] = useState(false);
   const [mustChangePassword, setMustChangePassword] = useState(() => !!db.getSharedPreferences().must_change_password);
   const [restriction, setRestriction] = useState(() => db.getStoreRestriction(storeId));
 
@@ -95,32 +91,18 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     const prefs = db.getSharedPreferences();
     void syncCloudStoreNotifications(storeId, prefs.cloud_store_id).then((list) => {
       setUnreadNotificationsCount(list.filter((n) => !n.read_at).length);
-      setHasDeletionWarning(list.some((n) => isDeletionWarningNotification(n)));
     });
     return subscribeToStoreNotifications(storeId, prefs.cloud_store_id, (list) => {
       setUnreadNotificationsCount(list.filter((n) => !n.read_at).length);
-      setHasDeletionWarning(list.some((n) => isDeletionWarningNotification(n)));
     });
   }, [storeId]);
-
-  useEffect(() => {
-    if (isActive) {
-      loadData();
-    }
-  }, [isActive, storeId]);
-
-  useEffect(() => {
-    onUnreadCountChange?.(unreadNotificationsCount);
-  }, [unreadNotificationsCount, onUnreadCountChange]);
 
   const loadData = () => {
     setActiveShift(db.getActiveDrawerShift(storeId));
     setStats(db.getDashboardStats(storeId));
     setRestriction(db.getStoreRestriction(storeId));
     setMustChangePassword(!!db.getSharedPreferences().must_change_password);
-    const notes = db.getStoreNotifications(storeId);
-    setUnreadNotificationsCount(notes.filter((n) => !n.read_at).length);
-    setHasDeletionWarning(notes.some((n) => isDeletionWarningNotification(n)));
+    setUnreadNotificationsCount(db.getStoreNotifications(storeId).filter((n) => !n.read_at).length);
 
     const user = db.findUserById(storeId);
     if (user) {
@@ -200,12 +182,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   };
 
   const handleOpenDrawer = () => {
+    if (isRestricted) return;
     setShiftUserName(activeShift?.operator_name || '');
     setOpeningCash(String(activeShift?.opening_amount ?? ''));
     setIsOpenShiftModal(true);
   };
 
   const confirmOpenDrawer = () => {
+    if (isRestricted) return;
     try {
       const shift = db.openDrawerShift(storeId, shiftUserName, Number(openingCash) || 0);
       setActiveShift(shift);
@@ -219,19 +203,33 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   };
 
   const confirmCloseDrawer = async () => {
+    if (isRestricted) return;
+    let closed: ReturnType<typeof db.closeDrawerShift>;
     try {
       const closing = Number(closingCash);
-      const closed = db.closeDrawerShift(storeId, closing, activeShift?.operator_name);
-      setZReportData(closed.report);
-      setActiveShift(null);
-      setClosingCash('');
-      await createLocalBackup(storeId).catch(() => undefined);
-      setBackupNotice(`تم إغلاق الدرج للمستخدم ${closed.operator_name} وحفظ التقرير في قسم التقارير`);
-      window.setTimeout(() => setBackupNotice(null), 6000);
+      closed = db.closeDrawerShift(storeId, closing, activeShift?.operator_name);
     } catch (error) {
       setBackupNotice(error instanceof Error ? error.message : 'تعذر إغلاق الدرج');
       window.setTimeout(() => setBackupNotice(null), 5000);
+      return;
     }
+
+    setZReportData(closed.report);
+    setActiveShift(null);
+    setClosingCash('');
+    try {
+      await db.flushPendingWrites();
+    } catch (error) {
+      setBackupNotice(`أُغلق الدرج في الجلسة الحالية، لكن تعذر تأكيد حفظه في SQLite؛ لا تغلق التطبيق (${error instanceof Error ? error.message : 'خطأ تخزين'}).`);
+      return;
+    }
+    try {
+      const backupMessage = await createLocalBackup(storeId);
+      setBackupNotice(`تم إغلاق الدرج للمستخدم ${closed.operator_name} وحفظ التقرير. ${backupMessage}`);
+    } catch (error) {
+      setBackupNotice(`تم إغلاق الدرج وحفظ التقرير، لكن فشل إنشاء النسخة الاحتياطية: ${error instanceof Error ? error.message : 'خطأ غير معروف'}`);
+    }
+    window.setTimeout(() => setBackupNotice(null), 7000);
   };
 
   return (
@@ -240,12 +238,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       <div className="bg-[#0B3D2E] text-white px-3 py-2.5 flex flex-col gap-2 shadow-md">
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-9 h-9 rounded-full overflow-hidden bg-[#080D22] border border-[#C9A961]/60 shrink-0 shadow-sm">
-              <img
-                src="/assets/aistudio/bagalati-pro-logo_d67f6f1e.jpg"
-                alt="بروفايل التطبيق"
-                className="w-full h-full object-cover scale-[1.14]"
-              />
+            <div className="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center text-[#C9A961] font-bold shrink-0">
+              🏪
             </div>
             <div className="min-w-0">
               <h2 className="font-bold text-sm leading-tight truncate">{storeName}</h2>
@@ -307,6 +301,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <span className="font-normal">
               {suspensionReason || restriction.message || 'تصفح التقارير والنسخ الاحتياطي وإدارة العملاء والديون فقط متاحة حالياً.'}
             </span>
+            <a
+              href={`https://wa.me/${OWNER_SUPPORT_WHATSAPP_DIGITS}?text=${encodeURIComponent(`أريد متابعة استخدام متجري ${storeName} في بقالتي برو`)}`}
+              className="mt-1 inline-flex rounded-lg bg-white/15 px-2.5 py-1.5 font-bold underline underline-offset-2"
+              aria-label="التواصل مع مالك التطبيق عبر واتساب لتجديد الاشتراك"
+            >
+              تواصل مع مالك التطبيق عبر واتساب
+            </a>
           </div>
         </div>
       )}
@@ -328,25 +329,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         </div>
       )}
 
-      {/* 1-Year Inactivity Deletion Warning Alert */}
-      {hasDeletionWarning && (
-        <div role="alert" className="mx-4 mt-2.5 rounded-xl border-2 border-red-500 bg-red-50 dark:bg-red-950/60 px-3 py-2.5 flex items-center justify-between gap-2 text-xs text-red-900 dark:text-red-100">
-          <div className="flex items-center gap-2 min-w-0">
-            <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
-            <span className="font-bold leading-snug">
-              تنبيه: قد تُحذف بيانات حسابك لعدم الاستخدام سنة — جدّد اشتراكك الآن للحفاظ عليها
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('settings', { section: 'subscription' })}
-            className="shrink-0 rounded-lg bg-[#0B3D2E] text-white px-2.5 py-1.5 text-[11px] font-bold hover:bg-[#06231A]"
-          >
-            تجديد الاشتراك
-          </button>
-        </div>
-      )}
-
       {/* Unread Owner Notification Pill */}
       {unreadNotificationsCount > 0 && (
         <button
@@ -363,7 +345,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto p-4 pb-6 space-y-3.5">
+      <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
         <div className="grid grid-cols-2 gap-3">
           <div className={`rounded-2xl p-3.5 border flex flex-col justify-between transition-colors duration-300 ${theme.cardBg}`}>
             <div className="flex items-center justify-between">
@@ -561,7 +543,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       {/* Calculator Modal */}
       {isCalcOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs max-h-[90vh] overflow-y-auto p-4 shadow-2xl border-2 border-[#C9A961] space-y-3`}>
+          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-4 shadow-2xl border-2 border-[#C9A961] space-y-3`}>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Calculator className="w-5 h-5 text-[#C9A961]" />
@@ -624,7 +606,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
       {isOpenShiftModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80">
-          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-sm max-h-[90vh] overflow-y-auto p-5 border-2 border-[#C9A961] space-y-3 text-gray-900">
+          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-sm p-5 border-2 border-[#C9A961] space-y-3 text-gray-900">
             <h3 className="font-bold text-sm text-[#0B3D2E]">فتح الدرج وبدء وردية عمل</h3>
             <div>
               <label className="block text-xs font-bold mb-1 text-gray-700">اسم المستخدم / الكاشير:</label>
@@ -635,7 +617,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               <input type="number" min="0" value={openingCash} onChange={(e) => setOpeningCash(e.target.value)} placeholder="مثال: 5000" className="w-full rounded-xl border border-gray-300 p-2.5 text-sm font-mono" required />
             </div>
             <div className="flex gap-2">
-              <button onClick={confirmOpenDrawer} className="flex-1 bg-[#0B3D2E] text-white py-2.5 rounded-xl text-xs font-bold">
+              <button onClick={confirmOpenDrawer} disabled={isRestricted} className="flex-1 bg-[#0B3D2E] text-white py-2.5 rounded-xl text-xs font-bold">
                 فتح الدرج وبدء الوردية
               </button>
               <button onClick={() => setIsOpenShiftModal(false)} className="px-4 border border-gray-300 rounded-xl text-xs">
@@ -649,7 +631,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       {/* Daily Shift Closing / Z-Report Modal */}
       {isZReportOpen && zReportData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs">
-          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-sm max-h-[90vh] overflow-y-auto p-5 shadow-2xl border-2 border-[#C9A961] space-y-3 text-gray-900">
+          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-sm p-5 shadow-2xl border-2 border-[#C9A961] space-y-3 text-gray-900">
             <div className="flex items-center justify-between border-b border-gray-200 pb-2">
               <div className="flex items-center gap-2">
                 <FileSpreadsheet className="w-5 h-5 text-[#0B3D2E]" />
@@ -821,6 +803,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     </div>
                     <button
                       onClick={() => {
+                        if (isRestricted) return;
                         db.restoreSale(storeId, sale.id);
                         setIsArchiveOpen(false);
                         loadData();
@@ -845,6 +828,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     </div>
                     <button
                       onClick={() => {
+                        if (isRestricted) return;
                         db.restoreCustomer(storeId, customer.id);
                         loadData();
                       }}
@@ -866,6 +850,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     </div>
                     <button
                       onClick={() => {
+                        if (isRestricted) return;
                         db.restoreProduct(storeId, product.id);
                         loadData();
                       }}
@@ -881,6 +866,50 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {showBottomNavigation && (
+      <div className="bg-white border-t border-gray-200 px-2 py-1.5 flex items-center justify-around shadow-lg">
+        <button onClick={() => onNavigate('dashboard')} className="flex flex-col items-center p-1 text-[#0B3D2E]">
+          <div className="w-5 h-5 flex items-center justify-center">
+            <TrendingUp className="w-4 h-4" />
+          </div>
+          <span className="text-[10px] font-bold mt-0.5">الرئيسية</span>
+        </button>
+
+        <button onClick={() => onNavigate('pos')} className="flex flex-col items-center p-1 text-gray-500 hover:text-[#0B3D2E]">
+          <div className="w-5 h-5 flex items-center justify-center">
+            <ShoppingCart className="w-4 h-4" />
+          </div>
+          <span className="text-[10px] font-medium mt-0.5">البيع POS</span>
+        </button>
+
+        <button onClick={() => onNavigate('inventory')} className="flex flex-col items-center p-1 text-gray-500 hover:text-[#0B3D2E]">
+          <div className="w-5 h-5 flex items-center justify-center">
+            <Package className="w-4 h-4" />
+          </div>
+          <span className="text-[10px] font-medium mt-0.5">المخزون</span>
+        </button>
+
+        <button onClick={() => onNavigate('customers')} className="flex flex-col items-center p-1 text-gray-500 hover:text-[#0B3D2E]">
+          <div className="w-5 h-5 flex items-center justify-center">
+            <Users className="w-4 h-4" />
+          </div>
+          <span className="text-[10px] font-medium mt-0.5">العملاء</span>
+        </button>
+
+        <button onClick={() => onNavigate('settings')} className="relative flex flex-col items-center p-1 text-gray-500 hover:text-[#0B3D2E]">
+          <div className="w-5 h-5 flex items-center justify-center relative">
+            <Settings className="w-4 h-4" />
+            {unreadNotificationsCount > 0 && (
+              <span className="absolute -top-1 -left-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-red-600 text-white text-[9px] font-bold flex items-center justify-center leading-none">
+                {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
+              </span>
+            )}
+          </div>
+          <span className="text-[10px] font-medium mt-0.5">الإعدادات</span>
+        </button>
+      </div>
       )}
     </div>
   );

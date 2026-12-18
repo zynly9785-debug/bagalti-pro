@@ -18,6 +18,7 @@ import { db } from '../../../db/sqlite-simulation.ts';
 import type {
   Customer,
   DrawerCloseReportSnapshot,
+  Expense,
   Product,
   ReturnItem,
   Sale,
@@ -32,9 +33,7 @@ import {
 
 interface ReportsScreenProps {
   storeId: number;
-  isActive?: boolean;
   onNavigate: (screen: string, params?: Record<string, unknown>) => void;
-  onBack?: () => void;
 }
 
 interface ProductSales {
@@ -52,12 +51,7 @@ const todayString = () => {
 
 const asDate = (value: string, end = false) => `${value}${end ? ' 23:59:59' : ' 00:00:00'}`;
 
-export const ReportsScreen: React.FC<ReportsScreenProps> = ({
-  storeId,
-  isActive = true,
-  onNavigate,
-  onBack,
-}) => {
+export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigate }) => {
   const restriction = db.getStoreRestriction(storeId);
   const isRestricted = restriction.restricted;
 
@@ -69,6 +63,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [salesItems, setSalesItems] = useState<SaleItem[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
   const [drawerReports, setDrawerReports] = useState<DrawerCloseReportSnapshot[]>([]);
   const [selectedDrawerReport, setSelectedDrawerReport] = useState<DrawerCloseReportSnapshot | null>(null);
   const [toast, setToast] = useState('');
@@ -89,7 +84,9 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
       setReturns(selectedReturns);
       setProducts(db.getProducts(storeId));
       setCustomers(db.getCustomers(storeId));
-      setSalesItems(selectedSales.flatMap((sale) => db.getSaleItems(sale.id)));
+      const relevantSaleIds = new Set([...selectedSales.map((sale) => sale.id), ...selectedReturns.map((item) => item.sale_id).filter((id): id is number => id !== null)]);
+      setSalesItems([...relevantSaleIds].flatMap((saleId) => db.getSaleItems(saleId)));
+      setExpenses(db.getExpenses(storeId).filter((expense) => expense.date >= fromDate && expense.date <= toDate));
       const closeReports = db.getDrawerCloseReports(storeId);
       setDrawerReports(closeReports);
       if (closeReports.length > 0 && !selectedDrawerReport) {
@@ -102,25 +99,32 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
   }, [storeId, fromDate, toDate, notify, selectedDrawerReport]);
 
   useEffect(() => {
-    if (isActive) {
-      loadReport();
-    }
-  }, [loadReport, isActive]);
+    loadReport();
+  }, [loadReport]);
 
   const totals = useMemo(() => {
     const salesAmount = sales.reduce((sum, sale) => sum + sale.total_amount, 0);
     const returnsAmount = returns.reduce((sum, item) => sum + item.amount, 0);
     const productCosts = new Map(products.map((product) => [product.id, product.cost_price]));
-    const estimatedProfit = salesItems.reduce(
-      (sum, item) => sum + (item.price - (productCosts.get(item.product_id) ?? 0)) * item.qty,
+    const salesCost = salesItems.filter((item) => sales.some((sale) => sale.id === item.sale_id)).reduce(
+      (sum, item) => sum + (item.cost_price_at_sale ?? productCosts.get(item.product_id) ?? 0) * item.qty,
       0,
     );
-    return { salesAmount, returnsAmount, net: salesAmount - returnsAmount, estimatedProfit, count: sales.length };
-  }, [sales, returns, products, salesItems]);
+    const returnedCost = returns.reduce((sum, returned) => {
+      if (returned.type !== 'invoice' || returned.sale_id === null) return sum;
+      const lines = salesItems.filter((item) => item.sale_id === returned.sale_id && item.product_id === returned.product_id);
+      const qty = lines.reduce((n, item) => n + item.qty, 0);
+      const cost = lines.reduce((n, item) => n + (item.cost_price_at_sale ?? productCosts.get(item.product_id) ?? 0) * item.qty, 0);
+      return qty > 0 ? sum + cost * Math.min(returned.qty, qty) / qty : sum;
+    }, 0);
+    const expensesAmount = expenses.reduce((sum, expense) => sum + expense.amount, 0);
+    const estimatedProfit = salesAmount - returnsAmount - salesCost + returnedCost - expensesAmount;
+    return { salesAmount, returnsAmount, net: salesAmount - returnsAmount, salesCost, returnedCost, expensesAmount, estimatedProfit, count: sales.length };
+  }, [sales, returns, products, salesItems, expenses]);
 
   const bestSellers = useMemo(() => {
     const map = new Map<number, ProductSales>();
-    salesItems.forEach((item) => {
+    salesItems.filter((item) => sales.some((sale) => sale.id === item.sale_id)).forEach((item) => {
       const current = map.get(item.product_id) ?? {
         id: item.product_id,
         name: item.product_name || products.find((product) => product.id === item.product_id)?.name || `صنف #${item.product_id}`,
@@ -132,7 +136,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
       map.set(item.product_id, current);
     });
     return [...map.values()].sort((a, b) => b.qty - a.qty).slice(0, 7);
-  }, [salesItems, products]);
+  }, [salesItems, products, sales]);
 
   const lowStock = useMemo(
     () => products.filter((product) => product.quantity <= product.min_stock).sort((a, b) => a.quantity - b.quantity),
@@ -153,6 +157,8 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
       `إجمالي المبيعات: ${formatCurrency(totals.salesAmount)}`,
       `إجمالي المرتجعات: ${formatCurrency(totals.returnsAmount)}`,
       `صافي المبيعات: ${formatCurrency(totals.net)}`,
+      `تكلفة البضاعة المباعة (تقديري): ${formatCurrency(totals.salesCost - totals.returnedCost)}`,
+      `المصروفات: ${formatCurrency(totals.expensesAmount)}`,
       `الربح التقديري: ${formatCurrency(totals.estimatedProfit)}`,
       '',
       'أكثر المنتجات مبيعاً:',
@@ -172,10 +178,6 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
   }, [fromDate, toDate, totals, bestSellers, lowStock, debtors, debtTotal]);
 
   const handleCopy = async (textToCopy = reportText) => {
-    if (isRestricted) {
-      notify('الحساب مقيد — النسخ والمشاركة معطلان حالياً');
-      return;
-    }
     setIsWorking(true);
     try {
       const ok = await copyTextOffline(textToCopy);
@@ -186,10 +188,6 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
   };
 
   const handleShare = async (textToShare = reportText, title = 'تقرير المتجر') => {
-    if (isRestricted) {
-      notify('الحساب مقيد — النسخ والمشاركة معطلان حالياً');
-      return;
-    }
     setIsWorking(true);
     try {
       const outcome = await shareTextEverywhere(title, textToShare);
@@ -210,7 +208,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
     <div dir="rtl" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#f7f6f1] text-gray-900">
       <header className="flex items-center justify-between border-b border-[#C9A961]/30 bg-[#0B3D2E] px-3 py-3 text-white shadow-md">
         <div className="flex items-center gap-2">
-          <button type="button" onClick={() => (onBack ? onBack() : onNavigate('dashboard'))} aria-label="عودة" className="rounded-full p-1 hover:bg-white/10">
+          <button onClick={() => onNavigate('dashboard')} aria-label="عودة" className="rounded-full p-1 hover:bg-white/10">
             <ArrowRight className="h-5 w-5" />
           </button>
           <div>
@@ -226,7 +224,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
       {isRestricted && (
         <div className="bg-amber-800 text-white px-3 py-2 text-[11px] font-bold flex items-center gap-1.5">
           <Lock className="w-3.5 h-3.5 shrink-0" />
-          <span>الحساب مقيد حالياً — يمكنك تصفح التقارير فقط مع تعطيل النسخ والمشاركة.</span>
+          <span>الحساب مقيد حالياً — يمكنك تصفح التقارير ومشاركة البيانات التاريخية.</span>
         </div>
       )}
 
@@ -346,7 +344,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
           <div className="grid grid-cols-2 gap-2 pt-1">
             <button
               onClick={() => void handleCopy()}
-              disabled={isWorking || isRestricted}
+              disabled={isWorking}
               className="flex items-center justify-center gap-2 rounded-xl border border-[#0B3D2E] bg-white px-3 py-2.5 text-xs font-bold text-[#0B3D2E] disabled:opacity-40"
             >
               <Clipboard className="h-4 w-4" />
@@ -354,7 +352,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
             </button>
             <button
               onClick={() => void handleShare()}
-              disabled={isWorking || isRestricted}
+              disabled={isWorking}
               className="flex items-center justify-center gap-2 rounded-xl bg-[#0B3D2E] px-3 py-2.5 text-xs font-bold text-white shadow-sm disabled:opacity-40"
             >
               <Share2 className="h-4 w-4" />
@@ -363,7 +361,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
           </div>
           <p className="text-center text-[10px] leading-relaxed text-gray-500">
             <CalendarDays className="ml-1 inline h-3 w-3" />
-            الربح تقديري وفق تكلفة الأصناف المسجلة حالياً، ولا يشمل المصروفات أو أثر المرتجعات على تكلفة البضاعة.
+            الربح تقديري؛ يعتمد سجلات التكلفة التاريخية المتاحة، ويخصم مصروفات الفترة والمرتجعات. السجلات القديمة التي لا تتضمن تكلفة وقت البيع تستخدم التكلفة الحالية.
           </p>
         </main>
       ) : (
@@ -413,7 +411,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
                     </div>
                     <button
                       type="button"
-                      disabled={isRestricted || isWorking}
+                      disabled={isWorking}
                       onClick={() => void handleShare(selectedDrawerReport.report_text, `تقرير إغلاق وردية #${selectedDrawerReport.shift_id}`)}
                       className="rounded-xl bg-[#0B3D2E] text-white px-3 py-1.5 text-xs font-bold flex items-center gap-1 disabled:opacity-40"
                     >

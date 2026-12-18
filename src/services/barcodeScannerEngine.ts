@@ -5,7 +5,8 @@
 
 import { BrowserMultiFormatReader, type IScannerControls } from '@zxing/browser';
 import { BarcodeFormat, DecodeHintType } from '@zxing/library';
-import { normalizeBarcode } from '../utils/appRules.ts';
+import { Camera } from '@capacitor/camera';
+import { Capacitor } from '@capacitor/core';
 
 export const SUPPORTED_BARCODE_FORMATS = [
   BarcodeFormat.EAN_13,
@@ -14,10 +15,7 @@ export const SUPPORTED_BARCODE_FORMATS = [
   BarcodeFormat.UPC_E,
   BarcodeFormat.CODE_128,
   BarcodeFormat.CODE_39,
-  BarcodeFormat.ITF,
-  BarcodeFormat.CODABAR,
   BarcodeFormat.QR_CODE,
-  BarcodeFormat.DATA_MATRIX,
 ];
 
 const NATIVE_DETECTOR_FORMATS = [
@@ -27,10 +25,7 @@ const NATIVE_DETECTOR_FORMATS = [
   'upc_e',
   'code_128',
   'code_39',
-  'itf',
-  'codabar',
   'qr_code',
-  'data_matrix',
 ];
 
 export interface BarcodeScannerSession {
@@ -124,16 +119,38 @@ export function createConfiguredReader(scanIntervalMs = 190): BrowserMultiFormat
   });
 }
 
+type NativeCameraPermission = 'granted' | 'prompt' | 'denied' | 'permanently-denied';
+
+async function ensureNativeCameraPermission(): Promise<NativeCameraPermission> {
+  if (!Capacitor.isNativePlatform()) return 'granted';
+  try {
+    const status = await Camera.checkPermissions();
+    if (status?.camera === 'granted') return 'granted';
+    const req = await Camera.requestPermissions({ permissions: ['camera'] });
+    if (req?.camera === 'granted') return 'granted';
+    return req?.camera === 'denied' ? 'permanently-denied' : 'denied';
+  } catch {
+    return 'denied';
+  }
+}
+
+function permissionMessage(permission: NativeCameraPermission): string {
+  if (permission === 'permanently-denied') {
+    return 'إذن الكاميرا مرفوض أو لم يعد النظام يعرض نافذة الإذن. افتح إعدادات Android > التطبيقات > Bagalati Pro > الأذونات واسمح بالكاميرا، ثم أعد المحاولة.';
+  }
+  return 'لم يُمنح إذن الكاميرا. اضغط تشغيل الكاميرا ووافق على نافذة الإذن للمتابعة.';
+}
+
 function mapCameraErrorToArabic(error: unknown): string {
   const msg = error instanceof Error ? `${error.name} ${error.message}` : String(error || '');
   if (/NotAllowed|Permission|denied/i.test(msg)) {
-    return 'إذن الكاميرا مرفوض. اسمح للتطبيق بالوصول إلى الكاميرا من إعدادات الهاتف ثم أعد المحاولة.';
+    return 'تعذر الوصول إلى الكاميرا. تأكد من منح صلاحية الكاميرا للتطبيق من إعدادات الهاتف ثم أعد المحاولة.';
   }
   if (/NotFound|Requested device not found|no camera|DevicesNotFound/i.test(msg)) {
     return 'لم يتم العثور على كاميرا متصلة في هذا الجهاز. يمكنك إدخال الباركود يدوياً أو عبر ماسح خارجي.';
   }
   if (/NotReadable|TrackStartError|in use/i.test(msg)) {
-    return 'الكاميرا مستخدمة حالياً في تطبيق آخر أو نافذة أخرى. أغلقها ثم أعد المحاولة.';
+    return 'الكاميرا مستخدمة حالياً في تطبيق آخر. أغلق التطبيق الآخر ثم أعد المحاولة.';
   }
   return 'تعذر تشغيل الكاميرا. تحقق من الأذونات أو أدخل الباركود يدوياً.';
 }
@@ -162,98 +179,32 @@ async function applyOptimalTrackConstraints(videoElement: HTMLVideoElement): Pro
   }
 }
 
-type NativeBarcodeDetector = {
-  detect: (source: ImageBitmapSource) => Promise<Array<{ rawValue?: string }>>;
-};
-
-async function tryCreateNativeDetector(): Promise<NativeBarcodeDetector | null> {
+function tryCreateNativeDetector(): { detect: (source: ImageBitmapSource) => Promise<Array<{ rawValue?: string }>> } | null {
   try {
-    const Ctor = (
-      window as unknown as {
-        BarcodeDetector?: (new (opts?: { formats?: string[] }) => NativeBarcodeDetector) & {
-          getSupportedFormats?: () => Promise<string[]>;
-        };
-      }
-    ).BarcodeDetector;
+    const Ctor = (window as unknown as { BarcodeDetector?: new (opts?: { formats?: string[] }) => { detect: (s: ImageBitmapSource) => Promise<Array<{ rawValue?: string }>> } }).BarcodeDetector;
     if (!Ctor) return null;
-    let formats = NATIVE_DETECTOR_FORMATS;
-    if (typeof Ctor.getSupportedFormats === 'function') {
-      const supported = await Ctor.getSupportedFormats();
-      const filtered = NATIVE_DETECTOR_FORMATS.filter((f) => supported.includes(f));
-      if (filtered.length === 0) return null;
-      formats = filtered;
-    }
-    return new Ctor({ formats });
+    return new Ctor({ formats: NATIVE_DETECTOR_FORMATS });
   } catch {
     return null;
   }
 }
 
-function applyLuminanceContrast(ctx: CanvasRenderingContext2D, width: number, height: number): void {
-  try {
-    const imageData = ctx.getImageData(0, 0, width, height);
-    const data = imageData.data;
-    const factor = 1.45;
-    for (let i = 0; i < data.length; i += 4) {
-      const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-      const boosted = Math.max(0, Math.min(255, (luma - 128) * factor + 128));
-      data[i] = boosted;
-      data[i + 1] = boosted;
-      data[i + 2] = boosted;
-    }
-    ctx.putImageData(imageData, 0, 0);
-  } catch {
-    // Fallback gracefully if canvas pixels are tainted or memory constrained
-  }
-}
-
-function enhanceVideoFrameToCanvas(
-  video: HTMLVideoElement,
-  canvas: HTMLCanvasElement,
-  passIndex: number,
-): boolean {
+function enhanceVideoFrameToCanvas(video: HTMLVideoElement, canvas: HTMLCanvasElement): boolean {
   const vw = video.videoWidth;
   const vh = video.videoHeight;
-  if (!vw || !vh || video.readyState < 2) return false;
-
-  const fullFrame = passIndex % 3 === 1;
-  const applyContrast = passIndex % 3 === 2;
-
-  const sw = fullFrame ? vw : Math.max(160, Math.floor(vw * 0.86));
-  const sh = fullFrame ? vh : Math.max(120, Math.floor(vh * 0.62));
-  const sx = fullFrame ? 0 : Math.floor((vw - sw) / 2);
-  const sy = fullFrame ? 0 : Math.floor((vh - sh) / 2);
-
-  const scale = Math.min(1, 960 / Math.max(sw, sh));
-  const dw = Math.max(120, Math.round(sw * scale));
-  const dh = Math.max(90, Math.round(sh * scale));
-
-  canvas.width = dw;
-  canvas.height = dh;
+  if (!vw || !vh) return false;
+  const sw = Math.max(160, Math.floor(vw * 0.84));
+  const sh = Math.max(120, Math.floor(vh * 0.58));
+  const sx = Math.floor((vw - sw) / 2);
+  const sy = Math.floor((vh - sh) / 2);
+  canvas.width = sw;
+  canvas.height = sh;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return false;
-  ctx.drawImage(video, sx, sy, sw, sh, 0, 0, dw, dh);
-  if (applyContrast) {
-    applyLuminanceContrast(ctx, dw, dh);
-  }
+  ctx.filter = 'contrast(1.45) grayscale(1) brightness(1.06)';
+  ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+  ctx.filter = 'none';
   return true;
-}
-
-function safeStopControls(controls: IScannerControls | null): void {
-  if (!controls) return;
-  try {
-    const maybePromise = controls.stop() as unknown;
-    if (maybePromise && typeof (maybePromise as Promise<unknown>).catch === 'function') {
-      void (maybePromise as Promise<unknown>).catch(() => undefined);
-    }
-  } catch {
-    // ignore synchronous stop error
-  }
-}
-
-function isConstraintRejection(error: unknown): boolean {
-  const msg = error instanceof Error ? `${error.name} ${error.message}` : String(error || '');
-  return /OverconstrainedError|ConstraintNotSatisfied|NotFoundError/i.test(msg);
 }
 
 export async function startUnifiedBarcodeScanner(
@@ -274,16 +225,24 @@ export async function startUnifiedBarcodeScanner(
     throw new Error(errMsg);
   }
 
+  const permission = await ensureNativeCameraPermission();
+  if (permission !== 'granted') {
+    const permMsg = permissionMessage(permission);
+    onCameraError?.(permMsg);
+    throw new Error(permMsg);
+  }
+
   let stopped = false;
   let controls: IScannerControls | null = null;
   let enhanceTimer: number | null = null;
   let nativeTimer: number | null = null;
-  let passCounter = 0;
   const offscreenCanvas = document.createElement('canvas');
   const reader = createConfiguredReader(scanIntervalMs);
-  const enhanceReader = createConfiguredReader(scanIntervalMs);
+  const nativeDetector = tryCreateNativeDetector();
 
-  const cleanupResources = () => {
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
     if (enhanceTimer !== null) {
       window.clearInterval(enhanceTimer);
       enhanceTimer = null;
@@ -292,7 +251,11 @@ export async function startUnifiedBarcodeScanner(
       window.clearInterval(nativeTimer);
       nativeTimer = null;
     }
-    safeStopControls(controls);
+    try {
+      controls?.stop();
+    } catch {
+      // ignore
+    }
     controls = null;
     const stream = videoElement.srcObject as MediaStream | null;
     if (stream) {
@@ -307,13 +270,8 @@ export async function startUnifiedBarcodeScanner(
     videoElement.srcObject = null;
   };
 
-  const stop = () => {
-    stopped = true;
-    cleanupResources();
-  };
-
   const emitCode = (raw: string) => {
-    const clean = normalizeBarcode(raw);
+    const clean = raw.trim();
     if (!clean || stopped) return;
     if (!continuous) {
       stop();
@@ -321,68 +279,36 @@ export async function startUnifiedBarcodeScanner(
     onDetected(clean);
   };
 
-  const constraintFallbacks: MediaStreamConstraints[] = [
-    {
-      audio: false,
-      video: {
-        facingMode: { ideal: 'environment' },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-      },
-    },
-    {
-      audio: false,
-      video: { facingMode: 'environment' },
-    },
-    {
-      audio: false,
-      video: true,
-    },
-  ];
-
-  const startDecodeWithFallback = async (): Promise<IScannerControls> => {
-    let lastError: unknown;
-    for (let i = 0; i < constraintFallbacks.length; i += 1) {
-      if (stopped) {
-        throw new Error('Scanner stopped before camera started');
-      }
-      try {
-        return await reader.decodeFromConstraints(
-          constraintFallbacks[i],
-          videoElement,
-          (result, scanError) => {
-            if (stopped) return;
-            if (result) {
-              emitCode(result.getText());
-              return;
-            }
-            if (
-              scanError &&
-              !['NotFoundException', 'ChecksumException', 'FormatException'].includes(scanError.name)
-            ) {
-              if (/permission|camera|device|media|constraint/i.test(`${scanError.name} ${scanError.message}`)) {
-                onCameraError?.(mapCameraErrorToArabic(scanError));
-              }
-            }
-          },
-        );
-      } catch (err) {
-        lastError = err;
-        cleanupResources();
-        if (!isConstraintRejection(err) || i === constraintFallbacks.length - 1) {
-          throw err;
-        }
-      }
-    }
-    throw lastError;
-  };
-
   try {
-    const nativeDetectorPromise = tryCreateNativeDetector();
-    controls = await startDecodeWithFallback();
+    controls = await reader.decodeFromConstraints(
+      {
+        audio: false,
+        video: {
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+      },
+      videoElement,
+      (result, scanError) => {
+        if (stopped) return;
+        if (result) {
+          emitCode(result.getText());
+          return;
+        }
+        if (
+          scanError &&
+          !['NotFoundException', 'ChecksumException', 'FormatException'].includes(scanError.name)
+        ) {
+          if (/permission|camera|device|media|constraint/i.test(`${scanError.name} ${scanError.message}`)) {
+            onCameraError?.(mapCameraErrorToArabic(scanError));
+          }
+        }
+      },
+    );
 
     if (stopped) {
-      cleanupResources();
+      stop();
       return {
         stop,
         toggleTorch: async () => false,
@@ -391,64 +317,33 @@ export async function startUnifiedBarcodeScanner(
     }
 
     await applyOptimalTrackConstraints(videoElement);
-    if (stopped) {
-      cleanupResources();
-      return {
-        stop,
-        toggleTorch: async () => false,
-        isTorchSupported: () => false,
-      };
-    }
-
     onReady?.();
 
-    const nativeDetector = await nativeDetectorPromise;
-    if (stopped) {
-      cleanupResources();
-      return {
-        stop,
-        toggleTorch: async () => false,
-        isTorchSupported: () => false,
-      };
-    }
-
-    // Native hardware-accelerated dual scan path if supported by device WebView/Chromium
     if (nativeDetector) {
       nativeTimer = window.setInterval(() => {
-        if (stopped || videoElement.readyState < 2 || !videoElement.videoWidth || !videoElement.videoHeight) return;
+        if (stopped || videoElement.readyState < 2) return;
         void nativeDetector
           .detect(videoElement)
           .then((codes) => {
-            if (stopped) return;
-            const first = codes.find((c) => typeof c.rawValue === 'string' && normalizeBarcode(c.rawValue).length > 0);
+            const first = codes.find((c) => typeof c.rawValue === 'string' && c.rawValue.trim().length > 0);
             if (first?.rawValue) emitCode(first.rawValue);
           })
           .catch(() => undefined);
       }, 240);
     }
 
-    // Alternating ROI & full-frame contrast retry via dedicated enhanceReader (never contends with primary reader)
     enhanceTimer = window.setInterval(() => {
       if (stopped || videoElement.readyState < 2) return;
       try {
-        const currentPass = passCounter++;
-        if (!enhanceVideoFrameToCanvas(videoElement, offscreenCanvas, currentPass)) return;
-        const result = enhanceReader.decodeFromCanvas(offscreenCanvas);
+        if (!enhanceVideoFrameToCanvas(videoElement, offscreenCanvas)) return;
+        const result = reader.decodeFromCanvas(offscreenCanvas);
         if (result) emitCode(result.getText());
       } catch {
         // Expected on frames without readable code
       }
-    }, 420);
+    }, 480);
   } catch (error) {
-    const wasStopped = stopped;
-    cleanupResources();
-    if (wasStopped) {
-      return {
-        stop,
-        toggleTorch: async () => false,
-        isTorchSupported: () => false,
-      };
-    }
+    stop();
     const arabicError = mapCameraErrorToArabic(error);
     onCameraError?.(arabicError);
     throw new Error(arabicError);
@@ -456,14 +351,7 @@ export async function startUnifiedBarcodeScanner(
 
   return {
     stop,
-    isTorchSupported: () => {
-      if (!controls?.switchTorch) return false;
-      const stream = videoElement.srcObject as MediaStream | null;
-      const track = stream?.getVideoTracks()?.[0];
-      if (!track || typeof track.getCapabilities !== 'function') return Boolean(controls.switchTorch);
-      const caps = track.getCapabilities() as { torch?: boolean };
-      return caps.torch !== false;
-    },
+    isTorchSupported: () => Boolean(controls?.switchTorch),
     toggleTorch: async (enabled: boolean) => {
       if (!controls?.switchTorch) return false;
       try {
@@ -482,10 +370,10 @@ export async function decodeBarcodeFromImageFile(file: File): Promise<string> {
   try {
     try {
       const result = await reader.decodeFromImageUrl(imageUrl);
-      const val = normalizeBarcode(result.getText());
+      const val = result.getText().trim();
       if (val) return val;
     } catch {
-      // Retry via canvas
+      // Retry via contrast-enhanced canvas
     }
 
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -500,21 +388,12 @@ export async function decodeBarcodeFromImageFile(file: File): Promise<string> {
     const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
     canvas.width = Math.max(100, Math.round(img.width * scale));
     canvas.height = Math.max(100, Math.round(img.height * scale));
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('تعذر معالجة الصورة');
+    ctx.filter = 'contrast(1.5) grayscale(1)';
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-    try {
-      const plainResult = reader.decodeFromCanvas(canvas);
-      const plainText = normalizeBarcode(plainResult.getText());
-      if (plainText) return plainText;
-    } catch {
-      // Retry with software contrast boost
-    }
-
-    applyLuminanceContrast(ctx, canvas.width, canvas.height);
     const enhancedResult = reader.decodeFromCanvas(canvas);
-    const text = normalizeBarcode(enhancedResult.getText());
+    const text = enhancedResult.getText().trim();
     if (!text) throw new Error('لم يُعثر على باركود واضح في الصورة؛ قرّب الرمز وتجنب الوهج.');
     return text;
   } catch (error) {

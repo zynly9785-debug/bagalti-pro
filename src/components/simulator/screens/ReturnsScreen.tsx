@@ -13,17 +13,13 @@ import { useTheme } from '../../../context/ThemeContext.tsx';
 interface ReturnsScreenProps {
   storeId: number;
   initialCustomerId?: number;
-  isActive?: boolean;
   onNavigate: (screen: string, params?: Record<string, unknown>) => void;
-  onBack?: () => void;
 }
 
 export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
   storeId,
   initialCustomerId,
-  isActive = true,
   onNavigate,
-  onBack,
 }) => {
   const { theme, isDarkMode } = useTheme();
   const restriction = db.getStoreRestriction(storeId);
@@ -51,16 +47,8 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
   const [creditAmount, setCreditAmount] = useState('');
 
   useEffect(() => {
-    if (isActive) {
-      loadData();
-    }
-  }, [storeId, isActive]);
-
-  useEffect(() => {
-    if (initialCustomerId) {
-      setCreditCustomerId(initialCustomerId);
-    }
-  }, [initialCustomerId]);
+    loadData();
+  }, [storeId]);
 
   const loadData = () => {
     setReturnsList(db.getReturns(storeId));
@@ -100,10 +88,13 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
   };
 
   const selectedInvoiceLine = invoiceItems.find((it) => it.product_id === Number(selectedProductId));
+  const soldQtyForLine = selectedProductId
+    ? invoiceItems.filter((item) => item.product_id === Number(selectedProductId)).reduce((sum, item) => sum + item.qty, 0)
+    : 0;
   const returnedQtyForLine = selectedSaleId && selectedProductId ? db.getReturns(storeId).filter(r => r.type === 'invoice' && r.sale_id === Number(selectedSaleId) && r.product_id === Number(selectedProductId)).reduce((sum, r) => sum + r.qty, 0) : 0;
-  const availableReturnQty = Math.max(0, (selectedInvoiceLine?.qty || 0) - returnedQtyForLine);
+  const availableReturnQty = Math.max(0, soldQtyForLine - returnedQtyForLine);
 
-  const handleExecuteInvoiceReturn = (e: React.FormEvent) => {
+  const handleExecuteInvoiceReturn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isRestricted || !selectedSaleId || !selectedProductId) return;
 
@@ -113,12 +104,20 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
     const item = invoiceItems.find((it) => it.product_id === Number(selectedProductId));
     const qty = Number(returnQty);
     if (!Number.isFinite(qty) || qty <= 0 || !item || qty > availableReturnQty + 1e-9) { setNotice(`الكمية غير صالحة. المتاح للإرجاع: ${availableReturnQty}`); return; }
-    const itemPrice = item.price;
-    const amount = qty * itemPrice;
+    let savedReturn: ReturnItem;
+    try {
+      savedReturn = db.returnFromInvoice({ store_id: storeId, sale_id: sale.id, customer_id: sale.customer_id, product_id: Number(selectedProductId), qty });
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'تعذر تسجيل المرتجع');
+      return;
+    }
 
-    try { db.returnFromInvoice({ store_id: storeId, sale_id: sale.id, customer_id: sale.customer_id, product_id: Number(selectedProductId), qty, amount }); } catch (err) { setNotice(err instanceof Error ? err.message : 'تعذر تسجيل المرتجع'); return; }
+    let saveWarning = '';
+    try { await db.flushPendingWrites(); } catch (err) {
+      saveWarning = ` تحذير: تعذر تأكيد حفظ العملية في SQLite؛ لا تكررها ولا تغلق التطبيق قبل معالجة المشكلة (${err instanceof Error ? err.message : 'خطأ تخزين'}).`;
+    }
 
-    setNotice(`تم إرجاع الصنف بنجاح وإعادة الكمية للمخزون${sale.customer_id && sale.payment_type === 'آجل' ? ' وخصم القيمة من دين العميل' : ''}!`);
+    setNotice(`تم إرجاع ${qty} وحدة بقيمة ${formatCurrency(savedReturn.amount)}؛ خصم من الدين ${formatCurrency(savedReturn.debt_credit_amount || 0)}، ورد نقدي ${formatCurrency(savedReturn.cash_refund_amount || 0)}.${saveWarning}`);
     setShowFromInvoiceModal(false);
     setSelectedSaleId('');
     setSelectedProductId('');
@@ -127,7 +126,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
     setTimeout(() => setNotice(null), 3500);
   };
 
-  const handleExecuteCreditReturn = (e: React.FormEvent) => {
+  const handleExecuteCreditReturn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isRestricted || !creditCustomerId || !creditAmount) return;
 
@@ -144,7 +143,12 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
       return;
     }
 
-    setNotice(`تم خصم ${amount} ر.ي من دين العميل كمرتجع دائن بنجاح!`);
+    let saveWarning = '';
+    try { await db.flushPendingWrites(); } catch (err) {
+      saveWarning = ` تحذير: تعذر تأكيد حفظ العملية في SQLite؛ لا تكررها ولا تغلق التطبيق قبل معالجة المشكلة (${err instanceof Error ? err.message : 'خطأ تخزين'}).`;
+    }
+
+    setNotice(`تم خصم ${amount} ر.ي من دين العميل كمرتجع دائن بنجاح!${saveWarning}`);
     setShowCreditModal(false);
     setCreditAmount('');
     loadData();
@@ -157,10 +161,8 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
       <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between shadow-md border-b border-[#C9A961]/30">
         <div className="flex items-center gap-2">
           <button
-            type="button"
-            onClick={() => (onBack ? onBack() : onNavigate('dashboard'))}
+            onClick={() => onNavigate('dashboard')}
             className="p-1 hover:bg-white/10 rounded-full"
-            aria-label="رجوع"
           >
             <ArrowRight className="w-5 h-5" />
           </button>
@@ -246,7 +248,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
       {/* Return From Invoice Modal */}
       {showFromInvoiceModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border ${isDarkMode ? 'border-emerald-800' : 'border-[#C9A961]'} space-y-3 max-h-[90vh] overflow-y-auto`}>
+          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border ${isDarkMode ? 'border-emerald-800' : 'border-[#C9A961]'} space-y-3`}>
             <h3 className={`font-bold text-sm ${theme.textPrimary}`}>مرتجع من فاتورة سابقة</h3>
 
             <form onSubmit={handleExecuteInvoiceReturn} className="space-y-3">
@@ -322,13 +324,14 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
       {/* Credit Return Modal */}
       {showCreditModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border ${isDarkMode ? 'border-amber-800' : 'border-amber-400'} space-y-3 max-h-[90vh] overflow-y-auto`}>
+          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border ${isDarkMode ? 'border-amber-800' : 'border-amber-400'} space-y-3`}>
             <h3 className={`font-bold text-sm ${theme.textPrimary}`}>مرتجع دائن (خصم من الدين)</h3>
 
             <form onSubmit={handleExecuteCreditReturn} className="space-y-3">
               <div>
                 <label className={`block text-xs font-bold ${theme.textPrimary} mb-1`}>اختر العميل:</label>
                 <select
+                  disabled={isRestricted}
                   value={creditCustomerId}
                   onChange={(e) => setCreditCustomerId(Number(e.target.value))}
                   className={`w-full ${theme.inputBg} border ${theme.borderColor} ${theme.textPrimary} rounded-xl p-2 text-xs`}
@@ -346,6 +349,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
               <div>
                 <label className={`block text-xs font-bold ${theme.textPrimary} mb-1`}>المبلغ المراد خصمه (ر.ي):</label>
                 <input
+                  disabled={isRestricted}
                   type="number"
                   placeholder="أدخل قيمة المرتجع..."
                   value={creditAmount}
@@ -358,7 +362,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
               <div className="flex gap-2 pt-2">
                 <button
                   type="submit"
-                  disabled={!creditCustomerId || !creditAmount}
+                  disabled={isRestricted || !creditCustomerId || !creditAmount}
                   className="flex-1 bg-amber-700 text-white py-2.5 rounded-xl font-bold text-xs hover:bg-amber-800 disabled:opacity-50 border border-amber-500/40"
                 >
                   تأكيد الخصم من الدين

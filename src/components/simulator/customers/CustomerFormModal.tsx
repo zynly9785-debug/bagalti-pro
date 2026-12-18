@@ -4,9 +4,10 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { UserPlus, X } from 'lucide-react';
+import { BookUser, UserPlus, X } from 'lucide-react';
 import type { Customer } from '../../../types/index.ts';
 import { useTheme } from '../../../context/ThemeContext.tsx';
+import { pickPhoneFromDeviceContacts } from '../../../utils/contactPicker.ts';
 
 interface CustomerFormModalProps {
   isOpen: boolean;
@@ -51,10 +52,14 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const [nextDueAt, setNextDueAt] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
+  const [contactNotice, setContactNotice] = useState('');
+  const [isPickingContact, setIsPickingContact] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
     setError('');
+    setContactNotice('');
+    setIsPickingContact(false);
     if (mode === 'edit' && customer) {
       setName(customer.name || '');
       setPhone(customer.phone || '');
@@ -104,6 +109,28 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     }
   };
 
+  const handlePickContact = async () => {
+    if (isPickingContact) return;
+    setError('');
+    setContactNotice('');
+    setIsPickingContact(true);
+    try {
+      const result = await pickPhoneFromDeviceContacts();
+      if (result.status === 'picked' && result.phone) {
+        setPhone(result.phone);
+        if (!name.trim() && result.name) {
+          setName(result.name);
+        }
+      } else if (result.status === 'unsupported' && result.message) {
+        setContactNotice(result.message);
+      }
+    } catch (err) {
+      setContactNotice(err instanceof Error ? err.message : 'تعذر فتح جهات الاتصال');
+    } finally {
+      setIsPickingContact(false);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
@@ -139,10 +166,11 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
           )}
 
           <div>
-            <label className={`block text-[11px] font-bold mb-1 ${theme.textSecondary}`}>
+            <label htmlFor="customer-form-name" className={`block text-[11px] font-bold mb-1 ${theme.textSecondary}`}>
               اسم العميل <span className="text-red-500">*</span>
             </label>
             <input
+              id="customer-form-name"
               type="text"
               required
               autoFocus={focusField !== 'phone' && focusField !== 'due'}
@@ -154,18 +182,51 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
           </div>
 
           <div>
-            <label className={`block text-[11px] font-bold mb-1 ${theme.textSecondary}`}>
+            <label htmlFor="customer-form-phone" className={`block text-[11px] font-bold mb-1 ${theme.textSecondary}`}>
               رقم الهاتف (اختياري)
             </label>
-            <input
-              type="tel"
-              inputMode="numeric"
-              autoFocus={focusField === 'phone'}
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="77xxxxxxx"
-              className={`w-full ${theme.inputBg} border ${theme.borderColor} rounded-xl px-3 py-2.5 text-xs font-mono focus:outline-none focus:border-[#C9A961]`}
-            />
+            <div className="flex items-stretch gap-2">
+              <input
+                id="customer-form-phone"
+                type="tel"
+                inputMode="numeric"
+                autoFocus={focusField === 'phone'}
+                value={phone}
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  if (contactNotice) setContactNotice('');
+                }}
+                placeholder="77xxxxxxx"
+                className={`flex-1 min-w-0 ${theme.inputBg} border ${theme.borderColor} rounded-xl px-3 py-2.5 text-xs font-mono focus:outline-none focus:border-[#C9A961]`}
+              />
+              <button
+                type="button"
+                onClick={handlePickContact}
+                disabled={isPickingContact}
+                aria-label="إضافة رقم العميل من جهات اتصال الهاتف"
+                title="استيراد من جهات اتصال الهاتف"
+                className={`shrink-0 px-2.5 py-2 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 transition disabled:opacity-60 ${
+                  isDarkMode
+                    ? 'bg-emerald-950/70 hover:bg-emerald-900/70 border-[#C9A961]/50 text-[#C9A961]'
+                    : 'bg-[#0B3D2E]/5 hover:bg-[#0B3D2E]/10 border-[#C9A961]/60 text-[#0B3D2E]'
+                }`}
+              >
+                <BookUser className="w-4 h-4 text-[#C9A961]" />
+                <span>{isPickingContact ? 'جاري الفتح...' : 'جهات الاتصال'}</span>
+              </button>
+            </div>
+            {contactNotice && (
+              <p
+                role="status"
+                className={`mt-1.5 text-[11px] leading-relaxed px-2.5 py-1.5 rounded-lg border ${
+                  isDarkMode
+                    ? 'bg-amber-950/40 border-amber-700/50 text-amber-200'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                {contactNotice}
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">

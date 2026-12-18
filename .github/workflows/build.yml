@@ -1,312 +1,182 @@
-name: Build, Sign & Publish Baqalaty Pro APK (Official Release)
+name: Build Capacitor APK
+
+permissions:
+  contents: read
 
 on:
   push:
-    branches: [ "main" ]
-    tags: [ "v*" ]
-  pull_request:
-    branches: [ "main" ]
+    branches: [main]
   workflow_dispatch:
     inputs:
-      version_name:
-        description: 'Release version name (e.g. 1.0.0, 1.0.1)'
+      build_release:
+        description: Build signed Release APK
         required: false
-        default: '1.0.0'
-      version_code:
-        description: 'Optional integer versionCode override (auto-increments if empty)'
-        required: false
-        default: ''
-
-permissions:
-  contents: write
+        type: boolean
+        default: false
 
 jobs:
-  build_and_release:
+  build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Verify no exposed secrets in source code
-        run: |
-          if grep -rnE "sb_secret_|service_role|eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9" BagaltiPro/app/src src/supabaseClient.ts src/utils src/services src/components; then
-            echo "ERROR: Potential secret token detected in source code!"
-            exit 1
-          fi
-          echo "✅ Source secret scan clean."
-
-      - name: Audit Supabase & Signing Readiness (without exposing values)
+      - name: Verify Supabase publishable key (value hidden)
         env:
-          CHECK_SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.VITE_SUPABASE_URL || 'https://unylexdkocktkzwvawsu.supabase.co' }}
-          CHECK_SUPABASE_ANON: ${{ secrets.SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
-          CHECK_SUPABASE_UPLOAD_KEY: ${{ secrets.SUPABASE_SECRET_KEY || secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          CHECK_KS_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 }}
-          CHECK_KS_PASS: ${{ secrets.RELEASE_KEYSTORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
-          CHECK_KS_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS || secrets.ANDROID_KEY_ALIAS }}
-          CHECK_KS_KEY_PASS: ${{ secrets.RELEASE_KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}
-          CHECK_GH_SECRETS_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
+          VITE_SUPABASE_URL: https://unylexdkocktkzwvawsu.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
         run: |
-          MISSING_BUILD=0
-          check_var() {
-            local label="$1"
-            local val="$2"
-            local required_for_build="$3"
-            if [ -n "$val" ]; then
-              echo "✅ $label: CONFIGURED"
-            else
-              echo "❌ $label: MISSING"
-              if [ "$required_for_build" = "1" ]; then
-                MISSING_BUILD=1
-              fi
-            fi
-          }
-
-          check_var "SUPABASE_URL or VITE_SUPABASE_URL" "$CHECK_SUPABASE_URL" 1
-          check_var "SUPABASE_ANON_KEY or VITE_SUPABASE_PUBLISHABLE_KEY" "$CHECK_SUPABASE_ANON" 1
-          check_var "SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY (for Storage upload)" "$CHECK_SUPABASE_UPLOAD_KEY" 0
-
-          if [ -n "$CHECK_KS_B64" ] && [ -n "$CHECK_KS_PASS" ] && [ -n "$CHECK_KS_ALIAS" ] && [ -n "$CHECK_KS_KEY_PASS" ]; then
-            echo "✅ RELEASE_KEYSTORE_*: CONFIGURED (reusing saved release signing key)"
-          elif [ -n "$CHECK_GH_SECRETS_TOKEN" ]; then
-            echo "✅ GH_SECRETS_TOKEN: CONFIGURED (will auto-generate & persist independent release keystore)"
-          else
-            echo "❌ SIGNING CREDENTIALS: MISSING (configure GH_SECRETS_TOKEN once for automatic keystore generation, OR RELEASE_KEYSTORE_* secrets)"
-            MISSING_BUILD=1
+          set -euo pipefail
+          expected_url="https://unylexdkocktkzwvawsu.supabase.co"
+          if [[ ! "${VITE_SUPABASE_PUBLISHABLE_KEY:-}" =~ ^sb_publishable_[A-Za-z0-9_-]+$ ]]; then
+            echo "::error::VITE_SUPABASE_PUBLISHABLE_KEY is missing or is not an sb_publishable key."
+            exit 1
           fi
+          if ! curl --fail --silent --show-error --output /dev/null \
+            --header "apikey: ${VITE_SUPABASE_PUBLISHABLE_KEY}" \
+            "${expected_url}/auth/v1/settings"; then
+            echo "::error::Supabase did not accept the configured publishable key."
+            exit 1
+          fi
+          echo "Supabase project and publishable-key format verified; key value was not logged."
 
-          if [ "${{ github.event_name }}" != "pull_request" ] && [ "$MISSING_BUILD" -ne 0 ]; then
-            echo "ERROR: Required build/signing credentials are missing in GitHub Secrets."
+      - name: Smoke-test deployed authentication gates
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_release }}
+        env:
+          VITE_SUPABASE_URL: https://unylexdkocktkzwvawsu.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          set -euo pipefail
+          base_url="${VITE_SUPABASE_URL%/}"
+          owner_body="$RUNNER_TEMP/owner-login-smoke.json"
+          reset_body="$RUNNER_TEMP/admin-reset-smoke.json"
+
+          owner_status=$(curl --silent --show-error --output "$owner_body" --write-out '%{http_code}' \
+            --request POST \
+            --header "apikey: ${VITE_SUPABASE_PUBLISHABLE_KEY}" \
+            --header 'Content-Type: application/json' \
+            --data-raw '{"phone":"+100000000000","password":"not-a-real-password"}' \
+            "${base_url}/functions/v1/owner-sign-in-by-phone")
+          if [[ "$owner_status" != "401" ]]; then
+            echo "::error::Owner sign-in smoke test returned an unexpected status."
+            exit 1
+          fi
+          if ! python - "$owner_body" <<'PY'
+          import json
+          import pathlib
+          import sys
+          payload = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          if not str(payload.get("error", "")).startswith("تعذر تسجيل الدخول"):
+              raise SystemExit(1)
+          PY
+          then
+            echo "::error::Owner sign-in did not reach the credential-validation response."
             exit 1
           fi
 
-      - name: Set up JDK 17 (includes keytool)
+          reset_status=$(curl --silent --show-error --output "$reset_body" --write-out '%{http_code}' \
+            --request POST \
+            --header "apikey: ${VITE_SUPABASE_PUBLISHABLE_KEY}" \
+            --header 'Content-Type: application/json' \
+            --data-raw '{"store_id":"00000000-0000-4000-8000-000000000000","password":"not-a-real-password"}' \
+            "${base_url}/functions/v1/admin-reset-store-password")
+          if [[ "$reset_status" != "401" ]]; then
+            echo "::error::Admin password reset did not require an authenticated user JWT."
+            exit 1
+          fi
+          rm -f "$owner_body" "$reset_body"
+          echo "Invalid owner login was rejected and password reset required a user JWT; no account data was changed."
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '17'
+          distribution: temurin
+          java-version: "21"
 
-      - name: Set up Android SDK 34
-        uses: android-actions/setup-android@v3
-        with:
-          packages: 'platforms;android-34 build-tools;34.0.0'
+      - name: Setup Android SDK
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          mkdir -p "$SDK/cmdline-tools"
+          curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/sdk.zip
+          unzip -q /tmp/sdk.zip -d /tmp/sdk_dir
+          rm -rf "$SDK/cmdline-tools/latest"
+          mv /tmp/sdk_dir/cmdline-tools "$SDK/cmdline-tools/latest"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" --licenses > /dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Configure Gradle cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('BagaltiPro/**/*.gradle*', 'BagaltiPro/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-
-
-      - name: Resolve Version & Prepare/Auto-Persist Independent Release Signing Keystore
+      - name: Prepare env and install dependencies
         env:
-          EXISTING_KS_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 }}
-          EXISTING_KS_PASS: ${{ secrets.RELEASE_KEYSTORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
-          EXISTING_KS_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS || secrets.ANDROID_KEY_ALIAS }}
-          EXISTING_KEY_PASS: ${{ secrets.RELEASE_KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}
-          GH_SECRETS_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
+          VITE_SUPABASE_URL: https://unylexdkocktkzwvawsu.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
         run: |
-          if [ -n "${{ github.event.inputs.version_name }}" ]; then
-            V_NAME="${{ github.event.inputs.version_name }}"
-          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            V_NAME="${GITHUB_REF_NAME#v}"
-          else
-            V_NAME="1.0.0"
+          cat <<EOF > .env.local
+          VITE_SUPABASE_URL=${VITE_SUPABASE_URL}
+          VITE_SUPABASE_PUBLISHABLE_KEY=${VITE_SUPABASE_PUBLISHABLE_KEY}
+          EOF
+          npm install --legacy-peer-deps
+
+      - name: Build web and sync Capacitor Android
+        run: |
+          npm run build
+          if [ ! -d "android" ]; then
+            npx cap add android
           fi
+          npx cap sync android
 
-          if [ -n "${{ github.event.inputs.version_code }}" ]; then
-            V_CODE="${{ github.event.inputs.version_code }}"
-          else
-            V_CODE="$((100 + ${{ github.run_number }}))"
-          fi
+      - name: Build Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
-          echo "ANDROID_VERSION_NAME=$V_NAME" >> "$GITHUB_ENV"
-          echo "ANDROID_VERSION_CODE=$V_CODE" >> "$GITHUB_ENV"
-          echo "Resolved release version: $V_NAME (versionCode: $V_CODE)"
-
-          KS_FILE="$RUNNER_TEMP/baqalaty-release.jks"
-          KS_B64_FILE="$RUNNER_TEMP/baqalaty-release.jks.b64"
-
-          if [ -n "${EXISTING_KS_B64:-}" ] && [ -n "${EXISTING_KS_PASS:-}" ] && [ -n "${EXISTING_KS_ALIAS:-}" ] && [ -n "${EXISTING_KEY_PASS:-}" ]; then
-            echo "Using persisted release signing keystore from GitHub Secrets..."
-            printf '%s' "$EXISTING_KS_B64" | tr -d '\r\n ' | base64 -d > "$KS_FILE"
-            STORE_PASS="$EXISTING_KS_PASS"
-            KEY_ALIAS="$EXISTING_KS_ALIAS"
-            KEY_PASS="$EXISTING_KEY_PASS"
-            echo "::add-mask::$STORE_PASS"
-            echo "::add-mask::$KEY_PASS"
-          elif [ "${{ github.event_name }}" != "pull_request" ] && [ -n "${GH_SECRETS_TOKEN:-}" ]; then
-            echo "Generating brand-new independent Android release keystore inside GitHub Actions..."
-            STORE_PASS="$(openssl rand -hex 16)"
-            KEY_PASS="$STORE_PASS"
-            KEY_ALIAS="baqalaty_release"
-
-            echo "::add-mask::$STORE_PASS"
-
-            keytool -genkeypair -noprompt \
-              -storetype PKCS12 \
-              -keystore "$KS_FILE" \
-              -alias "$KEY_ALIAS" \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -storepass "$STORE_PASS" \
-              -keypass "$KEY_PASS" \
-              -dname "CN=Baqalaty Pro, OU=Mobile Engineering, O=Baqalaty Pro, L=Sanaa, C=YE"
-
-            base64 -w 0 "$KS_FILE" > "$KS_B64_FILE"
-
-            echo "Persisting generated signing keystore & credentials into encrypted GitHub Secrets (RELEASE_KEYSTORE_*) for future updates..."
-            GH_TOKEN="$GH_SECRETS_TOKEN" gh secret set RELEASE_KEYSTORE_BASE64 --repo "$GITHUB_REPOSITORY" < "$KS_B64_FILE"
-            printf '%s' "$STORE_PASS" | GH_TOKEN="$GH_SECRETS_TOKEN" gh secret set RELEASE_KEYSTORE_PASSWORD --repo "$GITHUB_REPOSITORY"
-            printf '%s' "$KEY_ALIAS" | GH_TOKEN="$GH_SECRETS_TOKEN" gh secret set RELEASE_KEY_ALIAS --repo "$GITHUB_REPOSITORY"
-            printf '%s' "$KEY_PASS" | GH_TOKEN="$GH_SECRETS_TOKEN" gh secret set RELEASE_KEY_PASSWORD --repo "$GITHUB_REPOSITORY"
-            rm -f "$KS_B64_FILE"
-            echo "✅ Independent release keystore generated and safely persisted to GitHub Secrets."
-          else
-            if [ "${{ github.event_name }}" = "pull_request" ]; then
-              echo "Pull request build: running debug signing check only."
-              echo "REQUIRE_RELEASE_SIGNING=false" >> "$GITHUB_ENV"
-              exit 0
-            fi
-            echo "ERROR: Cannot proceed without saved keystore secrets or GH_SECRETS_TOKEN."
-            exit 1
-          fi
-
-          echo "=== Signing Certificate Public Fingerprint ==="
-          keytool -list -v -keystore "$KS_FILE" -alias "$KEY_ALIAS" -storepass "$STORE_PASS" | grep -E "Alias name:|SHA1:|SHA256:"
-
-          echo "ANDROID_KEYSTORE_PATH=$KS_FILE" >> "$GITHUB_ENV"
-          echo "ANDROID_KEYSTORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
-          echo "ANDROID_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
-          echo "ANDROID_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
-          echo "REQUIRE_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
-
-      - name: Run Unit Tests & Build Signed Native Android APK
+      - name: Prepare Release signing
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_release }}
         env:
-          RAW_SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.VITE_SUPABASE_URL || 'https://unylexdkocktkzwvawsu.supabase.co' }}
-          RAW_SUPABASE_ANON: ${{ secrets.SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         run: |
-          export SUPABASE_URL="$(printf '%s' "$RAW_SUPABASE_URL" | tr -d '\r\n' | xargs)"
-          export SUPABASE_ANON_KEY="$(printf '%s' "$RAW_SUPABASE_ANON" | tr -d '\r\n' | xargs)"
-          [ -n "$SUPABASE_ANON_KEY" ] && echo "::add-mask::$SUPABASE_ANON_KEY"
-          cd BagaltiPro
-          chmod +x ./gradlew
-          ./gradlew testDebugUnitTest assembleRelease
+          : "${ANDROID_KEYSTORE_BASE64:?Missing RELEASE_KEYSTORE_BASE64 GitHub secret}"
+          KEYSTORE_PATH="$RUNNER_TEMP/baqalaty-pro-release.p12"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
 
-      - name: Verify Built APK Package, Version & Signature
+      - name: Build signed Release APK
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_release }}
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          SDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          BUILD_TOOLS="$SDK_DIR/build-tools/34.0.0"
-          RELEASE_APK="BagaltiPro/app/build/outputs/apk/release/app-release.apk"
-          test -f "$RELEASE_APK"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing RELEASE_KEYSTORE_PASSWORD GitHub secret}"
+          : "${ANDROID_KEY_ALIAS:?Missing RELEASE_KEY_ALIAS GitHub secret}"
+          : "${ANDROID_KEY_PASSWORD:?Missing RELEASE_KEY_PASSWORD GitHub secret}"
+          cd android
+          ./gradlew assembleRelease
 
-          echo "=== APK Manifest Badging ==="
-          BADGING="$("$BUILD_TOOLS/aapt2" dump badging "$RELEASE_APK")"
-          printf '%s\n' "$BADGING" | awk 'NR<=5'
-          printf '%s\n' "$BADGING" | grep -q "name='com.grocery.pos'"
-          printf '%s\n' "$BADGING" | grep -q "versionCode='${ANDROID_VERSION_CODE}'"
-          printf '%s\n' "$BADGING" | grep -q "versionName='${ANDROID_VERSION_NAME}'"
-
-          echo "=== APK Signature Verification ==="
-          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$RELEASE_APK"
-
+      - name: Prepare Debug APK
+        run: |
           mkdir -p dist-apk
-          cp "$RELEASE_APK" dist-apk/baqalaty.apk
-          cp "$RELEASE_APK" "dist-apk/baqalaty-pro-v${ANDROID_VERSION_NAME}.apk"
-          (cd dist-apk && sha256sum baqalaty.apk "baqalaty-pro-v${ANDROID_VERSION_NAME}.apk" > SHA256SUMS.txt)
-          cat dist-apk/SHA256SUMS.txt
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist-apk/baqalaty-pro-debug.apk
 
-      - name: Scrub Ephemeral Keystore from Runner Temp
-        if: always()
-        run: |
-          rm -f "$RUNNER_TEMP/baqalaty-release.jks" "$RUNNER_TEMP/baqalaty-release.jks.b64"
-
-      - name: Upload APK Workflow Artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: baqalaty-pro-v${{ env.ANDROID_VERSION_NAME }}-apk
-          path: |
-            dist-apk/baqalaty.apk
-            dist-apk/baqalaty-pro-v${{ env.ANDROID_VERSION_NAME }}.apk
-            dist-apk/SHA256SUMS.txt
+          name: Capacitor-Debug-APK
+          path: dist-apk/baqalaty-pro-debug.apk
 
-      - name: Publish APK to GitHub Releases
-        if: github.event_name != 'pull_request'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}-build-{1}', env.ANDROID_VERSION_NAME, github.run_number) }}
-          name: "بقالتي برو v${{ env.ANDROID_VERSION_NAME }} (Official Release - Build #${{ github.run_number }})"
-          body: |
-            إطلاق رسمي موقّع لتطبيق **بقالتي برو (Baqalaty Pro)** — تطبيق أندرويد أصلي (`Kotlin + Room Offline-First`).
-            - المعرّف: `com.grocery.pos`
-            - الإصدار: `${{ env.ANDROID_VERSION_NAME }}` (`versionCode ${{ env.ANDROID_VERSION_CODE }}`)
-            - رابط التحميل المباشر الدائم: `https://unylexdkocktkzwvawsu.supabase.co/storage/v1/object/public/APK/baqalaty.apk`
-          draft: false
-          prerelease: false
-          files: |
-            dist-apk/baqalaty.apk
-            dist-apk/baqalaty-pro-v${{ env.ANDROID_VERSION_NAME }}.apk
-            dist-apk/SHA256SUMS.txt
-
-      - name: Replace baqalaty.apk in Supabase Storage (APK Bucket Only) & Verify Live Download
-        if: github.event_name != 'pull_request'
-        env:
-          RAW_SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.VITE_SUPABASE_URL || 'https://unylexdkocktkzwvawsu.supabase.co' }}
-          RAW_SUPABASE_UPLOAD_KEY: ${{ secrets.SUPABASE_SECRET_KEY || secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      - name: Prepare Release APK
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_release }}
         run: |
-          SUPABASE_URL="$(printf '%s' "$RAW_SUPABASE_URL" | tr -d '\r\n' | xargs)"
-          SUPABASE_UPLOAD_KEY="$(printf '%s' "$RAW_SUPABASE_UPLOAD_KEY" | tr -d '\r\n' | xargs)"
-          [ -n "$SUPABASE_UPLOAD_KEY" ] && echo "::add-mask::$SUPABASE_UPLOAD_KEY"
-          if [ -z "${SUPABASE_UPLOAD_KEY:-}" ]; then
-            echo "❌ SUPABASE_SECRET_KEY / SUPABASE_SERVICE_ROLE_KEY is missing in GitHub Secrets."
-            echo "APK was built, signed, and published to GitHub Releases successfully."
-            echo "Add SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SECRET_KEY) in GitHub -> Settings -> Secrets -> Actions and re-run to replace baqalaty.apk in Supabase Storage."
-            exit 1
-          fi
-          SDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          BUILD_TOOLS="$SDK_DIR/build-tools/34.0.0"
-          APK_FILE="dist-apk/baqalaty.apk"
-          EXPECTED_BYTES=$(wc -c < "$APK_FILE" | tr -d ' ')
-          EXPECTED_SHA256=$(sha256sum "$APK_FILE" | awk '{print $1}')
-          BASE_URL="${SUPABASE_URL%/}/storage/v1/object/APK"
+          mkdir -p dist-apk
+          cp android/app/build/outputs/apk/release/app-release.apk dist-apk/baqalaty-pro-release.apk
 
-          for TARGET_NAME in "baqalaty.apk" "baqalaty-pro-v${ANDROID_VERSION_NAME}.apk"; do
-            curl -fsSL -X POST \
-              -H "apikey: $SUPABASE_UPLOAD_KEY" \
-              -H "Authorization: Bearer $SUPABASE_UPLOAD_KEY" \
-              -H "Content-Type: application/vnd.android.package-archive" \
-              -H "Cache-Control: max-age=60" \
-              -H "x-upsert: true" \
-              --data-binary "@$APK_FILE" \
-              "$BASE_URL/$TARGET_NAME"
-          done
-
-          PUBLIC_URL="${SUPABASE_URL%/}/storage/v1/object/public/APK/baqalaty.apk"
-          DOWNLOADED_APK="$RUNNER_TEMP/live-baqalaty.apk"
-          echo "Testing public download URL: $PUBLIC_URL"
-          for ATTEMPT in 1 2 3; do
-            curl -fsSI -H "Cache-Control: no-cache" "$PUBLIC_URL" | grep -iE "HTTP/|content-length|content-type|last-modified"
-            curl -fsSL -H "Cache-Control: no-cache" "${PUBLIC_URL}?verify=${GITHUB_RUN_ID}-${ATTEMPT}" -o "$DOWNLOADED_APK"
-            REMOTE_BYTES=$(wc -c < "$DOWNLOADED_APK" | tr -d ' ')
-            REMOTE_SHA256=$(sha256sum "$DOWNLOADED_APK" | awk '{print $1}')
-            if [ "$EXPECTED_BYTES" = "$REMOTE_BYTES" ] && [ "$EXPECTED_SHA256" = "$REMOTE_SHA256" ]; then
-              break
-            fi
-            echo "Attempt $ATTEMPT mismatch (CDN propagating), retrying in 3s..."
-            sleep 3
-          done
-          echo "Local APK : ${EXPECTED_BYTES} bytes | sha256=${EXPECTED_SHA256}"
-          echo "Live  APK : ${REMOTE_BYTES} bytes | sha256=${REMOTE_SHA256}"
-
-          test "$EXPECTED_BYTES" = "$REMOTE_BYTES"
-          test "$EXPECTED_SHA256" = "$REMOTE_SHA256"
-
-          echo "=== Verifying Live Downloaded APK Manifest & Signature ==="
-          "$BUILD_TOOLS/aapt2" dump badging "$DOWNLOADED_APK" | grep -q "versionName='${ANDROID_VERSION_NAME}'"
-          "$BUILD_TOOLS/apksigner" verify --verbose "$DOWNLOADED_APK"
-          rm -f "$DOWNLOADED_APK"
-          echo "✅ Verified: baqalaty.apk replaced cleanly and live download URL passed size, SHA-256, manifest, and signature checks."
+      - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_release }}
+        with:
+          name: Baqalati-Pro-Release-APK
+          path: dist-apk/baqalaty-pro-release.apk

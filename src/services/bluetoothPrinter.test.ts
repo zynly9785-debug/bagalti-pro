@@ -1,88 +1,137 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  getBluetoothDiagnostics,
-  isLikelyThermalPrinterName,
-  listPairedBluetoothPrinters,
-  mergePairedBluetoothDevices,
-  normalizeBluetoothAddress,
-  openBluetoothSettings,
-  removeSavedBluetoothPrinterRecord,
-  saveBluetoothPrinterRecord,
-  translateBluetoothErrorToArabic,
+  connectBluetoothPrinterAction,
+  openBluetoothSettingsAction,
+  searchPairedPrintersAction,
+  translateBluetoothError,
 } from './bluetoothPrinter.ts';
 
-test('normalizeBluetoothAddress standardizes MAC casing and separators', () => {
-  assert.equal(normalizeBluetoothAddress(' aa-bb-cc-11-22-33 '), 'AA:BB:CC:11:22:33');
-  assert.equal(normalizeBluetoothAddress('00:11:22:aa:bb:cc'), '00:11:22:AA:BB:CC');
-  assert.equal(normalizeBluetoothAddress('  web-device-id-1  '), 'web-device-id-1');
-  assert.equal(normalizeBluetoothAddress('   '), '');
+test('translateBluetoothError maps native and Web Bluetooth errors into clear Arabic', () => {
+  assert.match(translateBluetoothError(new Error('Bluetooth connect permission was denied')), /إذن البلوتوث/);
+  assert.match(translateBluetoothError(new Error('Bluetooth is disabled')), /البلوتوث مغلق/);
+  assert.match(translateBluetoothError(new Error('Unable to open Bluetooth settings')), /إعدادات البلوتوث/);
+  assert.match(translateBluetoothError(new Error('NotFoundError: User cancelled the requestDevice() chooser.')), /إلغاء/);
+  assert.match(translateBluetoothError(new Error('SecurityError: Access to the feature "bluetooth" is disallowed')), /HTTPS|Android/);
+  assert.match(translateBluetoothError(new Error('Unable to connect to Bluetooth printer: timeout')), /تعذر الاتصال بالطابعة/);
 });
 
-test('isLikelyThermalPrinterName identifies common thermal POS printer names', () => {
-  assert.equal(isLikelyThermalPrinterName('XP-58H'), true);
-  assert.equal(isLikelyThermalPrinterName('RPP-02N Thermal Printer'), true);
-  assert.equal(isLikelyThermalPrinterName('MTP-2 POS'), true);
-  assert.equal(isLikelyThermalPrinterName('Samsung Galaxy Buds'), false);
-});
-
-test('mergePairedBluetoothDevices deduplicates by MAC address and prioritizes printers', () => {
-  const merged = mergePairedBluetoothDevices(
-    [
-      { name: 'JBL Speaker', address: '11:22:33:44:55:66', source: 'native' },
-      { name: 'XP-58 Printer', address: 'aa:bb:cc:dd:ee:ff', source: 'saved' },
-    ],
-    [
-      { name: 'XP-58 Printer', address: 'AA-BB-CC-DD-EE-FF', source: 'native' },
-    ],
-  );
-  assert.equal(merged.length, 2);
-  assert.equal(merged[0].address, 'AA:BB:CC:DD:EE:FF');
-  assert.equal(merged[0].isLikelyPrinter, true);
-  assert.equal(merged[0].source, 'native');
-  assert.equal(merged[1].name, 'JBL Speaker');
-});
-
-test('translateBluetoothErrorToArabic produces clear Arabic guidance for common errors', () => {
-  assert.match(translateBluetoothErrorToArabic(new Error('SecurityError: BLUETOOTH_CONNECT denied')), /صلاحية البلوتوث/);
-  assert.match(translateBluetoothErrorToArabic(new Error('Bluetooth adapter is turned off')), /البلوتوث مغلق/);
-  assert.match(translateBluetoothErrorToArabic(new Error('NotFoundError: User cancelled the requestDevice() chooser')), /إلغاء/);
-  assert.match(translateBluetoothErrorToArabic(new Error('"BluetoothPrinter" plugin is not implemented')), /غير متاحة/);
-});
-
-test('openBluetoothSettings and listPairedBluetoothPrinters operate safely without native runtime', async () => {
-  const diag = getBluetoothDiagnostics();
-  assert.equal(diag.isNative, false);
-  const settingsResult = await openBluetoothSettings();
-  assert.equal(settingsResult.mode, 'fallback');
-  assert.ok(settingsResult.message.length > 10);
-
-  const devices = await listPairedBluetoothPrinters();
-  assert.ok(Array.isArray(devices));
-});
-
-test('saved printer records persist cleanly when localStorage is available', () => {
-  const store = new Map<string, string>();
-  (globalThis as unknown as { localStorage: Storage }).localStorage = {
-    getItem: (k: string) => store.get(k) ?? null,
-    setItem: (k: string, v: string) => {
-      store.set(k, v);
+test('openBluetoothSettingsAction opens native settings cleanly and handles Android browser intent', async () => {
+  let openedNative = false;
+  const nativeRes = await openBluetoothSettingsAction({
+    isNative: true,
+    plugin: {
+      openBluetoothSettings: async () => {
+        openedNative = true;
+      },
+      listPairedDevices: async () => ({ devices: [] }),
+      connect: async () => ({ name: '', address: '' }),
     },
-    removeItem: (k: string) => {
-      store.delete(k);
+  });
+  assert.equal(openedNative, true);
+  assert.equal(nativeRes.opened, true);
+  assert.equal(nativeRes.tone, 'success');
+
+  let launchedUrl = '';
+  const androidWebRes = await openBluetoothSettingsAction({
+    isNative: false,
+    userAgent: 'Mozilla/5.0 (Linux; Android 13; SM-A525F) Chrome/120.0.0.0 Mobile Safari/537.36',
+    isEmbeddedFrame: false,
+    openIntentUrl: (url) => {
+      launchedUrl = url;
     },
-    clear: () => store.clear(),
-    key: () => null,
-    length: 0,
+  });
+  assert.equal(androidWebRes.opened, true);
+  assert.match(launchedUrl, /ACTION_BLUETOOTH_SETTINGS|BLUETOOTH_SETTINGS/);
+
+  const fallbackRes = await openBluetoothSettingsAction({
+    isNative: false,
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0)',
+    isEmbeddedFrame: true,
+    webBluetooth: null,
+  });
+  assert.equal(fallbackRes.opened, false);
+  assert.equal(fallbackRes.tone, 'info');
+  assert.match(fallbackRes.message, /Android APK/);
+});
+
+test('searchPairedPrintersAction returns paired devices on native Android and handles permission denial', async () => {
+  const found = await searchPairedPrintersAction({
+    isNative: true,
+    plugin: {
+      openBluetoothSettings: async () => undefined,
+      listPairedDevices: async () => ({
+        devices: [{ name: 'Xprinter XP-58', address: '00:11:22:33:44:55' }],
+      }),
+      connect: async () => ({ name: 'Xprinter XP-58', address: '00:11:22:33:44:55' }),
+    },
+  });
+  assert.equal(found.tone, 'success');
+  assert.equal(found.devices.length, 1);
+  assert.equal(found.devices[0].address, '00:11:22:33:44:55');
+
+  const empty = await searchPairedPrintersAction({
+    isNative: true,
+    plugin: {
+      openBluetoothSettings: async () => undefined,
+      listPairedDevices: async () => ({ devices: [] }),
+      connect: async () => ({ name: '', address: '' }),
+    },
+  });
+  assert.equal(empty.tone, 'info');
+  assert.equal(empty.devices.length, 0);
+  assert.match(empty.message, /فتح إعدادات اقتران Bluetooth/);
+
+  const denied = await searchPairedPrintersAction({
+    isNative: true,
+    plugin: {
+      openBluetoothSettings: async () => undefined,
+      listPairedDevices: async () => {
+        throw new Error('Bluetooth connect permission was denied');
+      },
+      connect: async () => ({ name: '', address: '' }),
+    },
+  });
+  assert.equal(denied.tone, 'error');
+  assert.equal(denied.permissionDenied, true);
+  assert.match(denied.message, /إذن البلوتوث/);
+});
+
+test('searchPairedPrintersAction and connectBluetoothPrinterAction support Web Bluetooth BLE devices', async () => {
+  let gattConnected = false;
+  const webBluetooth = {
+    getDevices: async () => [
+      {
+        id: 'ble-printer-1',
+        name: 'POS-58-BLE',
+        gatt: {
+          connected: false,
+          connect: async () => {
+            gattConnected = true;
+          },
+        },
+      },
+    ],
+    requestDevice: async () => ({
+      id: 'ble-printer-2',
+      name: 'RPP02N',
+    }),
   };
 
-  const afterSave = saveBluetoothPrinterRecord({
-    name: 'POS-80',
-    address: '00:1a:7d:da:71:13',
+  const searchRes = await searchPairedPrintersAction({
+    isNative: false,
+    isEmbeddedFrame: false,
+    webBluetooth,
   });
-  assert.equal(afterSave.length, 1);
-  assert.equal(afterSave[0].address, '00:1A:7D:DA:71:13');
+  assert.equal(searchRes.tone, 'success');
+  assert.equal(searchRes.devices.length, 2);
+  assert.equal(searchRes.devices[0].transport, 'ble');
 
-  const afterRemove = removeSavedBluetoothPrinterRecord('00:1A:7D:DA:71:13');
-  assert.equal(afterRemove.length, 0);
+  const connectRes = await connectBluetoothPrinterAction(searchRes.devices[0], {
+    isNative: false,
+    webBluetooth,
+  });
+  assert.equal(connectRes.connected, true);
+  assert.equal(gattConnected, true);
+  assert.match(connectRes.message, /POS-58-BLE/);
 });

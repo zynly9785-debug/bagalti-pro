@@ -11,22 +11,10 @@
   "dir": "rtl",
   "icons": [
     {
-      "src": "/assets/app-profile-192.png",
-      "sizes": "192x192",
+      "src": "/assets/aistudio/file_0000000083c08211aa41021f4ced65a1_ffc5d54c.png",
+      "sizes": "1254x1254",
       "type": "image/png",
       "purpose": "any maskable"
-    },
-    {
-      "src": "/assets/app-profile-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any maskable"
-    },
-    {
-      "src": "/assets/aistudio/bagalati-pro-logo_d67f6f1e.jpg",
-      "sizes": "768x768",
-      "type": "image/jpeg",
-      "purpose": "any"
     }
   ]
 }

@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Camera, X, Scan, AlertCircle, Flashlight, Volume2, VolumeX } from 'lucide-react';
 import { db } from '../../db/sqlite-simulation.ts';
-import { normalizeBarcode } from '../../utils/appRules.ts';
 import {
   decodeBarcodeFromImageFile,
   playScanBeep,
@@ -14,7 +13,6 @@ interface BarcodeScannerModalProps {
   isOpen: boolean;
   onClose: () => void;
   onBarcodeDetected: (barcode: string) => void;
-  mode?: 'lookup' | 'register';
 }
 
 export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
@@ -22,7 +20,6 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   isOpen,
   onClose,
   onBarcodeDetected,
-  mode = 'lookup',
 }) => {
   const [manualCode, setManualCode] = useState('');
   const [cameraActive, setCameraActive] = useState(false);
@@ -33,19 +30,12 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   const videoRef = useRef<HTMLVideoElement>(null);
   const sessionRef = useRef<BarcodeScannerSession | null>(null);
   const startingRef = useRef(false);
+  const startGenerationRef = useRef(0);
   const handledRef = useRef(false);
-  const isOpenRef = useRef(isOpen);
-  const attemptIdRef = useRef(0);
-  const soundOnRef = useRef(soundOn);
-  const activeProducts = mode === 'lookup' ? db.getProducts(storeId) : [];
+  const activeProducts = db.getProducts(storeId);
   const idleTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    soundOnRef.current = soundOn;
-  }, [soundOn]);
-
-  useEffect(() => {
-    isOpenRef.current = isOpen;
     if (isOpen) {
       setCameraError(null);
       handledRef.current = false;
@@ -58,6 +48,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
         stopCamera();
+      } else if (document.visibilityState === 'visible' && isOpen && !handledRef.current) {
+        void startCamera();
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
@@ -68,21 +60,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
-  const stopCamera = () => {
-    attemptIdRef.current += 1;
-    if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
-    idleTimerRef.current = null;
-    sessionRef.current?.stop();
-    sessionRef.current = null;
-    startingRef.current = false;
-    setCameraActive(false);
-    setTorchOn(false);
-  };
-
   const startCamera = async () => {
-    if (startingRef.current || sessionRef.current || !videoRef.current || !isOpenRef.current) return;
+    if (startingRef.current || sessionRef.current || !videoRef.current) return;
     startingRef.current = true;
-    const myAttempt = ++attemptIdRef.current;
+    const generation = ++startGenerationRef.current;
     handledRef.current = false;
     setCameraError(null);
 
@@ -92,50 +73,51 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         continuous: false,
         scanIntervalMs: 180,
         onReady: () => {
-          if (myAttempt === attemptIdRef.current && isOpenRef.current && !handledRef.current) {
-            setCameraActive(true);
-          }
+          if (!handledRef.current) setCameraActive(true);
         },
         onCameraError: (arabicMsg) => {
-          if (myAttempt === attemptIdRef.current && isOpenRef.current) {
-            setCameraError(arabicMsg);
-            setCameraActive(false);
-          }
+          setCameraError(arabicMsg);
+          setCameraActive(false);
         },
         onDetected: (value) => {
-          const normalized = normalizeBarcode(value);
-          if (!normalized || handledRef.current || !isOpenRef.current) return;
+          if (handledRef.current) return;
           handledRef.current = true;
           if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
-          playScanBeep(soundOnRef.current);
+          playScanBeep(soundOn);
           stopCamera();
-          onBarcodeDetected(normalized);
+          onBarcodeDetected(value);
         },
       });
 
-      if (myAttempt !== attemptIdRef.current || !isOpenRef.current || handledRef.current) {
+      if (generation !== startGenerationRef.current) {
         session.stop();
         return;
       }
-
       sessionRef.current = session;
       if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
       idleTimerRef.current = window.setTimeout(() => {
-        if (!handledRef.current && myAttempt === attemptIdRef.current && isOpenRef.current) {
+        if (!handledRef.current) {
           stopCamera();
           setCameraError('انتهت مهلة المسح دون قراءة رمز. وجّه الكاميرا للباركود أو أدخل الكود يدوياً ثم أعد المحاولة.');
         }
       }, 45000);
     } catch (error) {
-      if (myAttempt === attemptIdRef.current && isOpenRef.current) {
-        setCameraError(error instanceof Error ? error.message : 'تعذر تشغيل الكاميرا');
-        setCameraActive(false);
-      }
+      setCameraError(error instanceof Error ? error.message : 'تعذر تشغيل الكاميرا');
+      setCameraActive(false);
     } finally {
-      if (myAttempt === attemptIdRef.current) {
-        startingRef.current = false;
-      }
+      startingRef.current = false;
     }
+  };
+
+  const stopCamera = () => {
+    startGenerationRef.current += 1;
+    if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
+    idleTimerRef.current = null;
+    sessionRef.current?.stop();
+    sessionRef.current = null;
+    startingRef.current = false;
+    setCameraActive(false);
+    setTorchOn(false);
   };
 
   const handleClose = () => {
@@ -144,10 +126,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   };
 
   const submitManualCode = () => {
-    const code = normalizeBarcode(manualCode);
+    const code = manualCode.trim();
     if (code) {
       handledRef.current = true;
-      playScanBeep(soundOnRef.current);
+      playScanBeep(soundOn);
       stopCamera();
       onBarcodeDetected(code);
     }
@@ -172,13 +154,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     setReadingPhoto(true);
     setCameraError(null);
     try {
-      const value = normalizeBarcode(await decodeBarcodeFromImageFile(file));
-      if (!value) {
-        setCameraError('لم يُعثر على باركود واضح في الصورة؛ حاول مرة أخرى.');
-        return;
-      }
-      handledRef.current = true;
-      playScanBeep(soundOnRef.current);
+      const value = await decodeBarcodeFromImageFile(file);
+      playScanBeep(soundOn);
       onBarcodeDetected(value);
     } catch (error) {
       setCameraError(error instanceof Error ? error.message : 'تعذرت قراءة الصورة؛ حاول مرة أخرى.');
@@ -195,9 +172,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         <div className="bg-[#0B3D2E] text-white p-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Scan className="w-5 h-5 text-[#C9A961]" />
-            <h3 className="font-bold text-sm">
-              {mode === 'register' ? 'مسح باركود الصنف الجديد' : 'ماسح الباركود الموحد'}
-            </h3>
+            <h3 className="font-bold text-sm">ماسح الباركود الموحد</h3>
           </div>
           <div className="flex items-center gap-1">
             <button
@@ -230,15 +205,19 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             />
             {!cameraActive && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center">
-                <Camera className="w-10 h-10 text-gray-400" />
-                <p className="text-xs text-white/80">وجّه كاميرا الهاتف إلى الباركود</p>
-                <button
-                  type="button"
-                  onClick={() => void startCamera()}
-                  className="bg-[#C9A961] text-[#0B3D2E] font-bold text-xs px-4 py-2 rounded-xl"
-                >
-                  تشغيل الكاميرا / إعادة المحاولة
-                </button>
+                <Camera className="w-10 h-10 text-gray-400 animate-pulse" />
+                <p className="text-xs text-white/80">
+                  {cameraError ? 'تعذر تشغيل الكاميرا تلقائياً' : 'جاري تشغيل الكاميرا تلقائياً... وجّه الهاتف نحو الباركود'}
+                </p>
+                {cameraError && (
+                  <button
+                    type="button"
+                    onClick={() => void startCamera()}
+                    className="bg-[#C9A961] text-[#0B3D2E] font-bold text-xs px-4 py-2 rounded-xl"
+                  >
+                    إعادة المحاولة
+                  </button>
+                )}
               </div>
             )}
             {cameraActive && (
@@ -284,7 +263,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             />
           </label>
 
-          {mode === 'lookup' && !cameraActive && activeProducts.length > 0 && (
+          {!cameraActive && activeProducts.length > 0 && (
             <div className="max-h-28 overflow-y-auto space-y-1">
               <p className="text-[10px] text-gray-500">اختيار صنف سريع عند عدم توفر كاميرا:</p>
               {activeProducts.slice(0, 8).map((p) => (
@@ -292,9 +271,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                   key={p.id}
                   type="button"
                   onClick={() => {
-                    handledRef.current = true;
                     stopCamera();
-                    onBarcodeDetected(normalizeBarcode(p.barcode));
+                    onBarcodeDetected(p.barcode);
                   }}
                   className="w-full text-right p-2 rounded-lg bg-white border text-xs"
                 >
@@ -308,26 +286,21 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             <input
               type="text"
               inputMode="text"
-              dir="ltr"
               placeholder="أو أدخل الباركود يدوياً..."
               value={manualCode}
               onChange={(e) => setManualCode(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  submitManualCode();
-                }
+                if (e.key === 'Enter') submitManualCode();
               }}
-              className="flex-1 text-xs font-mono border border-gray-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:border-[#0B3D2E]"
+              className="flex-1 text-xs border border-gray-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:border-[#0B3D2E]"
             />
             <button
               type="button"
-              disabled={!normalizeBarcode(manualCode)}
+              disabled={!manualCode.trim()}
               onClick={submitManualCode}
               className="bg-[#0B3D2E] text-white text-xs px-3 py-2 rounded-xl font-bold disabled:opacity-50"
             >
-              {mode === 'register' ? 'اعتماد' : 'تحقق'}
+              تحقق
             </button>
           </div>
         </div>

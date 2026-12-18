@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRight, Check, Edit3, Plus, Receipt, Search, Share2, Trash2, X } from 'lucide-react';
 import { db } from '../../../db/sqlite-simulation.ts';
 import { Expense } from '../../../types/index.ts';
@@ -8,9 +8,7 @@ import { useTheme } from '../../../context/ThemeContext.tsx';
 
 interface ExpensesScreenProps {
   storeId: number;
-  isActive?: boolean;
   onNavigate: (screen: string, params?: Record<string, unknown>) => void;
-  onBack?: () => void;
 }
 
 const CATEGORIES = ['مشتريات بضاعة', 'إيجار', 'كهرباء وماء', 'رواتب وأجور', 'نقل وتوصيل', 'صيانة', 'اتصالات وإنترنت', 'رسوم حكومية', 'ضيافة', 'أخرى'];
@@ -20,12 +18,7 @@ const todayLocal = () => {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 };
 
-export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
-  storeId,
-  isActive = true,
-  onNavigate,
-  onBack,
-}) => {
+export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavigate }) => {
   const { theme, isDarkMode } = useTheme();
   const restriction = db.getStoreRestriction(storeId);
   const isRestricted = restriction.restricted;
@@ -48,12 +41,6 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
   const [error, setError] = useState('');
 
   const refresh = () => setItems(db.getExpenses(storeId));
-
-  useEffect(() => {
-    if (isActive) {
-      setItems(db.getExpenses(storeId));
-    }
-  }, [storeId, isActive]);
   const filtered = useMemo(() => {
     const q = search.trim().toLocaleLowerCase();
     return items.filter((item) => {
@@ -92,7 +79,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
     setError('');
     setIsFormOpen(true);
   };
-  const saveExpense = (event: React.FormEvent) => {
+  const saveExpense = async (event: React.FormEvent) => {
     event.preventDefault();
     if (isRestricted) {
       setError('الحساب مقيد حالياً — لا يمكن حفظ أو تعديل المصروفات.');
@@ -103,6 +90,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
       setError('أدخل مبلغاً موجباً وتاريخاً صحيحاً.');
       return;
     }
+    let operationApplied = false;
     try {
       const payload = {
         category,
@@ -115,18 +103,35 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
       };
       if (editing) db.updateExpense(storeId, editing.id, payload);
       else db.insertExpense({ ...payload, store_id: storeId });
+      operationApplied = true;
+      await db.flushPendingWrites();
       refresh();
       setIsFormOpen(false);
       resetForm();
       setNotice(editing ? 'تم تحديث المصروف.' : 'تم حفظ المصروف وإصدار إيصال له.');
       window.setTimeout(() => setNotice(''), 3000);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'تعذر حفظ المصروف.');
+      if (operationApplied) {
+        refresh();
+        setIsFormOpen(false);
+        resetForm();
+        setNotice(`لم يمكن تأكيد حفظ المصروف في SQLite؛ لا تكرر العملية ولا تغلق التطبيق (${e instanceof Error ? e.message : 'خطأ تخزين'}).`);
+      } else {
+        setError(e instanceof Error ? e.message : 'تعذر حفظ المصروف.');
+      }
     }
   };
-  const confirmRemoveExpense = () => {
+  const confirmRemoveExpense = async () => {
     if (!deleteTarget || isRestricted) return;
-    db.deleteExpense(storeId, deleteTarget.id);
+    try {
+      db.deleteExpense(storeId, deleteTarget.id);
+      await db.flushPendingWrites();
+    } catch (error) {
+      setNotice(`تعذر تأكيد حفظ حذف المصروف في SQLite؛ لا تكرر العملية (${error instanceof Error ? error.message : 'خطأ تخزين'}).`);
+      setDeleteTarget(null);
+      refresh();
+      return;
+    }
     setDeleteTarget(null);
     refresh();
     setNotice('تم حذف سجل المصروف.');
@@ -150,10 +155,6 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
       .join('\n');
   };
   const shareExpense = async (item: Expense) => {
-    if (isRestricted) {
-      setNotice('الحساب مقيد حالياً — المشاركة معطلة.');
-      return;
-    }
     try {
       const outcome = await shareTextEverywhere(`إيصال مصروف EXP-${item.id}`, receiptText(item));
       setNotice(formatShareOutcomeToast(outcome, 'إيصال المصروف'));
@@ -167,7 +168,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
     <div className={`flex-1 flex flex-col overflow-hidden relative ${theme.screenBg} ${theme.textPrimary}`}>
       <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between shadow-md border-b border-[#C9A961]/30">
         <div className="flex items-center gap-2">
-          <button type="button" onClick={() => (onBack ? onBack() : onNavigate('dashboard'))} className="p-1 hover:bg-white/10 rounded-full" aria-label="رجوع">
+          <button onClick={() => onNavigate('dashboard')} className="p-1 hover:bg-white/10 rounded-full" aria-label="رجوع">
             <ArrowRight className="w-5 h-5" />
           </button>
           <div>
@@ -237,7 +238,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
               </div>
               {item.notes && <p className={`text-[10px] ${theme.textSecondary}`}>{item.notes}</p>}
               <div className={`grid grid-cols-3 gap-1.5 pt-2 border-t ${theme.borderColor}`}>
-                <button disabled={isRestricted} onClick={() => void shareExpense(item)} className="rounded-lg py-1.5 bg-emerald-50 text-emerald-800 text-[10px] font-bold flex justify-center items-center gap-1 disabled:opacity-40">
+                <button onClick={() => void shareExpense(item)} className="rounded-lg py-1.5 bg-emerald-50 text-emerald-800 text-[10px] font-bold flex justify-center items-center gap-1 disabled:opacity-40">
                   <Share2 className="w-3 h-3" />
                   مشاركة الإيصال
                 </button>
@@ -257,13 +258,13 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
 
       {deleteTarget && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className={`${theme.cardBg} w-full max-w-xs rounded-3xl p-5 border border-red-400 space-y-3 text-center max-h-[90vh] overflow-y-auto`}>
+          <div className={`${theme.cardBg} w-full max-w-xs rounded-3xl p-5 border border-red-400 space-y-3 text-center`}>
             <h3 className="font-bold text-sm text-red-600">حذف سجل المصروف؟</h3>
             <p className="text-xs">
               سيتم حذف مصروف {formatCurrency(deleteTarget.amount)} بتاريخ {deleteTarget.date}.
             </p>
             <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={confirmRemoveExpense} className="bg-red-700 text-white py-2.5 rounded-xl text-xs font-bold">
+              <button type="button" disabled={isRestricted} onClick={confirmRemoveExpense} className="bg-red-700 text-white py-2.5 rounded-xl text-xs font-bold">
                 تأكيد الحذف
               </button>
               <button type="button" onClick={() => setDeleteTarget(null)} className="border py-2.5 rounded-xl text-xs font-bold">
@@ -292,7 +293,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
             <form onSubmit={saveExpense} className="space-y-2.5">
               <label className={`block text-xs font-bold ${theme.textSecondary}`}>
                 التصنيف
-                <select value={category} onChange={(e) => setCategory(e.target.value)} className={`mt-1 w-full rounded-xl p-2 border ${theme.inputBg} ${theme.textPrimary}`}>
+                <select disabled={isRestricted} value={category} onChange={(e) => setCategory(e.target.value)} className={`mt-1 w-full rounded-xl p-2 border ${theme.inputBg} ${theme.textPrimary}`}>
                   {CATEGORIES.map((value) => (
                     <option key={value}>{value}</option>
                   ))}
@@ -301,16 +302,16 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 <label className={`text-xs font-bold ${theme.textSecondary}`}>
                   المبلغ
-                  <input type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" required className={`mt-1 w-full rounded-xl p-2 border ${theme.inputBg} ${theme.textPrimary}`} />
+                  <input disabled={isRestricted} type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" required className={`mt-1 w-full rounded-xl p-2 border ${theme.inputBg} ${theme.textPrimary}`} />
                 </label>
                 <label className={`text-xs font-bold ${theme.textSecondary}`}>
                   التاريخ
-                  <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required className={`mt-1 w-full rounded-xl p-2 border ${theme.inputBg} ${theme.textPrimary}`} />
+                  <input disabled={isRestricted} type="date" value={date} onChange={(e) => setDate(e.target.value)} required className={`mt-1 w-full rounded-xl p-2 border ${theme.inputBg} ${theme.textPrimary}`} />
                 </label>
               </div>
               <label className={`block text-xs font-bold ${theme.textSecondary}`}>
                 طريقة الدفع
-                <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} className={`mt-1 w-full rounded-xl p-2 border ${theme.inputBg} ${theme.textPrimary}`}>
+                <select disabled={isRestricted} value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} className={`mt-1 w-full rounded-xl p-2 border ${theme.inputBg} ${theme.textPrimary}`}>
                   {PAYMENT_METHODS.map((value) => (
                     <option key={value}>{value}</option>
                   ))}
@@ -330,7 +331,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
               </label>
               {error && <p className="text-red-500 text-xs font-bold">{error}</p>}
               <div className="flex gap-2 pt-2">
-                <button type="submit" className="flex-1 bg-[#0B3D2E] text-white rounded-xl py-2.5 text-xs font-bold flex items-center justify-center gap-1">
+                <button disabled={isRestricted} type="submit" className="flex-1 bg-[#0B3D2E] text-white rounded-xl py-2.5 text-xs font-bold flex items-center justify-center gap-1">
                   <Check className="w-4 h-4" />
                   حفظ وإصدار الإيصال
                 </button>

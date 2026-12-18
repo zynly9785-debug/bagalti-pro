@@ -51,18 +51,17 @@ import { OutboxQueueModal } from '../customers/OutboxQueueModal.tsx';
 
 interface Props {
   storeId: number;
-  isActive?: boolean;
   onNavigate: (screen: string, params?: Record<string, unknown>) => void;
   onBack?: () => void;
 }
 
 export const CustomersScreenAdvanced: React.FC<Props> = ({
   storeId,
-  isActive = true,
   onNavigate,
   onBack,
 }) => {
   const { isDarkMode, theme } = useTheme();
+  const isRestricted = db.getStoreRestriction(storeId).restricted;
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [allPayments, setAllPayments] = useState<CustomerPayment[]>([]);
   const [outbox, setOutbox] = useState<ShareOutboxItem[]>([]);
@@ -129,10 +128,8 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
   }, [storeId]);
 
   useEffect(() => {
-    if (isActive) {
-      load();
-    }
-  }, [load, isActive]);
+    load();
+  }, [load]);
 
   // Automatic background cloud sync when online (sharing and all local actions stay 100% offline-first)
   useEffect(() => {
@@ -226,6 +223,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
     nextDueAt?: string;
     notes?: string;
   }) => {
+    if (isRestricted) return;
     if (customerFormState.mode === 'add') {
       db.insertCustomer(storeId, payload.name, payload.phone, payload.openingBalance, {
         credit_limit: payload.creditLimit,
@@ -264,6 +262,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
     },
     shareAfterSave: boolean,
   ) => {
+    if (isRestricted) return;
     const result = db.insertManualCreditInvoice(storeId, payload);
     setCreditInvoiceState({ open: false, fixedCustomer: null });
     load();
@@ -290,7 +289,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
     }
   };
 
-  const handleSavePaymentReceipt = (
+  const handleSavePaymentReceipt = async (
     payload: {
       amount: number;
       method: CustomerPayment['method'];
@@ -299,12 +298,20 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
     },
     shareAfterSave: boolean,
   ) => {
-    if (!paymentCustomer) return;
+    if (isRestricted || !paymentCustomer) return;
     const payment = db.payCustomerDebt(storeId, paymentCustomer.id, payload.amount, {
       method: payload.method,
       notes: payload.notes,
       idempotencyKey: payload.idempotencyKey,
     });
+    try {
+      await db.flushPendingWrites();
+    } catch (error) {
+      setPaymentCustomer(null);
+      load();
+      notify(`تعذر تأكيد حفظ سند القبض في SQLite؛ لا تكرر السداد (${error instanceof Error ? error.message : 'خطأ تخزين'}).`);
+      return;
+    }
     const updatedCustomer = db.getCustomerById(storeId, paymentCustomer.id) || paymentCustomer;
     setPaymentCustomer(null);
     load();
@@ -470,7 +477,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            onClick={() => setCustomerFormState({ open: true, mode: 'add' })}
+            disabled={isRestricted} onClick={() => setCustomerFormState({ open: true, mode: 'add' })}
             className="flex items-center justify-center gap-1.5 bg-[#C9A961] hover:bg-[#d6b76f] text-[#0B3D2E] px-3 py-2 rounded-xl font-extrabold text-xs transition shadow-xs"
           >
             <UserPlus className="w-4 h-4 shrink-0" />
@@ -478,7 +485,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
           </button>
           <button
             type="button"
-            onClick={() => setCreditInvoiceState({ open: true, fixedCustomer: null })}
+            disabled={isRestricted} onClick={() => setCreditInvoiceState({ open: true, fixedCustomer: null })}
             className="flex items-center justify-center gap-1.5 bg-white text-[#0B3D2E] hover:bg-emerald-50 px-3 py-2 rounded-xl font-extrabold text-xs transition shadow-xs"
           >
             <FilePlus2 className="w-4 h-4 shrink-0" />
@@ -602,14 +609,12 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
                   totalDebt: c.total_debt,
                 })
               }
-              onOpenNewCreditInvoice={(c) => setCreditInvoiceState({ open: true, fixedCustomer: c })}
-              onOpenPayment={(c) => setPaymentCustomer(c)}
+              onOpenNewCreditInvoice={(c) => { if (!isRestricted) setCreditInvoiceState({ open: true, fixedCustomer: c }); }}
+              onOpenPayment={(c) => { if (!isRestricted) setPaymentCustomer(c); }}
               onOpenShareMenu={(c) => setShareMenuCustomer(c)}
-              onOpenQuickPhone={(c) =>
-                setCustomerFormState({ open: true, mode: 'edit', customer: c, focusField: 'phone' })
+              onOpenQuickPhone={(c) => { if (!isRestricted) setCustomerFormState({ open: true, mode: 'edit', customer: c, focusField: 'phone' }); }
               }
-              onEditCustomer={(c) =>
-                setCustomerFormState({ open: true, mode: 'edit', customer: c, focusField: 'name' })
+              onEditCustomer={(c) => { if (!isRestricted) setCustomerFormState({ open: true, mode: 'edit', customer: c, focusField: 'name' }); }
               }
               onScheduleDueDate={(c) =>
                 setScheduleState({
@@ -620,17 +625,20 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
               onMergeCustomer={(c) => setMergeState({ primary: c, targetId: '' })}
               onArchiveCustomer={(c) => setArchiveConfirmCustomer(c)}
               onRestoreCustomer={(c) => {
+                if (isRestricted) return;
                 db.restoreCustomer(storeId, c.id);
                 load();
                 notify(`تمت استعادة العميل ${c.name} إلى القائمة النشطة`);
               }}
               onSafeDeleteCustomer={(c) => setDeleteConfirmCustomer(c)}
               onReleaseSuspended={(c) => {
+                if (isRestricted) return;
                 db.releaseSuspendedCustomer(storeId, c.id);
                 load();
                 notify(`تم إخراج العميل ${c.name} من الموقوفين وتفعيل البيع الآجل له`);
               }}
               onAllowCreditOverride={(c, allow) => {
+                if (isRestricted) return;
                 db.setCustomerCreditOverride(storeId, c.id, allow);
                 load();
                 notify(
@@ -758,6 +766,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
           });
         }}
         onDeleteItem={(id) => {
+          if (isRestricted) return;
           db.removeShareOutboxItem(storeId, id);
           load();
         }}
@@ -857,7 +866,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
           aria-modal="true"
           aria-label="جدولة موعد السداد"
         >
-          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl max-h-[90vh] overflow-y-auto`}>
+          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl`}>
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-sm flex items-center gap-1.5">
                 <CalendarClock className="w-4 h-4 text-[#C9A961]" />
@@ -877,6 +886,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => {
+                  if (isRestricted) return;
                   db.updateCustomer(storeId, scheduleState.customer.id, {
                     next_due_at: scheduleState.dueDate || undefined,
                   });
@@ -908,7 +918,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
           aria-modal="true"
           aria-label="دمج عميل"
         >
-          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl max-h-[90vh] overflow-y-auto`}>
+          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl`}>
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-sm flex items-center gap-1.5">
                 <Merge className="w-4 h-4 text-[#C9A961]" />
@@ -940,6 +950,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
                 type="button"
                 disabled={!mergeState.targetId}
                 onClick={() => {
+                  if (isRestricted) return;
                   try {
                     db.mergeCustomers(
                       storeId,
@@ -978,7 +989,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
           aria-modal="true"
           aria-label="تأكيد أرشفة العميل"
         >
-          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl max-h-[90vh] overflow-y-auto`}>
+          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl`}>
             <h3 className="font-bold text-sm flex items-center gap-2">
               <Archive className="w-4 h-4 text-amber-500" />
               <span>أرشفة العميل: {archiveConfirmCustomer.name}</span>
@@ -1000,6 +1011,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => {
+                  if (isRestricted) return;
                   db.archiveCustomer(storeId, archiveConfirmCustomer.id);
                   setArchiveConfirmCustomer(null);
                   load();
@@ -1029,7 +1041,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
           aria-modal="true"
           aria-label="تأكيد الحذف الآمن"
         >
-          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl max-h-[90vh] overflow-y-auto`}>
+          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl`}>
             <h3 className="font-bold text-sm flex items-center gap-2 text-red-500">
               <Trash2 className="w-4 h-4" />
               <span>حذف آمن — {deleteConfirmCustomer.name}</span>
@@ -1041,6 +1053,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => {
+                  if (isRestricted) return;
                   try {
                     db.deleteCustomerSafely(storeId, deleteConfirmCustomer.id);
                     setDeleteConfirmCustomer(null);

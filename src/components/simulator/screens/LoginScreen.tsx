@@ -1,29 +1,19 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
 import React, { useState } from 'react';
 import {
-  Phone,
-  Lock,
   AlertCircle,
-  PhoneCall,
-  MessageCircle,
+  ArrowLeft,
   ArrowRight,
-  User,
+  CheckCircle2,
   Eye,
   EyeOff,
-  LogIn,
-  ChevronRight,
   Fingerprint,
-  ExternalLink,
-  RefreshCw,
-  Cloud,
+  LoaderCircle,
+  Lock,
+  MessageCircle,
+  Phone,
+  PhoneCall,
   ShieldCheck,
-  Zap,
-  Headset,
-  Heart,
+  Sparkles,
 } from 'lucide-react';
 import { db } from '../../../db/sqlite-simulation.ts';
 import { checkSecretTaps } from '../../../utils/pureLogic.ts';
@@ -37,16 +27,22 @@ interface LoginScreenProps {
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate, onOpenOwnerDoor }) => {
-  const { theme } = useTheme();
+  const { isDarkMode, theme } = useTheme();
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tapTimestamps, setTapTimestamps] = useState<number[]>([]);
   const [biometricEnabled, setBiometricEnabled] = useState(!!db.getSharedPreferences().biometric_enabled);
   const [busyBiometric, setBusyBiometric] = useState(false);
   const [busyLogin, setBusyLogin] = useState(false);
+  const [showWelcome, setShowWelcome] = useState(true);
   const [showPasswordHelp, setShowPasswordHelp] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => setShowWelcome(false), 4500);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   React.useEffect(() => {
     const prefs = db.getSharedPreferences();
@@ -54,7 +50,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate, onOpenOwne
     setBiometricEnabled(!!prefs.biometric_enabled);
   }, []);
 
-  // Stealth 10-tap secret detection on the hero logo badge (no visual feedback, no counter)
+  // Keep the owner entry silent: no counter or visual hint is exposed.
   const handleLogoClick = () => {
     const now = Date.now();
     const newTaps = [...tapTimestamps, now];
@@ -83,10 +79,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate, onOpenOwne
   };
 
   const handleBiometricLogin = async () => {
-    if (!biometricEnabled) {
-      setError('قم بتسجيل الدخول بكلمة المرور أولاً ثم فعّل الدخول بالبصمة من الإعدادات ← الأمان والدخول.');
-      return;
-    }
     setBusyBiometric(true);
     setError(null);
     try {
@@ -96,279 +88,238 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate, onOpenOwne
       onNavigate('dashboard', { isSuspended: user.status === 'suspended', suspension_reason: user.suspension_reason, storeName: user.store_name });
     } catch (e) {
       const message = e instanceof Error ? e.message : '';
-      if (/no protected credentials|no credentials found/i.test(message)) {
-        setError('لم تُحفظ بيانات البصمة لهذا الحساب. ادخل بكلمة المرور ثم عطّل البصمة وأعد تفعيلها من الإعدادات.');
-      } else if (/cancel|canceled|cancelled/i.test(message)) {
-        setError('تم إلغاء التحقق؛ يمكنك الدخول بكلمة المرور بدلاً من ذلك.');
-      } else {
-        setError(message || 'تعذر الدخول بالبصمة؛ استخدم كلمة المرور أو أعد تفعيل البصمة من الإعدادات.');
-      }
+      if (/no protected credentials|no credentials found/i.test(message)) setError('لم تُحفظ بيانات البصمة لهذا الحساب. ادخل بكلمة المرور ثم عطّل البصمة وأعد تفعيلها من الإعدادات.');
+      else if (/cancel|canceled|cancelled/i.test(message)) setError('تم إلغاء التحقق؛ يمكنك الدخول بكلمة المرور بدلاً من ذلك.');
+      else setError(message || 'تعذر الدخول بالبصمة؛ استخدم كلمة المرور أو أعد تفعيلها من الإعدادات.');
     } finally {
       setBusyBiometric(false);
     }
   };
 
+  const supportPhone = '+967778228995';
+  const supportDigits = '967778228995';
+  const cardSurface = isDarkMode
+    ? 'border-white/10 bg-[#14231D]/95 text-white'
+    : 'border-emerald-950/10 bg-white/95 text-slate-900';
+  const mutedText = isDarkMode ? 'text-emerald-50/65' : 'text-slate-500';
+  const fieldSurface = isDarkMode
+    ? 'border-white/10 bg-[#0C1712] text-white placeholder:text-white/35 focus:border-[#C9A961] focus:ring-4 focus:ring-[#C9A961]/15'
+    : 'border-slate-200 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:border-[#0B3D2E] focus:ring-4 focus:ring-[#0B3D2E]/10';
+
   if (showPasswordHelp) {
-    const supportPhone = '+967778228995';
-    const supportDigits = '967778228995';
     return (
-      <div className={`flex-1 flex flex-col p-6 ${theme.screenBg}`} dir="rtl">
+      <div dir="rtl" className={`relative flex min-h-full w-full shrink-0 flex-col px-4 py-4 sm:px-5 ${theme.screenBg}`}>
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div className="absolute -top-20 right-[-5rem] h-64 w-64 rounded-full bg-emerald-500/15 blur-3xl" />
+        </div>
         <button
           type="button"
           onClick={() => setShowPasswordHelp(false)}
-          className="flex items-center gap-2 self-start rounded-xl border px-3 py-2 text-xs font-bold"
+          className={`relative z-10 flex min-h-10 items-center gap-2 self-start rounded-xl border px-3.5 py-2 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A961] ${cardSurface}`}
         >
-          <ArrowRight className="h-4 w-4" /> العودة لتسجيل الدخول
+          <ArrowRight className="h-4 w-4" />
+          العودة لتسجيل الدخول
         </button>
-        <section className={`m-auto w-full max-w-sm rounded-2xl border p-5 text-center shadow-md ${theme.cardBg}`}>
-          <h2 className="mb-3 text-base font-extrabold text-[#0B3D2E] dark:text-[#C9A961]">نسيت كلمة المرور؟</h2>
-          <p className={`mb-5 text-sm leading-7 ${theme.textSecondary}`}>
-            لفتح متجرك، تواصل مع إدارة تطبيق بقالتي برو لمنحك كلمة مرور جديدة مؤقتة، وبعد دخولك يمكنك تغييرها مباشرة من الإعدادات ← الأمان والدخول لضمان أمان حسابك.
-          </p>
-          <div className="grid grid-cols-3 gap-2">
-            <a href={`tel:${supportPhone}`} className="flex flex-col items-center gap-2 rounded-xl bg-emerald-700 p-3 text-xs font-bold text-white">
-              <PhoneCall className="h-5 w-5" />
-              اتصال
-            </a>
-            <a
-              href={`sms:${supportPhone}?body=${encodeURIComponent('أحتاج إلى إعادة تعيين كلمة مرور حساب بقالتي برو. رقم هاتفي: ' + phone)}`}
-              className="flex flex-col items-center gap-2 rounded-xl bg-slate-700 p-3 text-xs font-bold text-white"
-            >
-              <MessageCircle className="h-5 w-5" />
-              رسائل SMS
-            </a>
-            <a
-              href={`https://wa.me/${supportDigits}?text=${encodeURIComponent('أحتاج إلى إعادة تعيين كلمة مرور حساب بقالتي برو. رقم هاتفي: ' + phone)}`}
-              target="_blank"
-              rel="noreferrer"
-              className="flex flex-col items-center gap-2 rounded-xl bg-[#25D366] p-3 text-xs font-bold text-white"
-            >
-              <MessageCircle className="h-5 w-5" />
-              واتساب
+
+        <section className={`relative z-10 my-auto mx-auto mt-3 w-full max-w-md overflow-hidden rounded-[1.8rem] border p-5 shadow-2xl sm:p-6 ${cardSurface}`}>
+          <div aria-hidden="true" className="absolute -left-10 -top-10 h-36 w-36 rounded-full bg-[#C9A961]/10 blur-2xl" />
+          <div className="relative">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#0B3D2E] to-[#176748] text-[#F5D989] shadow-lg shadow-emerald-950/20">
+              <ShieldCheck className="h-6 w-6" />
+            </div>
+            <p className="text-xs font-extrabold tracking-wide text-[#C9A961]">مساعدة الحساب</p>
+            <h2 className="mt-1 text-lg font-black">نسيت كلمة المرور؟</h2>
+            <p className={`mt-2 text-xs leading-6 ${mutedText}`}>
+              لإعادة فتح متجرك، تواصل مع إدارة تطبيق بقالتي برو لمنحك كلمة مرور جديدة مؤقتة. بعد الدخول يمكنك تغييرها من الإعدادات ← الأمان والدخول.
+            </p>
+
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              <a href={`tel:${supportPhone}`} className="flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-br from-emerald-700 to-emerald-800 px-2 py-2.5 text-xs font-extrabold text-white shadow-lg shadow-emerald-900/15 transition hover:-translate-y-0.5">
+                <PhoneCall className="h-5 w-5" />
+                <span>اتصال</span>
+              </a>
+              <a href={`sms:${supportPhone}?body=${encodeURIComponent('أحتاج إلى إعادة تعيين كلمة مرور حساب بقالتي برو. رقم هاتفي: ' + phone)}`} className="flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-br from-slate-600 to-slate-800 px-2 py-2.5 text-xs font-extrabold text-white shadow-lg shadow-slate-900/15 transition hover:-translate-y-0.5">
+                <MessageCircle className="h-5 w-5" />
+                <span>رسائل SMS</span>
+              </a>
+              <a href={`https://wa.me/${supportDigits}?text=${encodeURIComponent('أحتاج إلى إعادة تعيين كلمة مرور حساب بقالتي برو. رقم هاتفي: ' + phone)}`} target="_blank" rel="noreferrer" className="flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-br from-[#2CCB73] to-[#168C52] px-2 py-2.5 text-xs font-extrabold text-white shadow-lg shadow-green-900/15 transition hover:-translate-y-0.5">
+                <MessageCircle className="h-5 w-5" />
+                <span>واتساب</span>
+              </a>
+            </div>
+            <a href={`https://wa.me/${supportDigits}`} dir="ltr" target="_blank" rel="noreferrer" className="mt-3 flex min-h-11 items-center justify-center gap-2 rounded-xl border border-[#C9A961]/35 bg-[#C9A961]/10 font-mono text-sm font-black text-[#C9A961]">
+              <MessageCircle className="h-4 w-4" />
+              {supportPhone}
             </a>
           </div>
-          <p dir="ltr" className="mt-4 text-xs font-bold text-[#0B3D2E] dark:text-[#C9A961]">
-            {supportPhone}
-          </p>
         </section>
+        <div className="h-3 shrink-0" />
       </div>
     );
   }
 
   return (
-    <div
-      dir="rtl"
-      className="flex-1 flex flex-col justify-between overflow-y-auto bg-gradient-to-b from-[#072B78] via-[#DCE8FC] to-[#061D57] select-none"
-    >
-      {/* Top Hero Scene (exact artwork from reference) */}
-      <div className="relative w-full shrink-0 overflow-hidden bg-[#062364]" style={{ aspectRatio: '1024 / 535' }}>
-        <img
-          src="/assets/aistudio/file_000000008808821184f9d973ab7ded0d_dfea71d8.webp"
-          alt="بقالتي برو - Grocery POS نظام إدارة المبيعات والمخزون والديون"
-          className="w-full h-full object-cover object-top block pointer-events-none"
-        />
-        {/* Invisible 10-tap Owner Secret Trigger aligned directly over the center hero app badge */}
-        <button
-          type="button"
-          onClick={handleLogoClick}
-          aria-label="بقالتي برو"
-          className="absolute top-[2%] left-1/2 -translate-x-1/2 w-[28%] h-[44%] rounded-2xl bg-transparent cursor-default outline-none"
-        />
+    <div dir="rtl" className={`relative flex min-h-full w-full shrink-0 flex-col px-3.5 py-2.5 transition-colors duration-300 sm:px-4 ${theme.screenBg}`}>
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div className="absolute -top-24 left-[-4rem] h-72 w-72 rounded-full bg-emerald-500/10 blur-3xl" />
+        <div className="absolute bottom-10 right-[-6rem] h-72 w-72 rounded-full bg-[#C9A961]/10 blur-3xl" />
       </div>
 
-      {/* Main Frosted Glass Login Card */}
-      <div className="relative z-10 mx-2.5 -mt-3 pt-1 flex-1 flex flex-col justify-start">
-        {/* Electric blue glow halo under hero arch */}
-        <div className="pointer-events-none mx-8 -mb-2 h-3 rounded-full bg-[#1C7BFF]/55 blur-md" />
-        <div className="rounded-[26px] bg-gradient-to-b from-white/95 via-[#F2F7FF]/95 to-[#E5EFFD]/95 border-2 border-white shadow-[0_14px_34px_rgba(7,37,104,0.28)] px-3.5 pt-3 pb-2.5">
-          <form onSubmit={handleLogin} className="space-y-2">
-            {/* Phone Field */}
+      <div className="relative z-10 mx-auto my-auto flex w-full max-w-md flex-col gap-2.5 py-1">
+        <section className="relative isolate overflow-hidden rounded-[1.5rem] border border-white/10 bg-gradient-to-br from-[#082B21] via-[#0B3D2E] to-[#176447] p-3.5 text-white shadow-[0_14px_38px_rgba(5,45,32,0.25)]">
+          <div aria-hidden="true" className="absolute -left-9 -top-12 h-40 w-40 rounded-full border border-white/10 bg-white/[0.035]" />
+          <div aria-hidden="true" className="absolute bottom-[-3.5rem] right-16 h-28 w-28 rounded-full border border-[#C9A961]/15 bg-[#C9A961]/[0.06]" />
+          <div className="relative flex items-start justify-between gap-2.5">
+            <div className="min-w-0 flex-1">
+              <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.08] px-2 py-0.5 text-[10px] font-bold text-emerald-50/90">
+                <Sparkles className="h-3 w-3 text-[#F5D989]" />
+                رفيقك الذكي لإدارة المتجر
+              </span>
+              <h1 className="mt-1.5 text-xl font-black tracking-tight">بقالتي برو</h1>
+              <p className="mt-0.5 max-w-[15rem] text-[11px] leading-5 text-emerald-50/80">
+                بيع أسرع، مخزون أدق، وحسابات أوضح — كل شيء في مكان واحد.
+              </p>
+            </div>
+            <div
+              onClick={handleLogoClick}
+              aria-hidden="true"
+              className="h-15 w-15 shrink-0 select-none overflow-hidden rounded-2xl border-2 border-[#F5D989]/80 bg-[#072452] shadow-[0_8px_24px_rgba(0,0,0,0.26)]"
+            >
+              <img
+                src="/assets/aistudio/file_0000000083c08211aa41021f4ced65a1_ffc5d54c.png"
+                alt="شعار بقالتي برو"
+                draggable={false}
+                className="h-full w-full scale-[1.04] object-cover"
+              />
+            </div>
+          </div>
+          <div className="relative mt-2.5 flex min-h-7 items-center justify-between gap-2 border-t border-white/10 pt-2">
+            {showWelcome ? (
+              <div role="status" className="inline-flex items-center gap-1.5 rounded-full border border-[#F5D989]/25 bg-[#F5D989]/10 px-2.5 py-1 text-[10px] font-extrabold text-[#F9E7AE]">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                مرحباً بك في متجرك الذكي
+              </div>
+            ) : (
+              <span className="text-[10px] font-bold text-emerald-50/75">من البيع اليومي إلى متابعة الأرباح</span>
+            )}
+            <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-white/80">إصدار التاجر</span>
+          </div>
+        </section>
+
+        <section className={`rounded-[1.5rem] border p-3.5 shadow-[0_12px_32px_rgba(6,35,25,0.10)] backdrop-blur-xl ${cardSurface}`}>
+          <div className="mb-2.5 flex items-center justify-between gap-2">
             <div>
-              <label
-                htmlFor="login-phone-input"
-                className="flex items-center gap-1.5 text-[12.5px] font-extrabold text-[#0B2A6B] mb-1 pr-1"
-              >
-                <User className="w-3.5 h-3.5 text-[#144EB8] fill-[#144EB8]" />
-                <span>رقم الهاتف:</span>
-              </label>
-              <div className="relative flex items-center rounded-full bg-gradient-to-b from-[#EDF2FA] to-[#FFFFFF] border border-[#C6D6F2] shadow-[inset_0_2px_4px_rgba(12,42,107,0.08)] focus-within:border-[#1062EA] focus-within:ring-2 focus-within:ring-[#1062EA]/20">
+              <h2 className="text-sm font-black sm:text-base">سجّل دخولك</h2>
+              <p className={`text-[11px] ${mutedText}`}>أدخل بيانات حساب متجرك للمتابعة</p>
+            </div>
+            <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${isDarkMode ? 'bg-emerald-400/10 text-[#F5D989]' : 'bg-emerald-50 text-[#0B3D2E]'}`}>
+              <Lock className="h-4 w-4" />
+            </span>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-2.5">
+            <div>
+              <label htmlFor="merchant-phone" className="mb-1 block text-[11px] font-extrabold">رقم الهاتف</label>
+              <div className="relative">
                 <input
-                  id="login-phone-input"
+                  id="merchant-phone"
                   type="tel"
+                  inputMode="tel"
+                  autoComplete="username"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="أدخل رقم هاتفك..."
-                  dir={phone ? 'ltr' : 'rtl'}
-                  className="w-full text-right bg-transparent rounded-full pr-4 pl-12 py-2.5 text-xs font-bold text-[#0B2A6B] placeholder:text-slate-500 focus:outline-none"
+                  placeholder="أدخل رقم هاتفك"
+                  dir="ltr"
+                  className={`min-h-10 w-full rounded-xl border px-10 py-2 text-left text-sm font-semibold outline-none transition ${fieldSurface}`}
                   required
                 />
-                <span className="absolute left-1.5 w-7 h-7 rounded-full bg-[#DCE7FB] flex items-center justify-center pointer-events-none">
-                  <Phone className="w-3.5 h-3.5 text-[#0D3E99] fill-[#0D3E99]" />
-                </span>
+                <Phone className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#C9A961]" />
               </div>
             </div>
 
-            {/* Password Field */}
             <div>
-              <label
-                htmlFor="login-password-input"
-                className="flex items-center gap-1.5 text-[12.5px] font-extrabold text-[#0B2A6B] mb-1 pr-1"
-              >
-                <Lock className="w-3.5 h-3.5 text-[#144EB8] fill-[#144EB8]" />
-                <span>كلمة المرور:</span>
-              </label>
-              <div className="relative flex items-center rounded-full bg-gradient-to-b from-[#EDF2FA] to-[#FFFFFF] border border-[#C6D6F2] shadow-[inset_0_2px_4px_rgba(12,42,107,0.08)] focus-within:border-[#1062EA] focus-within:ring-2 focus-within:ring-[#1062EA]/20">
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                  className="absolute right-2.5 p-1 text-[#0D3E99] hover:text-[#1062EA] transition z-10"
-                >
-                  {showPassword ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-                </button>
+              <label htmlFor="merchant-password" className="mb-1 block text-[11px] font-extrabold">كلمة المرور</label>
+              <div className="relative">
                 <input
-                  id="login-password-input"
+                  id="merchant-password"
                   type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="أدخل كلمة المرور..."
-                  dir={password ? 'ltr' : 'rtl'}
-                  className="w-full text-right bg-transparent rounded-full pr-10 pl-12 py-2.5 text-xs font-bold text-[#0B2A6B] placeholder:text-slate-500 focus:outline-none"
+                  placeholder="أدخل كلمة المرور"
+                  dir="ltr"
+                  className={`min-h-10 w-full rounded-xl border px-10 py-2 text-left text-sm font-semibold outline-none transition ${fieldSurface}`}
                   required
                 />
-                <span className="absolute left-1.5 w-7 h-7 rounded-full bg-[#DCE7FB] flex items-center justify-center pointer-events-none">
-                  <Lock className="w-3.5 h-3.5 text-[#0D3E99] fill-[#0D3E99]" />
-                </span>
+                <Lock className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#C9A961]" />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((visible) => !visible)}
+                  aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                  aria-pressed={showPassword}
+                  className={`absolute left-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A961] ${isDarkMode ? 'text-white/60 hover:bg-white/10 hover:text-white' : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-800'}`}
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
               </div>
             </div>
 
             {error && (
-              <div
-                role="alert"
-                className="flex items-center gap-1.5 px-3 py-2 bg-red-50 text-red-700 border border-red-200 rounded-2xl text-[11px] font-bold"
-              >
-                <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+              <div role="alert" className={`flex items-start gap-2 rounded-xl border p-2.5 text-[11px] font-bold leading-5 ${isDarkMode ? 'border-red-400/25 bg-red-950/45 text-red-200' : 'border-red-200 bg-red-50 text-red-800'}`}>
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>{error}</span>
               </div>
             )}
 
-            {/* Primary Login Pill Button */}
             <button
               type="submit"
               disabled={busyLogin}
-              className="w-full relative overflow-hidden rounded-full bg-gradient-to-r from-[#062165] via-[#1164EB] to-[#082E8A] border border-[#72B9FF]/80 shadow-[0_6px_16px_rgba(12,73,189,0.42)] py-2.5 px-4 flex items-center justify-center gap-2 text-white font-extrabold text-sm hover:brightness-105 active:scale-[0.985] transition disabled:opacity-60"
+              className="group flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#0B3D2E] to-[#176447] px-4 py-2.5 text-sm font-black text-white shadow-lg shadow-emerald-950/20 transition hover:-translate-y-0.5 hover:shadow-xl focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C9A961]/35 active:translate-y-0 disabled:cursor-wait disabled:opacity-65"
             >
-              <span className="pointer-events-none absolute inset-x-4 top-0 h-1/2 rounded-full bg-white/15" />
-              <span className="relative z-10">{busyLogin ? 'جارٍ التحقق…' : 'دخول'}</span>
-              <LogIn className="w-4 h-4 relative z-10" />
-              <span className="absolute left-2 w-6 h-6 rounded-full bg-[#2480FF]/80 border border-white/60 flex items-center justify-center shadow-xs">
-                <ChevronRight className="w-4 h-4 text-white" />
-              </span>
+              {busyLogin ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <ArrowLeft className="h-4 w-4 transition-transform group-hover:-translate-x-1" />}
+              <span>{busyLogin ? 'جارٍ التحقق من الحساب…' : 'دخول إلى متجرك'}</span>
             </button>
 
-            {/* Fingerprint Login Pill Button */}
-            <button
-              type="button"
-              onClick={handleBiometricLogin}
-              disabled={busyBiometric}
-              className="w-full rounded-full bg-gradient-to-b from-[#EAFDF1] to-[#D4F6E0] border-[1.5px] border-[#3C9E4F] text-[#115E24] py-2 px-4 flex items-center justify-center gap-2.5 font-extrabold text-xs shadow-xs hover:brightness-98 active:scale-[0.985] transition disabled:opacity-50"
-            >
-              <Fingerprint className="w-5 h-5 text-[#1B8A38] shrink-0" />
-              <span className="h-4 w-[1.5px] bg-[#3C9E4F]/45" />
-              <span>{busyBiometric ? 'جارٍ التحقق…' : 'الدخول ببصمة الهاتف'}</span>
-            </button>
-
-            {/* Forgot Password & Register Links */}
-            <div className="text-center pt-0.5 space-y-0.5">
+            {biometricEnabled && (
               <button
                 type="button"
-                onClick={() => setShowPasswordHelp(true)}
-                className="inline-flex items-center justify-center gap-1.5 text-[12px] font-extrabold text-[#0B2A6B] underline underline-offset-4 hover:text-[#1062EA]"
+                onClick={handleBiometricLogin}
+                disabled={busyBiometric}
+                className={`flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A961] disabled:cursor-wait disabled:opacity-55 ${isDarkMode ? 'border-[#C9A961]/50 bg-[#C9A961]/10 text-[#F5D989] hover:bg-[#C9A961]/15' : 'border-emerald-900/15 bg-emerald-50/80 text-[#0B3D2E] hover:bg-emerald-100'}`}
               >
-                <ExternalLink className="w-3.5 h-3.5 text-[#0B2A6B]" />
-                <span>نسيت كلمة المرور؟ تواصل مع الإدارة</span>
+                {busyBiometric ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Fingerprint className="h-4 w-4" />}
+                {busyBiometric ? 'جارٍ التحقق بالبصمة…' : 'الدخول ببصمة الهاتف'}
               </button>
-              <div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('register')}
-                  className="text-[11px] font-extrabold text-[#0D53C9] hover:underline"
-                >
-                  ليس لديك حساب؟ إنشاء حساب بقالة جديد
-                </button>
-              </div>
-            </div>
-          </form>
+            )}
 
-          {/* 4-Feature Strip */}
-          <div className="mt-2 rounded-2xl bg-gradient-to-b from-[#FAFBFD] to-[#EAF1FC] border border-[#D3E0F6] py-2 px-1 grid grid-cols-4 divide-x divide-x-reverse divide-[#B7C9E8] text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]">
-            <div className="flex flex-col items-center justify-center px-1 gap-0.5">
-              <div className="relative">
-                <Cloud className="w-5 h-5 text-[#1A73E8] fill-[#1A73E8]" />
-                <RefreshCw className="w-2.5 h-2.5 text-white absolute inset-0 m-auto" />
-              </div>
-              <span className="text-[9.5px] leading-tight font-extrabold text-[#0B2A6B]">يعمل بدون إنترنت</span>
-            </div>
-
-            <div className="flex flex-col items-center justify-center px-1 gap-0.5">
-              <ShieldCheck className="w-5 h-5 text-white fill-[#16A34A]" />
-              <span className="text-[9.5px] leading-tight font-extrabold text-[#0B2A6B]">بياناتك محمية وآمنة</span>
-            </div>
-
-            <div className="flex flex-col items-center justify-center px-1 gap-0.5">
-              <Zap className="w-5 h-5 text-[#F59E0B] fill-[#F59E0B]" />
-              <span className="text-[9.5px] leading-tight font-extrabold text-[#0B2A6B]">سريع وسهل الاستخدام</span>
-            </div>
-
-            <div className="flex flex-col items-center justify-center px-1 gap-0.5">
-              <Headset className="w-5 h-5 text-[#0D3E99]" />
-              <span className="text-[9.5px] leading-tight font-extrabold text-[#0B2A6B]">دعم فني ومساعدة</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Bottom Deep Navy Curved Footer */}
-      <div className="relative mt-2 pt-3.5 pb-3 px-4 bg-gradient-to-b from-[#0A348E] via-[#061F5E] to-[#041238] text-white rounded-t-[26px] shadow-[0_-6px_20px_rgba(6,29,87,0.35)] overflow-hidden shrink-0">
-        {/* Decorative green corner leaves matching the artwork */}
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 64 64"
-          className="pointer-events-none absolute -bottom-2 -right-2 w-12 h-12 opacity-90"
-        >
-          <path d="M58 58 C56 32, 36 18, 12 22 C24 42, 42 54, 58 58 Z" fill="#2E7D32" />
-          <path d="M54 58 C46 42, 32 34, 16 32" stroke="#81C784" strokeWidth="2" fill="none" />
-        </svg>
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 64 64"
-          className="pointer-events-none absolute -bottom-2 -left-2 w-12 h-12 opacity-90"
-        >
-          <path d="M6 58 C8 32, 28 18, 52 22 C40 42, 22 54, 6 58 Z" fill="#2E7D32" />
-          <path d="M10 58 C18 42, 32 34, 48 32" stroke="#81C784" strokeWidth="2" fill="none" />
-        </svg>
-
-        <div className="relative z-10 flex flex-col items-center text-center gap-1.5">
-          <p className="text-[11.5px] font-bold text-white/95 flex items-center justify-center gap-1.5">
-            <span>مع بقالتي برو .. نجاح متجرك بين يديك</span>
-            <Heart className="w-4 h-4 text-[#FACC15]" />
-          </p>
-
-          <div className="flex items-center justify-center gap-2.5 flex-wrap">
-            <a
-              href="https://wa.me/967778228995"
-              dir="ltr"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-b from-[#FFE36E] via-[#F7C625] to-[#D69606] border border-[#FFF4B8] px-3.5 py-1 text-[#061D57] font-mono font-black text-xs shadow-[0_3px_10px_rgba(247,198,37,0.4)] hover:brightness-105 transition"
+            <button
+              type="button"
+              onClick={() => setShowPasswordHelp(true)}
+              className={`flex min-h-8 w-full items-center justify-center gap-1.5 rounded-lg py-1 text-xs font-bold transition hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A961] ${isDarkMode ? 'text-[#F5D989]' : 'text-[#0B3D2E]'}`}
             >
-              <PhoneCall className="w-3.5 h-3.5 text-[#061D57]" />
+              <ShieldCheck className="h-4 w-4" />
+              نسيت كلمة المرور؟ تواصل مع الإدارة
+            </button>
+          </form>
+        </section>
+
+        <footer className="space-y-1.5 pb-1 text-center">
+          <button
+            type="button"
+            onClick={() => onNavigate('register')}
+            className={`inline-flex min-h-8 items-center gap-1 rounded-lg px-3 py-0.5 text-xs font-extrabold transition hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A961] ${isDarkMode ? 'text-white' : 'text-slate-800'}`}
+          >
+            ليس لديك حساب؟ <span className="text-[#C9A961]">إنشاء حساب</span>
+          </button>
+          <div className={`mx-auto w-full max-w-sm rounded-2xl border px-3 py-2 ${isDarkMode ? 'border-[#C9A961]/30 bg-white/[0.04]' : 'border-[#C9A961]/35 bg-[#C9A961]/[0.08]'}`}>
+            <p className={`text-[10px] font-bold ${mutedText}`}>للتواصل مع مالك التطبيق، انقر على الرقم</p>
+            <a href={`https://wa.me/${supportDigits}`} dir="ltr" target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex min-h-8 items-center justify-center gap-2 rounded-full border border-[#C9A961]/45 bg-[#C9A961]/15 px-3.5 py-1 font-mono text-xs font-black text-[#C9A961] transition hover:bg-[#C9A961]/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A961]">
+              <MessageCircle className="h-3.5 w-3.5 text-[#25D366]" />
               <span>+967778228995</span>
             </a>
-            <span className="h-4 w-[1.5px] bg-white/40" />
-            <span className="text-xs font-extrabold text-white">للتواصل معنا</span>
           </div>
-        </div>
+          <p className={`text-[10px] font-bold leading-4 ${mutedText}`}>برمجة وتطوير المهندس: زين العابدين الزبادي</p>
+        </footer>
       </div>
     </div>
   );

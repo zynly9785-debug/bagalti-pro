@@ -14,19 +14,12 @@ import { BarcodeScannerModal } from '../BarcodeScannerModal.tsx';
 
 interface InventoryScreenProps {
   storeId: number;
-  isActive?: boolean;
   onNavigate: (screen: string, params?: Record<string, unknown>) => void;
-  onBack?: () => void;
 }
 
 const CATEGORIES = ['الكل', 'مواد أساسية', 'ألبان وأجبان', 'حبوب وبقوليات', 'زيوت وسمن', 'معلبات', 'مخبوزات', 'مشروبات ومياه'];
 
-export const InventoryScreen: React.FC<InventoryScreenProps> = ({
-  storeId,
-  isActive = true,
-  onNavigate,
-  onBack,
-}) => {
+export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNavigate }) => {
   const { isDarkMode, theme } = useTheme();
   const restriction = db.getStoreRestriction(storeId);
   const isRestricted = restriction.restricted;
@@ -46,10 +39,8 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
   const [editCategory, setEditCategory] = useState('');
 
   useEffect(() => {
-    if (isActive) {
-      loadProducts();
-    }
-  }, [storeId, isActive]);
+    loadProducts();
+  }, [storeId]);
 
   const loadProducts = () => {
     const list = db.getProducts(storeId);
@@ -106,10 +97,9 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
       <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between shadow-md">
         <div className="flex items-center gap-2">
           <button
-            type="button"
-            onClick={() => (onBack ? onBack() : onNavigate('dashboard'))}
+            onClick={() => onNavigate('dashboard')}
             className="p-1 hover:bg-white/10 rounded-full"
-            title="رجوع"
+            title="رجوع للرئيسية"
           >
             <ArrowRight className="w-5 h-5" />
           </button>
@@ -138,7 +128,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
             className={`flex-1 rounded-xl px-3 py-2 text-xs focus:outline-none border ${theme.inputBg}`}
           />
           <Search className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
-          <button onClick={() => setIsScannerOpen(true)} className="bg-[#0B3D2E] text-[#C9A961] px-3 rounded-xl flex items-center gap-1 text-xs font-bold"><Scan className="w-4 h-4"/> مسح</button>
+          <button disabled={isRestricted} onClick={() => setIsScannerOpen(true)} className="bg-[#0B3D2E] text-[#C9A961] px-3 rounded-xl flex items-center gap-1 text-xs font-bold"><Scan className="w-4 h-4"/> مسح</button>
         </div>
 
         {/* Category Pills */}
@@ -249,6 +239,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
 
                   <div className="flex items-center gap-2">
                     <button
+                      disabled={isRestricted}
                       onClick={() => openEditDialog(p)}
                       className="p-1.5 hover:bg-emerald-50 text-[#0B3D2E] rounded-lg transition"
                       title="تعديل السعر والمخزون"
@@ -256,6 +247,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                       <Edit className="w-3.5 h-3.5" />
                     </button>
                     <button
+                      disabled={isRestricted}
                       onClick={() => setDeleteCandidate(p)}
                       className="p-1.5 hover:bg-red-50 text-red-500 rounded-lg transition"
                       title="حذف الصنف (تعطيل)"
@@ -272,6 +264,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
 
       {/* FAB: Add Product */}
       <button
+        disabled={isRestricted}
         onClick={() => onNavigate('addProduct')}
         className="absolute bottom-4 left-4 w-12 h-12 rounded-2xl bg-[#0B3D2E] text-white flex items-center justify-center shadow-xl hover:bg-[#06231A] active:scale-95 transition border border-[#C9A961]"
         title="إضافة صنف جديد"
@@ -283,7 +276,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
       {/* Edit Dialog */}
       {editingProduct && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-xs p-5 shadow-2xl border border-[#C9A961] space-y-3 max-h-[90vh] overflow-y-auto">
+          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-xs p-5 shadow-2xl border border-[#C9A961] space-y-3">
             <h3 className="font-bold text-sm text-[#0B3D2E]">
               تعديل بيانات: {editingProduct.name}
             </h3>
@@ -294,6 +287,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                 <input
                   type="number"
                   value={editSalePrice}
+                  disabled={isRestricted}
                   onChange={(e) => setEditSalePrice(e.target.value)}
                   className="w-full bg-white border border-gray-300 rounded-xl p-2 font-mono font-bold"
                 />
@@ -304,6 +298,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                 <input
                   type="number"
                   value={editCostPrice}
+                  disabled={isRestricted}
                   onChange={(e) => setEditCostPrice(e.target.value)}
                   className="w-full bg-white border border-gray-300 rounded-xl p-2 font-mono"
                 />
@@ -314,6 +309,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                 <input
                   type="number"
                   value={editQuantity}
+                  disabled={isRestricted}
                   onChange={(e) => setEditQuantity(e.target.value)}
                   className="w-full bg-white border border-gray-300 rounded-xl p-2 font-mono"
                 />
@@ -324,6 +320,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                 <input
                   type="date"
                   value={editExpiryDate}
+                  disabled={isRestricted}
                   onChange={(e) => setEditExpiryDate(e.target.value)}
                   className="w-full bg-white border border-gray-300 rounded-xl p-2 font-mono text-xs"
                 />
@@ -332,6 +329,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
 
             <div className="flex gap-2 pt-2">
               <button
+                disabled={isRestricted}
                 onClick={handleSaveEdit}
                 className="flex-1 bg-[#0B3D2E] text-white py-2 rounded-xl font-bold text-xs hover:bg-[#06231A]"
               >
@@ -351,7 +349,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
       {/* Delete Confirmation Dialog */}
       {deleteCandidate && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-xs p-5 shadow-2xl border border-red-300 text-center space-y-3 max-h-[90vh] overflow-y-auto">
+          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-xs p-5 shadow-2xl border border-red-300 text-center space-y-3">
             <div className="w-10 h-10 rounded-full bg-red-100 text-[#8B2E2E] flex items-center justify-center mx-auto">
               <AlertTriangle className="w-5 h-5" />
             </div>
@@ -361,6 +359,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
             </p>
             <div className="flex gap-2 pt-2">
               <button
+                disabled={isRestricted}
                 onClick={handleConfirmDelete}
                 className="flex-1 bg-[#8B2E2E] text-white py-2 rounded-xl font-bold text-xs hover:bg-red-900"
               >

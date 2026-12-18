@@ -19,17 +19,11 @@ import {
   Moon,
 } from 'lucide-react';
 import { AndroidPhoneFrame } from './components/simulator/AndroidPhoneFrame.tsx';
+import { StoreBottomNavigation } from './components/simulator/StoreBottomNavigation.tsx';
 import { OwnerSecretDialog } from './components/simulator/OwnerSecretDialog.tsx';
-import { QuickBottomNav } from './components/simulator/QuickBottomNav.tsx';
 import { AndroidCodeInspector } from './components/code-inspector/AndroidCodeInspector.tsx';
 import { PublishModal } from './components/PublishModal.tsx';
 import { ThemeProvider, useTheme } from './context/ThemeContext.tsx';
-import {
-  isAuthenticatedScreen,
-  popNavigationEntry,
-  pushNavigationEntry,
-  type NavigationEntry,
-} from './utils/navigationHistory.ts';
 
 // Screens
 import { LoginScreen } from './components/simulator/screens/LoginScreen.tsx';
@@ -48,22 +42,16 @@ import { CloudOwnerScreen } from './components/simulator/screens/CloudOwnerScree
 import { OwnerScreen } from './components/simulator/screens/OwnerScreen.tsx';
 
 import { db } from './db/sqlite-simulation.ts';
-import { startAutoSync, startCloudBackupScheduler } from './services/syncService.ts';
-import { ensureTodayDailyBackup, startMidnightBackupScheduler } from './services/dailyLocalBackup.ts';
-import { touchCloudStoreActivity } from './services/inactiveStoresService.ts';
+import { startAutoSync } from './services/syncService.ts';
+import { dailyLocalSync } from './services/dailyLocalSyncService.ts';
 import { supabase } from './supabaseClient.ts';
 
 function AppContent() {
   const { isDarkMode, toggleDarkMode, theme } = useTheme();
   const [activeTab, setActiveTab] = useState<'simulator' | 'code'>('simulator');
   const [currentScreen, setCurrentScreen] = useState<string>('login');
-  const [screenHistory, setScreenHistory] = useState<NavigationEntry[]>([{ screen: 'login', params: {} }]);
-  const [screenParamsByScreen, setScreenParamsByScreen] = useState<Record<string, Record<string, unknown>>>({});
-  const [visitedScreens, setVisitedScreens] = useState<string[]>([]);
-  const [sessionEpoch, setSessionEpoch] = useState<number>(1);
-  const [navigationNonce, setNavigationNonce] = useState<number>(1);
-  const [posCartCount, setPosCartCount] = useState<number>(0);
-  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(0);
+  const [screenHistory, setScreenHistory] = useState<string[]>(['login']);
+  const [screenParams, setScreenParams] = useState<Record<string, any>>({});
 
   const [activeStoreId, setActiveStoreId] = useState<number>(1);
   const [isOwnerDoorOpen, setIsOwnerDoorOpen] = useState(false);
@@ -81,53 +69,20 @@ function AppContent() {
     }
   }, []);
 
-  const navigateTo = useCallback((screen: string, params: Record<string, unknown> = {}) => {
-    const prefs = db.getSharedPreferences();
-    if (prefs.store_id && prefs.store_id !== activeStoreId) {
-      setActiveStoreId(prefs.store_id);
-      setVisitedScreens([]);
-      setPosCartCount(0);
-      setSessionEpoch((e) => e + 1);
-    }
-
-    if (screen === 'login') {
-      setVisitedScreens([]);
-      setScreenParamsByScreen({});
-      setPosCartCount(0);
-      setUnreadNotificationsCount(0);
-      setSessionEpoch((e) => e + 1);
-      setScreenHistory([{ screen: 'login', params }]);
-      setCurrentScreen('login');
-      return;
-    }
-
-    setNavigationNonce((n) => n + 1);
-    setScreenHistory((prev) => pushNavigationEntry(prev, screen, params));
-    if (isAuthenticatedScreen(screen)) {
-      setVisitedScreens((prev) => (prev.includes(screen) ? prev : [...prev, screen]));
-      setScreenParamsByScreen((prev) => ({
-        ...prev,
-        [screen]:
-          Object.keys(params).length > 0
-            ? params
-            : screen === 'settings'
-            ? {}
-            : prev[screen] || {},
-      }));
-    }
-    setCurrentScreen(screen);
-  }, [activeStoreId]);
-
   useEffect(() => {
     if (currentScreen === 'login' || currentScreen === 'owner') return;
     const minutes = db.getSharedPreferences().auto_lock_minutes || 5;
     let timer = window.setTimeout(() => {
-      navigateTo('login');
+      setScreenParams({});
+      setScreenHistory(['login']);
+      setCurrentScreen('login');
     }, minutes * 60 * 1000);
     const resetTimer = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        navigateTo('login');
+        setScreenParams({});
+        setScreenHistory(['login']);
+        setCurrentScreen('login');
       }, minutes * 60 * 1000);
     };
     const events: (keyof WindowEventMap)[] = ['pointerdown', 'keydown', 'touchstart'];
@@ -136,56 +91,44 @@ function AppContent() {
       window.clearTimeout(timer);
       events.forEach((event) => window.removeEventListener(event, resetTimer));
     };
-  }, [currentScreen, navigateTo]);
-
-  const isAuthView = isAuthenticatedScreen(currentScreen);
+  }, [currentScreen]);
 
   useEffect(() => {
-    if (!isAuthView) return;
-    db.touchUserActivity(activeStoreId);
+    if (currentScreen !== 'dashboard' || !db.getSharedPreferences().cloud_store_id) return;
+    return startAutoSync();
+  }, [currentScreen, activeStoreId]);
+
+  useEffect(() => dailyLocalSync.startLifecycle(() => db.getRawState()), []);
+
+  const navigateTo = (screen: string, params: Record<string, any> = {}, replaceHistory = false) => {
     const prefs = db.getSharedPreferences();
-    if (!prefs.cloud_store_id) return;
-    void touchCloudStoreActivity(prefs.cloud_store_id).catch(() => undefined);
-    const stopSync = prefs.sync_auto_enabled === false ? () => {} : startAutoSync();
-    const stopCloudBackup = startCloudBackupScheduler();
-    return () => {
-      stopSync();
-      stopCloudBackup();
-    };
-  }, [isAuthView, activeStoreId]);
-
-  const activeStoreIdRef = React.useRef(activeStoreId);
-  activeStoreIdRef.current = activeStoreId;
-
-  useEffect(() => {
-    if (!db.findUserById(activeStoreId) && db.getProducts(activeStoreId).length === 0) return;
-    void ensureTodayDailyBackup(activeStoreId, 'startup');
-  }, [activeStoreId, currentScreen]);
-
-  useEffect(() => {
-    return startMidnightBackupScheduler(() => activeStoreIdRef.current);
-  }, []);
+    if (prefs.store_id) {
+      setActiveStoreId(prefs.store_id);
+    }
+    setScreenParams(params);
+    setCurrentScreen(screen);
+    setScreenHistory((prev) => {
+      if (replaceHistory) return [screen];
+      if (prev[prev.length - 1] === screen) return prev;
+      return [...prev, screen];
+    });
+  };
 
   const handleBack = useCallback(() => {
     setScreenHistory((prev) => {
-      const result = popNavigationEntry(prev);
-      if (!result.didPop && isNativeApp && (currentScreen === 'login' || currentScreen === 'dashboard')) {
+      if (prev.length > 1) {
+        const nextHistory = [...prev];
+        nextHistory.pop();
+        const prevScreen = nextHistory[nextHistory.length - 1];
+        setCurrentScreen(prevScreen);
+        return nextHistory;
+      }
+      if (isNativeApp && (currentScreen === 'login' || currentScreen === 'dashboard')) {
         CapApp.exitApp();
         return prev;
       }
-      if (isAuthenticatedScreen(result.target.screen)) {
-        setVisitedScreens((v) =>
-          v.includes(result.target.screen) ? v : [...v, result.target.screen]
-        );
-        if (Object.keys(result.target.params).length > 0) {
-          setScreenParamsByScreen((p) => ({
-            ...p,
-            [result.target.screen]: result.target.params,
-          }));
-        }
-      }
-      setCurrentScreen(result.target.screen);
-      return result.history;
+      setCurrentScreen('dashboard');
+      return prev;
     });
   }, [currentScreen, isNativeApp]);
 
@@ -206,41 +149,40 @@ function AppContent() {
 
   const handleHome = () => {
     if (currentScreen === 'login' || currentScreen === 'register') {
-      navigateTo('login');
+      setCurrentScreen('login');
     } else {
       navigateTo('dashboard');
     }
   };
 
   const handleRecents = () => {
-    // Quick switch to POS if an invoice is in progress, otherwise dashboard
-    navigateTo(posCartCount > 0 ? 'pos' : 'dashboard');
+    // Quick switch to dashboard
+    navigateTo('dashboard');
   };
 
   const currentUser = db.findUserById(activeStoreId);
   const storeRestriction = db.getStoreRestriction(activeStoreId);
   const isSuspended = storeRestriction.restricted;
 
-  const mountedAuthScreens = isAuthView
-    ? visitedScreens.includes(currentScreen)
-      ? visitedScreens
-      : [...visitedScreens, currentScreen]
-    : visitedScreens;
-
-  const renderAuthenticatedScreen = (screen: string) => {
-    const isActive = currentScreen === screen;
-    const params = screenParamsByScreen[screen] || {};
-
-    switch (screen) {
+  const renderActiveScreen = () => {
+    switch (currentScreen) {
+      case 'login':
+        return (
+          <LoginScreen
+            onNavigate={navigateTo}
+            onOpenOwnerDoor={() => setIsOwnerDoorOpen(true)}
+          />
+        );
+      case 'register':
+        return <RegisterScreen onNavigate={navigateTo} />;
       case 'dashboard':
         return (
           <DashboardScreen
             storeId={activeStoreId}
             isSuspended={isSuspended}
             suspensionReason={currentUser?.suspension_reason || storeRestriction.message}
-            isActive={isActive}
+            showBottomNavigation={!isNativeApp}
             onNavigate={navigateTo}
-            onUnreadCountChange={setUnreadNotificationsCount}
           />
         );
       case 'pos':
@@ -248,37 +190,28 @@ function AppContent() {
           <PosScreen
             storeId={activeStoreId}
             isSuspended={isSuspended}
-            isActive={isActive}
             onNavigate={navigateTo}
-            onBack={handleBack}
-            onCartCountChange={setPosCartCount}
           />
         );
       case 'inventory':
         return (
           <InventoryScreen
             storeId={activeStoreId}
-            isActive={isActive}
             onNavigate={navigateTo}
-            onBack={handleBack}
           />
         );
       case 'addProduct':
         return (
           <AddProductScreen
             storeId={activeStoreId}
-            initialBarcode={typeof params.initialBarcode === 'string' ? params.initialBarcode : ''}
-            isActive={isActive}
-            navigationKey={navigationNonce}
+            initialBarcode={typeof screenParams.initialBarcode === 'string' ? screenParams.initialBarcode : ''}
             onNavigate={navigateTo}
-            onBack={handleBack}
           />
         );
       case 'customers':
         return (
           <CustomersScreen
             storeId={activeStoreId}
-            isActive={isActive}
             onNavigate={navigateTo}
             onBack={handleBack}
           />
@@ -287,116 +220,64 @@ function AppContent() {
         return (
           <StatementScreen
             storeId={activeStoreId}
-            customerId={(params.customerId as number) || 1}
-            customerName={(params.customerName as string) || 'عميل'}
-            customerPhone={params.customerPhone as string | undefined}
-            totalDebt={(params.totalDebt as number) || 0}
-            isActive={isActive}
+            customerId={screenParams.customerId || 1}
+            customerName={screenParams.customerName || 'عميل'}
+            customerPhone={screenParams.customerPhone}
+            totalDebt={screenParams.totalDebt || 0}
             onNavigate={navigateTo}
-            onBack={handleBack}
           />
         );
       case 'returns':
         return (
           <ReturnsScreen
             storeId={activeStoreId}
-            initialCustomerId={params.customerId as number | undefined}
-            isActive={isActive}
+            initialCustomerId={screenParams.customerId}
             onNavigate={navigateTo}
-            onBack={handleBack}
           />
         );
       case 'settings':
         return (
           <SettingsScreen
             storeId={activeStoreId}
-            initialSection={params.section as SettingsSection | undefined}
-            initialOpenPasswordModal={Boolean(params.openPasswordModal)}
-            isActive={isActive}
-            navigationKey={navigationNonce}
+            initialSection={screenParams.section as SettingsSection | undefined}
+            initialOpenPasswordModal={Boolean(screenParams.openPasswordModal)}
             onNavigate={navigateTo}
-            onBack={handleBack}
           />
         );
       case 'reports':
-        return (
-          <ReportsScreen
-            storeId={activeStoreId}
-            isActive={isActive}
-            onNavigate={navigateTo}
-            onBack={handleBack}
-          />
-        );
+        return <ReportsScreen storeId={activeStoreId} onNavigate={navigateTo} />;
       case 'expenses':
+        return <ExpensesScreen storeId={activeStoreId} onNavigate={navigateTo} />;
+      case 'owner':
+        return supabase ? <CloudOwnerScreen onNavigate={navigateTo} /> : <OwnerScreen onNavigate={navigateTo} />;
+      default:
         return (
-          <ExpensesScreen
+          <DashboardScreen
             storeId={activeStoreId}
-            isActive={isActive}
+            isSuspended={isSuspended}
+            suspensionReason={currentUser?.suspension_reason || storeRestriction.message}
+            showBottomNavigation={!isNativeApp}
             onNavigate={navigateTo}
-            onBack={handleBack}
           />
         );
-      default:
-        return null;
     }
   };
-
-  const renderActiveViewport = () => (
-    <div className="flex-1 w-full min-h-0 flex flex-col overflow-hidden relative">
-      <div className="flex-1 w-full min-h-0 overflow-y-auto flex flex-col relative">
-        {currentScreen === 'login' && (
-          <LoginScreen
-            onNavigate={navigateTo}
-            onOpenOwnerDoor={() => setIsOwnerDoorOpen(true)}
-          />
-        )}
-        {currentScreen === 'register' && (
-          <RegisterScreen onNavigate={navigateTo} onBack={handleBack} />
-        )}
-        {currentScreen === 'owner' &&
-          (supabase ? (
-            <CloudOwnerScreen onNavigate={navigateTo} />
-          ) : (
-            <OwnerScreen onNavigate={navigateTo} />
-          ))}
-
-        {mountedAuthScreens.length > 0 && (
-          <div
-            key={`workspace-${activeStoreId}-${sessionEpoch}`}
-            className={isAuthView ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}
-          >
-            {mountedAuthScreens.map((screen) => {
-              const isActive = currentScreen === screen;
-              return (
-                <div
-                  key={screen}
-                  className={isActive ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}
-                >
-                  {renderAuthenticatedScreen(screen)}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {isAuthView && (
-        <QuickBottomNav
-          currentScreen={currentScreen}
-          posCartCount={posCartCount}
-          unreadNotificationsCount={unreadNotificationsCount}
-          onNavigate={navigateTo}
-        />
-      )}
-    </div>
-  );
 
   if (isNativeApp) {
     return (
       <div
         className={`h-[100dvh] w-full flex flex-col overflow-hidden selection:bg-[#C9A961]/30 transition-colors duration-200 ${theme.screenBg}`}
       >
-        {renderActiveViewport()}
+        <div className="flex-1 w-full overflow-y-auto flex flex-col relative">
+          {renderActiveScreen()}
+        </div>
+
+        {!['login', 'register', 'owner'].includes(currentScreen) && (
+          <StoreBottomNavigation
+            activeScreen={currentScreen}
+            onNavigate={(screen) => navigateTo(screen, {}, true)}
+          />
+        )}
 
         <OwnerSecretDialog
           isOpen={isOwnerDoorOpen}
@@ -418,11 +299,11 @@ function AppContent() {
       <header className="bg-[#0B3D2E] text-white border-b-2 border-[#C9A961] shadow-lg sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-full overflow-hidden bg-[#06231A] shadow-md border-2 border-[#C9A961] shrink-0">
+            <div className="w-10 h-10 rounded-2xl bg-[#072452] overflow-hidden shadow-md border-2 border-[#C9A961] shrink-0">
               <img
-                src="/assets/aistudio/bagalati-pro-logo_d67f6f1e.jpg"
-                alt="شعار وبروفايل التطبيق"
-                className="w-full h-full object-cover scale-[1.14]"
+                src="/assets/aistudio/file_0000000083c08211aa41021f4ced65a1_ffc5d54c.png"
+                alt="بقالتي برو"
+                className="w-full h-full scale-[1.04] object-cover"
               />
             </div>
             <div>
@@ -431,7 +312,7 @@ function AppContent() {
                   بقالتي برو <span className="text-[#C9A961] font-mono text-sm">(Android POS)</span>
                 </h1>
                 <span className="bg-emerald-900 text-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-full border border-emerald-700">
-                  Native Kotlin &amp; Room
+                  Native Java & XML
                 </span>
               </div>
               <p className="text-[11px] text-emerald-100/80">
@@ -441,7 +322,7 @@ function AppContent() {
           </div>
 
           {/* Mode Switcher Tabs & Quick Theme Toggle */}
-          <div className="flex flex-wrap items-center gap-2 bg-[#06231A] p-1 rounded-2xl border border-emerald-900">
+          <div className="flex items-center gap-2 bg-[#06231A] p-1 rounded-2xl border border-emerald-900">
             {/* Quick Dark Mode / Light Mode Toggle */}
             <button
               onClick={toggleDarkMode}
@@ -473,7 +354,7 @@ function AppContent() {
               }`}
             >
               <Code2 className="w-4 h-4" />
-              <span>مستودع كود Kotlin و Room (.ZIP)</span>
+              <span>مستودع كود Java و XML (.ZIP)</span>
             </button>
 
             <button
@@ -501,7 +382,7 @@ function AppContent() {
                 onHome={handleHome}
                 onRecents={handleRecents}
               >
-                {renderActiveViewport()}
+                {renderActiveScreen()}
               </AndroidPhoneFrame>
             </div>
 
@@ -626,9 +507,6 @@ function AppContent() {
                   onClick={() => {
                     const nextId = activeStoreId === 1 ? 2 : 1;
                     setActiveStoreId(nextId);
-                    setVisitedScreens([]);
-                    setPosCartCount(0);
-                    setSessionEpoch((e) => e + 1);
                     db.saveSharedPreferences({ user_id: nextId, store_id: nextId });
                     navigateTo('dashboard');
                   }}
