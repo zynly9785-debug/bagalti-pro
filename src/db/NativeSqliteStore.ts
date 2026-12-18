@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { CapacitorSQLite, SQLiteConnection, type SQLiteDBConnection } from '@capacitor-community/sqlite';
-import { clearApplicationRecords, runInExistingTransaction } from './sqliteTransactionUtils.ts';
+import { clearApplicationRecords, runInExistingTransaction, writePreferencesInTransaction } from './sqliteTransactionUtils.ts';
 
 const DATABASE_NAME = 'bagalati_pro';
 const DATABASE_VERSION = 1;
@@ -157,7 +157,14 @@ export class NativeSqliteStore {
     const result = await this.requireDatabase().query('SELECT key, value_json FROM app_preferences');
     if (!result.values?.length) return null;
     const prefs: Record<string, unknown> = {};
-    for (const row of result.values as { key: string; value_json: string }[]) prefs[row.key] = JSON.parse(row.value_json);
+    for (const row of result.values as { key: string; value_json: string }[]) {
+      if (!row || typeof row.key !== 'string' || typeof row.value_json !== 'string') continue;
+      try {
+        prefs[row.key] = JSON.parse(row.value_json);
+      } catch {
+        // Ignore single malformed preference row rather than losing all settings.
+      }
+    }
     return prefs as T;
   }
 
@@ -166,9 +173,7 @@ export class NativeSqliteStore {
       const db = this.requireDatabase();
       await db.beginTransaction();
       try {
-        for (const [key, value] of Object.entries(prefs)) {
-          await runInExistingTransaction(db, 'INSERT INTO app_preferences(key,value_json) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json', [key, JSON.stringify(value)]);
-        }
+        await writePreferencesInTransaction(db, prefs as Record<string, unknown>);
         await db.commitTransaction();
       } catch (error) {
         await db.rollbackTransaction().catch(() => undefined);

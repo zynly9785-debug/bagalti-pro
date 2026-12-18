@@ -15,12 +15,12 @@ export interface AndroidFile {
 export const ANDROID_SOURCE_FILES: AndroidFile[] = [
   // 1. DatabaseHelper.java
   {
-    path: 'app/src/main/java/com/grocery/pos/DatabaseHelper.java',
+    path: 'app/src/main/java/com/baqalatypro/pos/DatabaseHelper.java',
     name: 'DatabaseHelper.java',
     language: 'java',
     category: 'database',
     description: 'فئة إدارة قاعدة بيانات SQLite والجداول الستة مع عزل البيانات بـ store_id',
-    content: `package com.grocery.pos;
+    content: `package com.baqalatypro.pos;
 
 import android.content.ContentValues;
 import android.content.Context;
@@ -426,12 +426,12 @@ public class DatabaseHelper extends SQLiteOpenHelper {
 
   // 2. LoginActivity.java
   {
-    path: 'app/src/main/java/com/grocery/pos/LoginActivity.java',
+    path: 'app/src/main/java/com/baqalatypro/pos/LoginActivity.java',
     name: 'LoginActivity.java',
     language: 'java',
     category: 'activities',
     description: 'شاشة تسجيل الدخول ومنطق 10 نقرات للوحة المالك وزر نسيت الرمز مع سؤال "من أنت؟"',
-    content: `package com.grocery.pos;
+    content: `package com.baqalatypro.pos;
 
 import android.app.AlertDialog;
 import android.content.Context;
@@ -570,12 +570,12 @@ public class LoginActivity extends AppCompatActivity {
 
   // 3. RegisterActivity.java
   {
-    path: 'app/src/main/java/com/grocery/pos/RegisterActivity.java',
+    path: 'app/src/main/java/com/baqalatypro/pos/RegisterActivity.java',
     name: 'RegisterActivity.java',
     language: 'java',
     category: 'activities',
     description: 'شاشة إنشاء حساب بقالة جديد، القوائم المنسدلة، واشتراك 60 يوماً مجاناً',
-    content: `package com.grocery.pos;
+    content: `package com.baqalatypro.pos;
 
 import android.app.AlertDialog;
 import android.content.Context;
@@ -711,12 +711,12 @@ public class RegisterActivity extends AppCompatActivity {
 
   // 4. DashboardActivity.java
   {
-    path: 'app/src/main/java/com/grocery/pos/DashboardActivity.java',
+    path: 'app/src/main/java/com/baqalatypro/pos/DashboardActivity.java',
     name: 'DashboardActivity.java',
     language: 'java',
     category: 'activities',
     description: 'الشاشة الرئيسية: بطاقات الإحصائيات الأربع، تنبيه الحساب الموقوف، والشريط السفلي',
-    content: `package com.grocery.pos;
+    content: `package com.baqalatypro.pos;
 
 import android.content.Context;
 import android.content.Intent;
@@ -867,12 +867,12 @@ public class DashboardActivity extends AppCompatActivity {
 
   // 5. PosActivity.java
   {
-    path: 'app/src/main/java/com/grocery/pos/PosActivity.java',
+    path: 'app/src/main/java/com/baqalatypro/pos/PosActivity.java',
     name: 'PosActivity.java',
     language: 'java',
     category: 'activities',
     description: 'شاشة نقطة البيع (POS): باركود ZXing، بحث تلقائي، حساب الديون، طباعة ومشاركة واتساب',
-    content: `package com.grocery.pos;
+    content: `package com.baqalatypro.pos;
 
 import android.app.AlertDialog;
 import android.content.Context;
@@ -1291,12 +1291,12 @@ public class PosActivity extends AppCompatActivity {
 
   // 6. AddProductActivity.java
   {
-    path: 'app/src/main/java/com/grocery/pos/AddProductActivity.java',
+    path: 'app/src/main/java/com/baqalatypro/pos/AddProductActivity.java',
     name: 'AddProductActivity.java',
     language: 'java',
     category: 'activities',
     description: 'إضافة منتج جديد، فحص الباركود، وحساب سعر القطعة من الكرتون برمجياً',
-    content: `package com.grocery.pos;
+    content: `package com.baqalatypro.pos;
 
 import android.content.Context;
 import android.content.Intent;
@@ -1437,12 +1437,12 @@ public class AddProductActivity extends AppCompatActivity {
 
   // 7. InventoryActivity.java
   {
-    path: 'app/src/main/java/com/grocery/pos/InventoryActivity.java',
+    path: 'app/src/main/java/com/baqalatypro/pos/InventoryActivity.java',
     name: 'InventoryActivity.java',
     language: 'java',
     category: 'activities',
     description: 'إدارة المخزون، الحذف الناعم (is_active = 0)، وتعديل الأسعار والكمية',
-    content: `package com.grocery.pos;
+    content: `package com.baqalatypro.pos;
 
 import android.app.AlertDialog;
 import android.content.Context;
@@ -1597,12 +1597,12 @@ public class InventoryActivity extends AppCompatActivity {
 
   // 8. CustomersActivity.java
   {
-    path: 'app/src/main/java/com/grocery/pos/CustomersActivity.java',
+    path: 'app/src/main/java/com/baqalatypro/pos/CustomersActivity.java',
     name: 'CustomersActivity.java',
     language: 'java',
     category: 'activities',
     description: 'شاشة العملاء والديون مع أزرار: تسديد، كشف حساب، ومرتجع',
-    content: `package com.grocery.pos;
+    content: `package com.baqalatypro.pos;
 
 import android.app.AlertDialog;
 import android.content.Context;
@@ -1772,12 +1772,12 @@ public class CustomersActivity extends AppCompatActivity {
 
   // 9. StatementActivity.java
   {
-    path: 'app/src/main/java/com/grocery/pos/StatementActivity.java',
+    path: 'app/src/main/java/com/baqalatypro/pos/StatementActivity.java',
     name: 'StatementActivity.java',
     language: 'java',
     category: 'activities',
     description: 'كشف حساب تفصيلي للعميل ومشاركته عبر تطبيق واتساب',
-    content: `package com.grocery.pos;
+    content: `package com.baqalatypro.pos;
 
 import android.content.Context;
 import android.content.Intent;
@@ -1905,12 +1905,12 @@ public class StatementActivity extends AppCompatActivity {
 
   // 10. ReturnsActivity.java
   {
-    path: 'app/src/main/java/com/grocery/pos/ReturnsActivity.java',
+    path: 'app/src/main/java/com/baqalatypro/pos/ReturnsActivity.java',
     name: 'ReturnsActivity.java',
     language: 'java',
     category: 'activities',
     description: 'شاشة المرتجعات: مرتجع من فاتورة سابقة ومرتجع دائن لحساب الزبون',
-    content: `package com.grocery.pos;
+    content: `package com.baqalatypro.pos;
 
 import android.app.AlertDialog;
 import android.content.Context;
@@ -2050,12 +2050,12 @@ public class ReturnsActivity extends AppCompatActivity {
 
   // 11. SettingsActivity.java
   {
-    path: 'app/src/main/java/com/grocery/pos/SettingsActivity.java',
+    path: 'app/src/main/java/com/baqalatypro/pos/SettingsActivity.java',
     name: 'SettingsActivity.java',
     language: 'java',
     category: 'activities',
     description: 'شاشة الإعدادات: بيانات المتجر، بصمة BiometricPrompt، نسخ احتياطي مضغوط لـ Gmail، والاشتراك',
-    content: `package com.grocery.pos;
+    content: `package com.baqalatypro.pos;
 
 import android.app.AlertDialog;
 import android.content.Context;
@@ -2245,12 +2245,12 @@ public class SettingsActivity extends AppCompatActivity {
 
   // 12. OwnerActivity.java
   {
-    path: 'app/src/main/java/com/grocery/pos/OwnerActivity.java',
+    path: 'app/src/main/java/com/baqalatypro/pos/OwnerActivity.java',
     name: 'OwnerActivity.java',
     language: 'java',
     category: 'activities',
     description: 'لوحة تحكم المالك السرية: إحصائيات المشتركين، تعديل السعر ومدة الأيام يدوياً، وإنشاء باقات الاشتراكات المخصصة',
-    content: `package com.grocery.pos;
+    content: `package com.baqalatypro.pos;
 
 import android.app.AlertDialog;
 import android.database.Cursor;
@@ -3138,7 +3138,7 @@ public class OwnerActivity extends AppCompatActivity {
     description: 'ملف بيان التطبيق: تفعيل RTL، صلاحيات الكاميرا والبصمة، وكل الـ Activities',
     content: `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.grocery.pos">
+    package="com.baqalatypro.pos">
 
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
@@ -3175,7 +3175,7 @@ public class OwnerActivity extends AppCompatActivity {
 
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="com.grocery.pos.provider"
+            android:authorities="com.baqalatypro.pos.provider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data
@@ -3199,11 +3199,11 @@ public class OwnerActivity extends AppCompatActivity {
     content: `apply plugin: 'com.android.application'
 
 android {
-    namespace 'com.grocery.pos'
+    namespace 'com.baqalatypro.pos'
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.grocery.pos"
+        applicationId "com.baqalatypro.pos"
         minSdk 23
         targetSdk 34
         versionCode 1

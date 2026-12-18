@@ -42,7 +42,7 @@ import { CloudOwnerScreen } from './components/simulator/screens/CloudOwnerScree
 import { OwnerScreen } from './components/simulator/screens/OwnerScreen.tsx';
 
 import { db } from './db/sqlite-simulation.ts';
-import { startAutoSync } from './services/syncService.ts';
+import { maybeRunScheduledCloudBackup, startAutoSync } from './services/syncService.ts';
 import { dailyLocalSync } from './services/dailyLocalSyncService.ts';
 import { supabase } from './supabaseClient.ts';
 
@@ -95,7 +95,22 @@ function AppContent() {
 
   useEffect(() => {
     if (currentScreen !== 'dashboard' || !db.getSharedPreferences().cloud_store_id) return;
-    return startAutoSync();
+    const stopAutoSync = startAutoSync();
+    void maybeRunScheduledCloudBackup('startup');
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void maybeRunScheduledCloudBackup('resume');
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    const stopShiftListener = db.subscribeShiftClosed(() => {
+      void maybeRunScheduledCloudBackup('shift_close');
+    });
+    return () => {
+      stopAutoSync();
+      document.removeEventListener('visibilitychange', onVisible);
+      stopShiftListener();
+    };
   }, [currentScreen, activeStoreId]);
 
   useEffect(() => dailyLocalSync.startLifecycle(() => db.getRawState()), []);
@@ -354,7 +369,7 @@ function AppContent() {
               }`}
             >
               <Code2 className="w-4 h-4" />
-              <span>مستودع كود Java و XML (.ZIP)</span>
+              <span>مستودع كود Android الأصلي</span>
             </button>
 
             <button

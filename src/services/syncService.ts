@@ -3,6 +3,7 @@ import type { DatabaseState, } from '../db/sqlite-simulation.ts';
 import type { SharedPreferences } from '../types/index.ts';
 import { supabase } from '../supabaseClient.ts';
 import { syncCloudStoreNotifications } from './notificationsService.ts';
+import { CloudBackupTrigger, shouldRunScheduledCloudBackup } from '../utils/backupPolicy.ts';
 
 type Entity = 'product' | 'customer' | 'sale' | 'sale_item' | 'return' | 'expense' | 'quick_product' | 'store_preferences' | 'customer_payment' | 'customer_ledger' | 'customer_payment_plan' | 'customer_communication' | 'customer_merge' | 'drawer_shift';
 type SyncRow = { store_id: string; entity: Entity; record_id: string; record_data: Record<string, unknown>; device_id: string; updated_at?: string; deleted_at?: string | null };
@@ -226,7 +227,9 @@ export async function createCloudSnapshot(): Promise<CloudSnapshotResult> {
     record_count: recordCount,
   }).select('id,created_at,record_count').single();
   if (error) throw error;
-  return { id: String(data.id), createdAt: String(data.created_at), recordCount: Number(data.record_count || recordCount) };
+  const createdAt = String(data.created_at || new Date().toISOString());
+  db.saveSharedPreferences({ last_cloud_backup_at: createdAt });
+  return { id: String(data.id), createdAt, recordCount: Number(data.record_count || recordCount) };
 }
 
 export async function restoreCloudSnapshot(): Promise<CloudSnapshotResult> {
@@ -303,7 +306,9 @@ export async function synchronizeStore(): Promise<SyncResult> {
         if (error) throw error;
         uploaded += batch.length;
       }
-      return { uploaded, downloaded: downloadedRows.length, completedAt: new Date().toISOString() };
+      const completedAt = new Date().toISOString();
+      db.saveSharedPreferences({ last_cloud_sync_at: completedAt });
+      return { uploaded, downloaded: downloadedRows.length, completedAt };
     } finally {
       await syncCloudStoreNotifications(localStoreId, cloudStoreId).catch(() => undefined);
     }
@@ -332,4 +337,26 @@ export function startAutoSync(onResult?: (result: SyncResult | null, error?: Err
     document.removeEventListener('visibilitychange', onVisible);
     window.clearInterval(timer);
   };
+}
+
+let activeScheduledCloudBackup: Promise<CloudSnapshotResult | null> | null = null;
+
+/**
+ * Triggers a scheduled cloud snapshot strictly according to `cloud_backup_frequency`
+ * and completely independent of local `backup_retain_count`.
+ * Non-blocking and safe when offline.
+ */
+export async function maybeRunScheduledCloudBackup(
+  trigger: CloudBackupTrigger,
+): Promise<CloudSnapshotResult | null> {
+  if (!supabase || typeof navigator !== 'undefined' && !navigator.onLine) return null;
+  const prefs = db.getSharedPreferences();
+  if (!shouldRunScheduledCloudBackup(prefs, trigger)) return null;
+  if (activeScheduledCloudBackup) return activeScheduledCloudBackup;
+  activeScheduledCloudBackup = createCloudSnapshot()
+    .catch(() => null)
+    .finally(() => {
+      activeScheduledCloudBackup = null;
+    });
+  return activeScheduledCloudBackup;
 }

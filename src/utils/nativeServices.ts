@@ -4,6 +4,11 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import JSZip from 'jszip';
 import { db } from '../db/sqlite-simulation.ts';
+import {
+  hasUnsyncedLocalChanges,
+  normalizeBackupRetainCount,
+  selectLocalBackupFilesToPrune,
+} from './backupPolicy.ts';
 
 const BIOMETRIC_SERVER = 'com.baqalatypro.pos.login';
 export async function isBiometricReady(): Promise<boolean> {
@@ -56,10 +61,38 @@ export async function createLocalBackup(storeId: number): Promise<string> {
   const zip = new JSZip();
   zip.file('grocery_pos_database.json', JSON.stringify({ app: 'بقالتي برو', version: 1, createdAt: new Date().toISOString(), storeId, credentialsExcluded: true, data: snapshot }, null, 2));
   const base64 = await zip.generateAsync({ type: 'base64', compression: 'DEFLATE', compressionOptions: { level: 6 } });
-  const name = `بقالتي برو/نسخة_${fileDateStamp()}.zip`;
+  const fileName = `نسخة_${fileDateStamp()}.zip`;
+  const name = `بقالتي برو/${fileName}`;
+  const prefs = db.getSharedPreferences();
+  const retainCount = normalizeBackupRetainCount(prefs.backup_retain_count);
   if (Capacitor.isNativePlatform()) {
     await Filesystem.writeFile({ path: name, data: base64, directory: Directory.Documents, recursive: true });
-    return `تم حفظ النسخة في مجلد مستندات التطبيق باسم ${name.split('/').pop()} (ملف ZIP غير مشفر؛ احفظه في مكان آمن)`;
+    // Confirm the newly created backup exists and is non-empty before evaluating retention.
+    const written = await Filesystem.stat({ path: name, directory: Directory.Documents }).catch(() => null);
+    if (!written || (typeof written.size === 'number' && written.size <= 0)) {
+      throw new Error('تعذر التحقق من سلامة النسخة الجديدة؛ تم الإبقاء على جميع النسخ السابقة.');
+    }
+    const unsynced = hasUnsyncedLocalChanges(db.getRawState(), prefs);
+    let prunedCount = 0;
+    if (!unsynced) {
+      try {
+        const listing = await Filesystem.readdir({ path: 'بقالتي برو', directory: Directory.Documents });
+        const existingNames = listing.files.map((entry) => (typeof entry === 'string' ? entry : entry.name));
+        const toPrune = selectLocalBackupFilesToPrune(existingNames, fileName, retainCount, unsynced);
+        for (const oldFile of toPrune) {
+          await Filesystem.deleteFile({ path: `بقالتي برو/${oldFile}`, directory: Directory.Documents }).catch(() => undefined);
+          prunedCount += 1;
+        }
+      } catch {
+        // Non-fatal: keep newly saved backup and ignore directory cleanup failure.
+      }
+    }
+    const retentionNote = unsynced
+      ? 'تم الإبقاء على جميع النسخ السابقة لوجود بيانات لم تُزامن سحابياً بعد.'
+      : prunedCount > 0
+      ? `سياسة الاحتفاظ المحلية: ${retainCount} نسخة (تم تنظيف ${prunedCount} نسخة أقدم بعد تأكيد الحفظ).`
+      : `سياسة الاحتفاظ المحلية: ${retainCount} نسخة.`;
+    return `تم حفظ النسخة في مجلد مستندات التطبيق باسم ${fileName} (ملف ZIP غير مشفر؛ احفظه في مكان آمن). ${retentionNote}`;
   }
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
   const url = URL.createObjectURL(blob);

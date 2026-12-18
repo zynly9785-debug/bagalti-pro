@@ -364,6 +364,8 @@ export interface SharedPreferences {
   sync_auto_enabled?: boolean;
   sync_wifi_only?: boolean;
   cloud_backup_frequency?: 'manual' | 'daily' | 'weekly' | 'shift_close';
+  last_cloud_sync_at?: string;
+  last_cloud_backup_at?: string;
   auto_lock_minutes?: 1 | 5 | 15 | 30 | 60;
   thermal_printer?: string;
   thermal_printer_address?: string;

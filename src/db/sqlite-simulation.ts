@@ -62,6 +62,7 @@ class SQLiteDatabaseHelper {
   private readonly mutationListeners = new Set<
     (previousState: DatabaseState | undefined, nextState: DatabaseState) => void
   >();
+  private readonly shiftCloseListeners = new Set<() => void>();
 
   constructor() {
     this.state = this.loadState();
@@ -79,6 +80,13 @@ class SQLiteDatabaseHelper {
     this.mutationListeners.add(listener);
     return () => {
       this.mutationListeners.delete(listener);
+    };
+  }
+
+  public subscribeShiftClosed(listener: () => void): () => void {
+    this.shiftCloseListeners.add(listener);
+    return () => {
+      this.shiftCloseListeners.delete(listener);
     };
   }
 
@@ -309,14 +317,27 @@ class SQLiteDatabaseHelper {
 
   public saveSharedPreferences(prefs: Partial<SharedPreferences>) {
     const before = this.sharedPreferences;
-    const updated = { ...before, ...prefs };
+    const updated: SharedPreferences = { ...before };
+    const removedKeys: string[] = [];
+    for (const [key, value] of Object.entries(prefs)) {
+      if (value === undefined) {
+        delete (updated as unknown as Record<string, unknown>)[key];
+        removedKeys.push(key);
+      } else {
+        (updated as unknown as Record<string, unknown>)[key] = value;
+      }
+    }
     const preferenceKeys: (keyof SharedPreferences)[] = ['currency_symbol', 'receipt_footer', 'receipt_width_mm', 'low_stock_alerts_enabled'];
     const preferencesChanged = preferenceKeys.some((key) => Object.prototype.hasOwnProperty.call(prefs, key) && before[key] !== updated[key]);
     if (preferencesChanged) updated.store_preferences_updated_at = new Date().toISOString();
     this.sharedPreferences = updated;
     try {
       if (Capacitor.isNativePlatform() && this.nativeStore.isOpen) {
-        this.nativeStore.savePreferences(updated);
+        const nativePayload: Record<string, unknown> = { ...updated };
+        for (const removedKey of removedKeys) {
+          nativePayload[removedKey] = undefined;
+        }
+        this.nativeStore.savePreferences(nativePayload);
       } else {
         localStorage.setItem(PREFS_KEY, JSON.stringify(updated));
       }
@@ -2203,6 +2224,13 @@ class SQLiteDatabaseHelper {
       is_immutable: true,
     };
     this.persist({ ...this.state, drawer_close_reports: [snapshot, ...existingReports] });
+    this.shiftCloseListeners.forEach((listener) => {
+      try {
+        listener();
+      } catch {
+        // Never block shift closing if post-close listeners fail
+      }
+    });
     return { ...closedShift, report, snapshot };
   }
 

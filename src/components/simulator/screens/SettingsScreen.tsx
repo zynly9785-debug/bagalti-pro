@@ -53,6 +53,7 @@ import {
   updateCloudStoreProfile,
 } from '../../../services/authService.ts';
 import { createCloudSnapshot, restoreCloudSnapshot } from '../../../services/syncService.ts';
+import { normalizeBackupRetainCount } from '../../../utils/backupPolicy.ts';
 import {
   NOTIFICATION_RELAY_PREFIX,
   isNotificationRelayPackage,
@@ -202,7 +203,7 @@ export const SettingsScreen: React.FC<Props> = ({
     setPrinterAddress(p.thermal_printer_address || '');
     setBarcodeSource(p.barcode_source || 'camera');
     setCloudFrequency(p.cloud_backup_frequency || 'manual');
-    setRetainCount(String(p.backup_retain_count || 7));
+    setRetainCount(String(normalizeBackupRetainCount(p.backup_retain_count)));
     setTaxNumber(p.tax_registration_number || '');
     setVatEnabled(!!p.vat_enabled);
     setVatPercent(String(p.vat_percent || 15));
@@ -412,34 +413,36 @@ export const SettingsScreen: React.FC<Props> = ({
     notify('تم تغيير رمز PIN');
   };
 
-  const restore = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const restore = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (isRestricted) {
       notify('الحساب مقيد — مسموح إنشاء النسخ الاحتياطية فقط');
       e.target.value = '';
       return;
     }
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        if (file.name.endsWith('.json')) {
-          const parsed = JSON.parse(String(reader.result));
-          db.restoreFromRawState(parsed.data || parsed);
-        } else {
-          const zip = await JSZip.loadAsync(file);
-          const entry = zip.file('grocery_pos_database.json');
-          if (!entry) throw new Error('الملف لا يحتوي قاعدة بيانات صالحة');
-          const parsed = JSON.parse(await entry.async('text'));
-          db.restoreFromRawState(parsed.data || parsed);
-        }
-        load();
-        notify('تمت استعادة قاعدة البيانات بنجاح');
-      } catch {
-        notify('تعذرت قراءة ملف النسخة الاحتياطية');
+    try {
+      if (file.name.toLowerCase().endsWith('.json')) {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        const rawState = parsed?.data || parsed?.latestSnapshot?.state || parsed;
+        if (!rawState || typeof rawState !== 'object') throw new Error('Invalid JSON backup');
+        db.restoreFromRawState(rawState);
+      } else {
+        const zip = await JSZip.loadAsync(file);
+        const entry = zip.file('grocery_pos_database.json');
+        if (!entry) throw new Error('الملف لا يحتوي قاعدة بيانات صالحة');
+        const parsed = JSON.parse(await entry.async('text'));
+        const rawState = parsed?.data || parsed?.latestSnapshot?.state || parsed;
+        if (!rawState || typeof rawState !== 'object') throw new Error('Invalid ZIP backup');
+        db.restoreFromRawState(rawState);
       }
-    };
-    reader.readAsText(file);
+      load();
+      notify('تمت استعادة قاعدة البيانات بنجاح');
+    } catch {
+      notify('تعذرت قراءة ملف النسخة الاحتياطية');
+    }
   };
 
   const pairPrinter = async () => {
@@ -1101,39 +1104,62 @@ export const SettingsScreen: React.FC<Props> = ({
                 <span>جرد المخزون الشامل</span>
               </button>
 
-              <label className={label}>
-                تكرار النسخ السحابي التلقائي
-                <select
-                  disabled={isRestricted}
-                  value={cloudFrequency}
-                  onChange={(e) => {
-                    const v = e.target.value as typeof cloudFrequency;
-                    setCloudFrequency(v);
-                    db.saveSharedPreferences({ cloud_backup_frequency: v });
-                  }}
-                  className={input}
-                >
-                  <option value="manual">متوقف (يدوي فقط)</option>
-                  <option value="daily">يومياً تلقائياً</option>
-                  <option value="weekly">أسبوعياً</option>
-                  <option value="shift_close">بعد كل إغلاق وردية</option>
-                </select>
-              </label>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className={label}>
+                  سياسة النسخ السحابي التلقائي (Supabase)
+                  <select
+                    disabled={isRestricted}
+                    value={cloudFrequency}
+                    onChange={(e) => {
+                      const v = e.target.value as typeof cloudFrequency;
+                      setCloudFrequency(v);
+                      db.saveSharedPreferences({ cloud_backup_frequency: v });
+                    }}
+                    className={input}
+                  >
+                    <option value="manual">متوقف (يدوي فقط)</option>
+                    <option value="daily">يومياً تلقائياً</option>
+                    <option value="weekly">أسبوعياً</option>
+                    <option value="shift_close">بعد كل إغلاق وردية</option>
+                  </select>
+                  <span className="mt-1 block text-[10px] font-normal text-gray-500">
+                    مستقلة عن النسخ المحلية ولا تتأثر بعدد الاحتفاظ المحلي.
+                  </span>
+                </label>
 
-              <label className={label}>
-                عدد النسخ المحلية للاحتفاظ بها
-                <input
-                  disabled={isRestricted}
-                  type="number"
-                  min="1"
-                  value={retainCount}
-                  onChange={(e) => {
-                    setRetainCount(e.target.value);
-                    db.saveSharedPreferences({ backup_retain_count: Number(e.target.value) || 7 });
-                  }}
-                  className={input}
-                />
-              </label>
+                <label className={label}>
+                  عدد النسخ المحلية للاحتفاظ بها (ZIP)
+                  <input
+                    disabled={isRestricted}
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={retainCount}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setRetainCount(raw);
+                      const trimmed = raw.trim();
+                      if (!trimmed) return;
+                      const parsed = Number(trimmed);
+                      if (Number.isFinite(parsed) && parsed >= 1) {
+                        db.saveSharedPreferences({ backup_retain_count: Math.floor(parsed) });
+                      }
+                    }}
+                    onBlur={() => {
+                      const resolved = normalizeBackupRetainCount(
+                        retainCount,
+                        normalizeBackupRetainCount(db.getSharedPreferences().backup_retain_count),
+                      );
+                      setRetainCount(String(resolved));
+                      db.saveSharedPreferences({ backup_retain_count: resolved });
+                    }}
+                    className={input}
+                  />
+                  <span className="mt-1 block text-[10px] font-normal text-gray-500">
+                    تُحذف النسخ اليدوية الأقدم فقط بعد تأكيد نجاح النسخة الجديدة واكتمال المزامنة السحابية.
+                  </span>
+                </label>
+              </div>
 
               <button
                 type="button"

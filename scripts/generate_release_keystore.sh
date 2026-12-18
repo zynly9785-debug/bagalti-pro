@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# إنشاء مفتاح توقيع Android جديد ومستقل للإطلاق الرسمي 1.0.0 وما بعده
-# تنبيه أمني: لا ترفع ملف .jks ولا كلمات المرور إلى مستودع GitHub مطلقاً؛ احفظها في GitHub Secrets فقط.
+# إنشاء مفتاح توقيع Android موثوق للإصدارات الرسمية من بقالتي برو (com.baqalatypro.pos)
+# تنبيه أمني: لا ترفع ملف .p12/.jks ولا كلمات المرور إلى مستودع GitHub مطلقاً؛ احفظها في GitHub Secrets فقط.
+# ملاحظة: إذا كان لديك مفتاح توقيع منشور مسبقاً على الأجهزة أو المتجر، فحافظ عليه ولا تستبدله حتى لا تنقطع الترقية.
 
-KEYSTORE_FILE="${1:-baqalaty-release.jks}"
+KEYSTORE_FILE="${1:-baqalaty-pro-release.p12}"
 KEY_ALIAS="${KEY_ALIAS:-baqalaty_release}"
 
 if ! command -v keytool >/dev/null 2>&1; then
-  echo "خطأ: أداة keytool (ضمن JDK 17) غير متوفرة في هذا الجهاز."
+  echo "خطأ: أداة keytool (ضمن JDK 21/17) غير متوفرة في هذا الجهاز."
   exit 1
 fi
 
@@ -17,7 +18,7 @@ if [[ -f "$KEYSTORE_FILE" ]]; then
   exit 1
 fi
 
-read -rsp "أدخل كلمة مرور مخزن المفاتيح والمفتاح (ANDROID_KEYSTORE_PASSWORD - 6 أحرف على الأقل): " STORE_PASS
+read -rsp "أدخل كلمة مرور مخزن المفاتيح والمفتاح (6 أحرف على الأقل): " STORE_PASS
 echo
 KEY_PASS="$STORE_PASS"
 
@@ -38,10 +39,11 @@ keytool -list -v -keystore "$KEYSTORE_FILE" -alias "$KEY_ALIAS" -storepass "$STO
 
 B64_OUT="${KEYSTORE_FILE}.base64.txt"
 base64 -w 0 "$KEYSTORE_FILE" > "$B64_OUT" 2>/dev/null || base64 "$KEYSTORE_FILE" | tr -d '\n' > "$B64_OUT"
+
 echo ""
 echo "✅ تم إنشاء مفتاح التوقيع بنجاح."
-echo "أضف الأسرار التالية في GitHub -> Settings -> Secrets and variables -> Actions:"
-echo "  1) ANDROID_KEYSTORE_BASE64  (محتوى الملف المؤقت: $B64_OUT ثم احذفه)"
-echo "  2) ANDROID_KEYSTORE_PASSWORD"
-echo "  3) ANDROID_KEY_ALIAS        = $KEY_ALIAS"
-echo "  4) ANDROID_KEY_PASSWORD"
+echo "أضف الأسرار التالية في GitHub -> Settings -> Secrets and variables -> Actions (.github/workflows/build.yml):"
+echo "  1) RELEASE_KEYSTORE_BASE64    (محتوى الملف المؤقت: $B64_OUT ثم احذفه فوراً)"
+echo "  2) RELEASE_KEYSTORE_PASSWORD"
+echo "  3) RELEASE_KEY_ALIAS          = $KEY_ALIAS"
+echo "  4) RELEASE_KEY_PASSWORD"
