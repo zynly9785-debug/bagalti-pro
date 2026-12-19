@@ -24,6 +24,9 @@ type CloudStore = {
   neighborhood: string;
   status: 'active' | 'suspended';
   subscription_end: string;
+  subscription_start?: string | null;
+  last_renewed_at?: string | null;
+  subscription_duration_days?: number | null;
   subscription_price: number;
   suspension_reason: string | null;
   created_at: string;
@@ -91,10 +94,10 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
       return;
     }
     try {
-      const [s, p] = await Promise.all([
+      const [sInitial, p] = await Promise.all([
         supabase
           .from('stores')
-          .select('id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_price,suspension_reason,created_at')
+          .select('id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_start,last_renewed_at,subscription_duration_days,subscription_price,suspension_reason,created_at')
           .order('created_at', { ascending: false }),
         supabase
           .from('subscription_packages')
@@ -102,9 +105,21 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
           .not('name', 'like', `${NOTIFICATION_RELAY_PREFIX}%`)
           .order('created_at', { ascending: false }),
       ]);
-      if (s.error) throw s.error;
+      let storesData: CloudStore[] = [];
+      let storesError: { code?: string; message?: string } | null = sInitial.error;
+      if (!sInitial.error) {
+        storesData = (sInitial.data || []) as CloudStore[];
+      } else if (sInitial.error.code === '42703' || sInitial.error.code === 'PGRST204') {
+        const sFallback = await supabase
+          .from('stores')
+          .select('id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_price,suspension_reason,created_at')
+          .order('created_at', { ascending: false });
+        storesError = sFallback.error;
+        storesData = (sFallback.data || []) as CloudStore[];
+      }
+      if (storesError) throw storesError;
       if (p.error) throw p.error;
-      setStores((s.data || []) as CloudStore[]);
+      setStores(storesData);
       setPackages(((p.data || []) as CloudPackage[]).filter((pkg) => !isNotificationRelayPackage(pkg)));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'تعذر تحميل بيانات الإدارة. تحقق من حساب مالك التطبيق.');
@@ -537,9 +552,15 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 text-[11px]">
-                    <span>بدء الاشتراك: {new Date(s.created_at).toLocaleDateString('ar-YE')}</span>
+                    <span>بدء الاشتراك: {new Date(s.subscription_start || s.created_at).toLocaleDateString('ar-YE')}</span>
                     <span>انتهاء الاشتراك: {new Date(s.subscription_end).toLocaleDateString('ar-YE')}</span>
                   </div>
+                  {s.last_renewed_at && (
+                    <p className="text-[10px] opacity-70">
+                      آخر تجديد: {new Date(s.last_renewed_at).toLocaleDateString('ar-YE')}
+                      {s.subscription_duration_days ? ` · المدة الإجمالية: ${s.subscription_duration_days} يوم` : ''}
+                    </p>
+                  )}
 
                   <div className="flex justify-between text-[11px]">
                     <span className="flex gap-1 items-center">

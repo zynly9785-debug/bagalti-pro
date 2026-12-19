@@ -85,6 +85,104 @@ export interface DailySyncStatusSnapshot {
   storageLocationLabel: string;
 }
 
+export interface DailyBackupFileSummary {
+  fileName: string;
+  date: string;
+  status: 'open' | 'closed';
+  sizeBytes: number;
+  lastSyncedAt: string;
+  operationCount: number;
+  productsCount: number;
+  customersCount: number;
+  salesCount: number;
+}
+
+export interface BackupValidationResult {
+  valid: boolean;
+  error?: string;
+  state?: DatabaseState;
+  counts?: {
+    users: number;
+    products: number;
+    customers: number;
+    sales: number;
+    sale_items: number;
+  };
+}
+
+export function validateBackupPayload(raw: unknown): BackupValidationResult {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { valid: false, error: 'ملف النسخة الاحتياطية غير صالح أو تالف.' };
+  }
+  const envelope = raw as Record<string, unknown>;
+  const candidate = (
+    envelope.latestSnapshot && typeof envelope.latestSnapshot === 'object'
+      ? (envelope.latestSnapshot as Record<string, unknown>).state
+      : envelope.data ?? envelope
+  ) as Record<string, unknown> | undefined;
+
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+    return { valid: false, error: 'لم يتم العثور على قاعدة بيانات كاملة داخل الملف.' };
+  }
+  for (const requiredKey of ['users', 'products', 'customers', 'sales', 'sale_items'] as const) {
+    if (!Array.isArray(candidate[requiredKey])) {
+      return { valid: false, error: `النسخة الاحتياطية تفتقد جدولاً أساسياً (${requiredKey})؛ لم يتم تعديل بيانات المتجر.` };
+    }
+  }
+  return {
+    valid: true,
+    state: candidate as unknown as DatabaseState,
+    counts: {
+      users: (candidate.users as unknown[]).length,
+      products: (candidate.products as unknown[]).length,
+      customers: (candidate.customers as unknown[]).length,
+      sales: (candidate.sales as unknown[]).length,
+      sale_items: (candidate.sale_items as unknown[]).length,
+    },
+  };
+}
+
+/**
+ * Safely merges a validated backup state while protecting local authentication fields.
+ * Plaintext password/pin_code from imported files are NEVER trusted or persisted.
+ */
+export function mergeSanitizedRestoreState(currentState: DatabaseState, candidateState: DatabaseState): DatabaseState {
+  const cloned = JSON.parse(JSON.stringify(candidateState)) as DatabaseState;
+  const localUsers = currentState.users || [];
+  cloned.users = (cloned.users || []).map((incoming) => {
+    const localMatch = localUsers.find((u) => u.id === incoming.id || (u.phone && incoming.phone && u.phone === incoming.phone));
+    return {
+      ...incoming,
+      password: '',
+      pin_code: localMatch?.pin_code || '',
+      subscription_start: localMatch?.subscription_start ?? incoming.subscription_start,
+      created_at: incoming.created_at || localMatch?.created_at,
+    };
+  });
+  return {
+    users: cloned.users || [],
+    products: cloned.products || [],
+    customers: cloned.customers || [],
+    sales: cloned.sales || [],
+    sale_items: cloned.sale_items || [],
+    returns: cloned.returns || [],
+    subscription_packages: cloned.subscription_packages || [],
+    parked_sales: cloned.parked_sales || [],
+    expenses: cloned.expenses || [],
+    customer_payments: cloned.customer_payments || [],
+    customer_ledger: cloned.customer_ledger || [],
+    customer_payment_plans: cloned.customer_payment_plans || [],
+    customer_communications: cloned.customer_communications || [],
+    customer_merge_records: cloned.customer_merge_records || [],
+    drawer_shifts: cloned.drawer_shifts || [],
+    quick_products: cloned.quick_products || [],
+    share_outbox: cloned.share_outbox || [],
+    store_notifications: cloned.store_notifications || [],
+    drawer_close_reports: cloned.drawer_close_reports || [],
+    sync_tombstones: cloned.sync_tombstones || [],
+  };
+}
+
 export interface DailyStorageAdapter {
   ensureFolder(): Promise<{ ready: boolean; permissionStatus: 'granted' | 'prompt' | 'denied' | 'web_local'; locationLabel: string }>;
   readText(relativePath: string): Promise<string | null>;
@@ -828,11 +926,94 @@ export function createDailyLocalSyncManager(deps?: DailyLocalSyncDeps) {
     };
   };
 
+  const listDailyFiles = (): Promise<DailyBackupFileSummary[]> =>
+    enqueue(async () => {
+      const now = getNow();
+      const index = await loadIndex(now);
+      const summaries: DailyBackupFileSummary[] = [];
+      const uniqueFiles = Array.from(new Set(index.files)).sort((a, b) => b.localeCompare(a));
+      for (const fileName of uniqueFiles) {
+        const dateKey = fileName.replace(/\.json$/i, '');
+        const raw = await storage.readText(fileName);
+        if (!raw) continue;
+        try {
+          const doc = JSON.parse(raw) as DailySyncFileDocument;
+          if (!doc || !doc.latestSnapshot?.state) continue;
+          const sizeBytes = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(raw).byteLength : raw.length;
+          const counts = doc.latestSnapshot.counts || {};
+          summaries.push({
+            fileName: doc.fileName || fileName,
+            date: doc.date || dateKey,
+            status: doc.status === 'closed' ? 'closed' : 'open',
+            sizeBytes,
+            lastSyncedAt: doc.lastSyncedAt || doc.openedAt || now.toISOString(),
+            operationCount: Number(doc.operationCount ?? doc.operations?.length ?? 0),
+            productsCount: Number(counts.products ?? (Array.isArray(doc.latestSnapshot.state.products) ? doc.latestSnapshot.state.products.length : 0)),
+            customersCount: Number(counts.customers ?? (Array.isArray(doc.latestSnapshot.state.customers) ? doc.latestSnapshot.state.customers.length : 0)),
+            salesCount: Number(counts.sales ?? (Array.isArray(doc.latestSnapshot.state.sales) ? doc.latestSnapshot.state.sales.length : 0)),
+          });
+        } catch {
+          // Skip unreadable files without crashing backup browser.
+        }
+      }
+      return summaries;
+    });
+
+  const savePreRestoreSafetySnapshot = async (currentState: DatabaseState): Promise<string> => {
+    const now = getNow();
+    const sanitized = sanitizeStateForLocalFile(currentState);
+    const safetyFileName = '__pre_restore_safety__.json';
+    await storage.writeText(
+      safetyFileName,
+      JSON.stringify({
+        app: 'بقالتي برو',
+        kind: 'pre_restore_safety',
+        capturedAt: now.toISOString(),
+        counts: sanitized.counts,
+        state: sanitized.state,
+      }),
+    );
+    return safetyFileName;
+  };
+
+  const restoreFromDailyFile = (
+    dateKey: string,
+    currentState: DatabaseState,
+    applyState: (nextState: DatabaseState) => void,
+  ): Promise<{ restoredDate: string; safetyFile: string; counts: NonNullable<BackupValidationResult['counts']> }> =>
+    enqueue(async () => {
+      const cleanDate = dateKey.replace(/\.json$/i, '').trim();
+      const doc = await loadDayDoc(cleanDate);
+      if (!doc) {
+        throw new Error(`تعذر العثور على الملف اليومي ${cleanDate}.json أو أن الملف تالف.`);
+      }
+      const validation = validateBackupPayload(doc);
+      if (!validation.valid || !validation.state || !validation.counts) {
+        throw new Error(validation.error || 'الملف اليومي غير صالح للاستعادة.');
+      }
+
+      const safetySnapshot = JSON.parse(JSON.stringify(currentState)) as DatabaseState;
+      const safetyFile = await savePreRestoreSafetySnapshot(safetySnapshot);
+      const merged = mergeSanitizedRestoreState(safetySnapshot, validation.state);
+      try {
+        applyState(merged);
+        lastSyncedState = JSON.parse(JSON.stringify(merged)) as DatabaseState;
+      } catch (err) {
+        // Atomic rollback to pre-restore snapshot on any failure.
+        try { applyState(safetySnapshot); } catch { /* ignore */ }
+        throw err instanceof Error ? err : new Error('تعذر تطبيق الاستعادة؛ تمت إعادة البيانات السابقة.');
+      }
+      return { restoredDate: cleanDate, safetyFile, counts: validation.counts };
+    });
+
   return {
     initialize,
     syncDatabaseChange,
     checkMidnightRollover,
     readDailyFile,
+    listDailyFiles,
+    savePreRestoreSafetySnapshot,
+    restoreFromDailyFile,
     getStatus,
     subscribeStatus,
     startLifecycle,

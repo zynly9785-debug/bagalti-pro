@@ -2,6 +2,7 @@ import { db } from '../db/sqlite-simulation.ts';
 import { supabase } from '../supabaseClient.ts';
 import type { StoreNotification } from '../types/index.ts';
 import { normalizePhoneForAuth } from '../utils/phoneAuth.ts';
+import { dispatchExternalPushNotification } from './pushNotificationsService.ts';
 
 export const STORE_NOTIFICATIONS_SETUP_SQL = `create table if not exists public.store_notifications (
   id uuid primary key default gen_random_uuid(),
@@ -577,6 +578,15 @@ export async function sendCloudStoreNotification(params: {
     createdAt,
   });
 
+  void dispatchExternalPushNotification({
+    scope: 'store',
+    storeId: params.cloudStoreId,
+    title: params.title,
+    message: params.message,
+    kind: params.kind,
+    route: params.kind === 'reminder' ? 'subscription' : 'notifications',
+  }).catch(() => undefined);
+
   return { cloudId: finalCloudId };
 }
 
@@ -630,6 +640,13 @@ export async function sendCloudBroadcastNotification(params: {
         createdAt,
       });
     }
+    void dispatchExternalPushNotification({
+      scope: 'all',
+      title,
+      message,
+      kind,
+      route: kind === 'reminder' ? 'subscription' : 'notifications',
+    }).catch(() => undefined);
     return { sentCount, method: 'rpc' };
   }
 
@@ -659,6 +676,13 @@ export async function sendCloudBroadcastNotification(params: {
         createdAt,
       });
     }
+    void dispatchExternalPushNotification({
+      scope: 'all',
+      title,
+      message,
+      kind,
+      route: kind === 'reminder' ? 'subscription' : 'notifications',
+    }).catch(() => undefined);
     return { sentCount: targetStores.length || 1, method: 'relay' };
   };
 
@@ -721,6 +745,13 @@ export async function sendCloudBroadcastNotification(params: {
     });
   });
 
+  void dispatchExternalPushNotification({
+    scope: 'all',
+    title,
+    message,
+    kind,
+    route: kind === 'reminder' ? 'subscription' : 'notifications',
+  }).catch(() => undefined);
   return { sentCount: activePayloads.length, method: 'batch' };
 }
 

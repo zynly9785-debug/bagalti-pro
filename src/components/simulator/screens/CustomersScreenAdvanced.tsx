@@ -37,6 +37,7 @@ import {
   formatCreditInvoiceShareText,
   formatDateTimeDisplay,
   formatPaymentReceiptShareText,
+  formatPaymentReminderShareText,
   formatStatementShareText,
 } from '../../../utils/customerLogic.ts';
 import { synchronizeStore } from '../../../services/syncService.ts';
@@ -406,6 +407,23 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
     });
   };
 
+  const remindCustomer = (customer: Customer) => {
+    if ((customer.total_debt || 0) <= 0) {
+      notify(`لا توجد مديونية حالية على العميل ${customer.name}`);
+      return;
+    }
+    const text = formatPaymentReminderShareText({
+      storeName,
+      customer,
+    });
+    openShareDispatchForText({
+      customer,
+      title: `تذكير سداد ودي — ${customer.name}`,
+      messageText: text,
+      reference: `REMIND-${customer.id}`,
+    });
+  };
+
   const statCards: Array<{ label: string; value: string | number; accent?: string }> = [
     { label: 'إجمالي العملاء', value: cardStats.totalCustomers },
     { label: 'إجمالي الديون', value: formatCurrency(cardStats.totalDebt), accent: 'text-red-500' },
@@ -519,15 +537,15 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Top 6 Live Stat Cards */}
-      <section aria-label="إحصائيات العملاء والديون" className="grid grid-cols-3 gap-2 p-3 pb-2">
+      {/* Top 6 Compact Live Stat Cards */}
+      <section aria-label="إحصائيات العملاء والديون" className="grid grid-cols-3 gap-1.5 px-2.5 pt-2 pb-1.5">
         {statCards.map((card) => (
           <div
             key={card.label}
-            className={`${theme.cardBg} border ${theme.borderColor} rounded-xl p-2 text-center`}
+            className={`${theme.cardBg} border ${theme.borderColor} rounded-lg px-1.5 py-1 text-center`}
           >
-            <p className={`text-[10px] font-semibold ${theme.textSecondary}`}>{card.label}</p>
-            <p className={`font-extrabold text-xs mt-1 font-mono ${card.accent || theme.textPrimary}`}>
+            <p className={`text-[9px] leading-tight font-semibold truncate ${theme.textSecondary}`}>{card.label}</p>
+            <p className={`font-extrabold text-[11px] leading-tight mt-0.5 font-mono truncate ${card.accent || theme.textPrimary}`}>
               {card.value}
             </p>
           </div>
@@ -535,7 +553,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       </section>
 
       {/* Search, Filters & Sort */}
-      <section aria-label="البحث والفلترة والترتيب" className={`px-3 py-2 space-y-2 border-b ${theme.borderColor}`}>
+      <section aria-label="البحث والفلترة والترتيب" className={`px-2.5 py-1.5 space-y-1.5 border-b ${theme.borderColor}`}>
         <div className="relative">
           <input
             type="search"
@@ -543,9 +561,9 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="بحث بالاسم، الهاتف، رقم الفاتورة أو المبلغ"
             aria-label="بحث بالاسم، الهاتف، رقم الفاتورة أو المبلغ"
-            className={`w-full ${theme.inputBg} border ${theme.borderColor} rounded-xl px-3 py-2 pr-9 text-xs focus:outline-none focus:border-[#C9A961]`}
+            className={`w-full ${theme.inputBg} border ${theme.borderColor} rounded-xl px-3 py-1.5 pr-9 text-xs focus:outline-none focus:border-[#C9A961]`}
           />
-          <Search className={`w-4 h-4 absolute right-3 top-2.5 ${theme.textMuted}`} />
+          <Search className={`w-3.5 h-3.5 absolute right-3 top-2 ${theme.textMuted}`} />
         </div>
 
         <div className="flex gap-1.5 overflow-x-auto pb-1 text-[10px]" role="tablist" aria-label="فلاتر العملاء">
@@ -612,6 +630,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
               onOpenNewCreditInvoice={(c) => { if (!isRestricted) setCreditInvoiceState({ open: true, fixedCustomer: c }); }}
               onOpenPayment={(c) => { if (!isRestricted) setPaymentCustomer(c); }}
               onOpenShareMenu={(c) => setShareMenuCustomer(c)}
+              onRemindCustomer={remindCustomer}
               onOpenQuickPhone={(c) => { if (!isRestricted) setCustomerFormState({ open: true, mode: 'edit', customer: c, focusField: 'phone' }); }
               }
               onEditCustomer={(c) => { if (!isRestricted) setCustomerFormState({ open: true, mode: 'edit', customer: c, focusField: 'name' }); }

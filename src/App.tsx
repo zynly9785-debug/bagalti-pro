@@ -44,6 +44,9 @@ import { OwnerScreen } from './components/simulator/screens/OwnerScreen.tsx';
 import { db } from './db/sqlite-simulation.ts';
 import { startAutoSync } from './services/syncService.ts';
 import { dailyLocalSync } from './services/dailyLocalSyncService.ts';
+import { syncCloudStoreNotifications } from './services/notificationsService.ts';
+import { initializeNativePushNotifications } from './services/pushNotificationsService.ts';
+import { APP_VERSION } from './utils/appRules.ts';
 import { supabase } from './supabaseClient.ts';
 
 function AppContent() {
@@ -94,9 +97,49 @@ function AppContent() {
   }, [currentScreen]);
 
   useEffect(() => {
-    if (currentScreen !== 'dashboard' || !db.getSharedPreferences().cloud_store_id) return;
+    const isAuthScreen = currentScreen === 'login' || currentScreen === 'register' || currentScreen === 'owner';
+    if (isAuthScreen || !db.getSharedPreferences().cloud_store_id) return;
     return startAutoSync();
-  }, [currentScreen, activeStoreId]);
+  }, [activeStoreId, currentScreen === 'login' || currentScreen === 'register' || currentScreen === 'owner']);
+
+  useEffect(() => {
+    const isAuthScreen = currentScreen === 'login' || currentScreen === 'register' || currentScreen === 'owner';
+    const cloudStoreId = db.getSharedPreferences().cloud_store_id;
+    if (isAuthScreen || !cloudStoreId) return;
+
+    let active = true;
+    let cleanup: (() => void) | undefined;
+
+    void initializeNativePushNotifications({
+      cloudStoreId,
+      localStoreId: activeStoreId,
+      appVersion: APP_VERSION,
+      onNotificationReceived: () => {
+        void syncCloudStoreNotifications(activeStoreId, cloudStoreId).catch(() => undefined);
+      },
+      onNavigate: (targetScreen) => {
+        if (!active) return;
+        if (targetScreen === 'settings') {
+          setScreenParams({ section: 'notifications' });
+        } else {
+          setScreenParams({});
+        }
+        setCurrentScreen(targetScreen);
+        setScreenHistory([targetScreen]);
+      },
+    }).then((dispose) => {
+      if (active) {
+        cleanup = dispose;
+      } else {
+        dispose();
+      }
+    });
+
+    return () => {
+      active = false;
+      cleanup?.();
+    };
+  }, [activeStoreId, currentScreen === 'login' || currentScreen === 'register' || currentScreen === 'owner']);
 
   useEffect(() => dailyLocalSync.startLifecycle(() => db.getRawState()), []);
 

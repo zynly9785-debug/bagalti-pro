@@ -23,6 +23,9 @@ const config: CapacitorConfig = {
       androidIsEncryption: true,
       iosIsEncryption: true,
     },
+    PushNotifications: {
+      presentationOptions: ['badge', 'sound', 'alert'],
+    },
   },
 };
 
