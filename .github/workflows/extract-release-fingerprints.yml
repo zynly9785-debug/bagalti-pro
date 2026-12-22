@@ -1,0 +1,114 @@
+name: Extract Baqalaty Release Signing Fingerprints
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  fingerprints:
+    name: Extract Release APK Certificate
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android Build Tools
+        run: |
+          sdkmanager "build-tools;35.0.0"
+
+      - name: Download Build 74 Release Artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: 50916858329
+        run: |
+          set -euo pipefail
+
+          echo "Searching for Build 74 Release Artifact..."
+
+          ARTIFACTS=$(gh api \
+            "repos/$REPO/actions/runs/$RUN_ID/artifacts")
+
+          ARTIFACT_ID=$(echo "$ARTIFACTS" | jq -r \
+            '.artifacts[] | select(.name=="Baqalati-Pro-Release-APK" and .expired==false) | .id' \
+            | head -n 1)
+
+          if [ -z "$ARTIFACT_ID" ]; then
+            echo "ERROR: Release artifact not found."
+            exit 1
+          fi
+
+          echo "Artifact ID: $ARTIFACT_ID"
+
+          gh api \
+            -H "Accept: application/vnd.github+json" \
+            "repos/$REPO/actions/artifacts/$ARTIFACT_ID/zip" \
+            > release-artifact.zip
+
+          mkdir -p release-artifact
+          unzip -q release-artifact.zip -d release-artifact
+
+          echo "Downloaded files:"
+          find release-artifact -type f
+
+      - name: Locate Release APK
+        id: locate
+        run: |
+          set -euo pipefail
+
+          APK=$(find release-artifact -type f -iname "*.apk" | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: No APK found in Release artifact."
+            exit 1
+          fi
+
+          echo "APK_PATH=$APK" >> "$GITHUB_OUTPUT"
+
+          echo "Selected APK:"
+          echo "$APK"
+
+      - name: Verify Release APK Signature
+        run: |
+          set -euo pipefail
+
+          APK="${{ steps.locate.outputs.APK_PATH }}"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+
+          echo "===== VERIFY APK SIGNATURE ====="
+
+          "$APKSIGNER" verify --verbose "$APK"
+
+          echo "===== RELEASE CERTIFICATE FINGERPRINTS ====="
+
+          "$APKSIGNER" verify --print-certs "$APK"
+
+      - name: Save Fingerprints Report
+        if: always()
+        run: |
+          {
+            echo "Baqalaty Pro - Build 74"
+            echo "Repository: ${{ github.repository }}"
+            echo "Source Run ID: 50916858329"
+            echo "APK: ${{ steps.locate.outputs.APK_PATH }}"
+            echo ""
+            echo "Certificate fingerprints are printed in the preceding step."
+          } > fingerprints-report.txt
+
+      - name: Upload Fingerprints Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Baqalaty-Release-Fingerprints
+          path: fingerprints-report.txt
+          if-no-files-found: warn
