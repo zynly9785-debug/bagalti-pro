@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.util.Log;
 
 import androidx.activity.result.ActivityResult;
 import androidx.activity.result.ActivityResultLauncher;
@@ -41,38 +42,136 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /**
  * Native Capacitor plugin for Baqalaty Pro Google Drive backup & restore.
  * Uses official Android AuthorizationClient with least-privilege drive.file scope.
- * No client secrets or refresh tokens are stored in JavaScript or GitHub.
+ * No client secrets, passwords, or OAuth tokens are logged or stored in JavaScript or GitHub.
  */
 @CapacitorPlugin(name = "GoogleDriveBackup")
 public class GoogleDriveBackupPlugin extends Plugin {
+    private static final String TAG = "GoogleDriveBackup";
     private static final String DRIVE_API_BASE = "https://www.googleapis.com/drive/v3";
     private static final String DRIVE_UPLOAD_BASE = "https://www.googleapis.com/upload/drive/v3";
     private static final String UNIQUE_WORK_NAME = "baqalaty_google_drive_sync";
+    private static final String FOLDER_MIME = "application/vnd.google-apps.folder";
+    private static final int MAX_PAGINATION_PAGES = 50;
+    private static final Pattern DAILY_BACKUP_NAME = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}\\.json$", Pattern.CASE_INSENSITIVE);
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private ActivityResultLauncher<IntentSenderRequest> authResolutionLauncher;
     private PluginCall pendingConnectCall;
     private String pendingAccountEmail;
     private String pendingStoreKey;
+
+    static class DriveHttpException extends Exception {
+        final String code;
+        final int httpStatus;
+        final String devDetail;
+
+        DriveHttpException(String code, int httpStatus, String devDetail) {
+            super(mapDriveErrorToArabic(code, httpStatus));
+            this.code = code;
+            this.httpStatus = httpStatus;
+            this.devDetail = devDetail;
+        }
+    }
+
+    static class FolderCandidate {
+        final String id;
+        final String name;
+        final String modifiedTime;
+
+        FolderCandidate(String id, String name, String modifiedTime) {
+            this.id = id;
+            this.name = name;
+            this.modifiedTime = modifiedTime;
+        }
+    }
+
+    static class ResolvedFolderSelection {
+        final String folderId;
+        final int duplicateCount;
+
+        ResolvedFolderSelection(String folderId, int duplicateCount) {
+            this.folderId = folderId;
+            this.duplicateCount = duplicateCount;
+        }
+    }
+
+    static String mapDriveErrorToArabic(String code, int httpStatus) {
+        if (code == null) code = "unknown";
+        switch (code) {
+            case "auth_expired":
+                return "انتهت صلاحية ربط حساب Google. يرجى إعادة الربط من الإعدادات.";
+            case "permission_denied":
+                return "لا توجد صلاحية للوصول إلى ملفات التطبيق في Google Drive. يرجى إعادة ربط الحساب والموافقة على الصلاحية.";
+            case "api_disabled":
+                return "خدمة النسخ الاحتياطي عبر Google Drive غير متاحة مؤقتاً. حاول مجدداً لاحقاً.";
+            case "folder_missing":
+                return "مجلد النسخ الاحتياطية غير متاح أو تم نقله. جارٍ إعادة تحديد المجلد الصحيح.";
+            case "rate_limited":
+                return "تم إرسال طلبات كثيرة إلى Google Drive. يرجى الانتظار قليلاً ثم المحاولة مجدداً.";
+            case "network_error":
+                return "تعذر الاتصال بحساب Google Drive. تحقق من اتصال الإنترنت وحاول مجدداً.";
+            case "integrity_failed":
+                return "فشل التحقق من سلامة النسخة الاحتياطية أثناء الرفع. بياناتك المحلية محفوظة.";
+            case "not_connected":
+                return "حساب Google Drive غير مرتبط حالياً.";
+            case "server_error":
+                return "حدث تعذر مؤقت من خادم Google Drive. يرجى المحاولة مجدداً بعد قليل.";
+            case "file_missing":
+                return "النسخة الاحتياطية المختارة غير متاحة في Google Drive أو تم حذفها.";
+            default:
+                if (httpStatus == 401) return "انتهت صلاحية ربط حساب Google. يرجى إعادة الربط من الإعدادات.";
+                if (httpStatus == 403) return "لا توجد صلاحية للوصول إلى Google Drive. يرجى إعادة ربط الحساب.";
+                if (httpStatus == 404) return "المجلد أو الملف غير متاح في Google Drive.";
+                if (httpStatus == 429) return "تم إرسال طلبات كثيرة إلى Google Drive. يرجى الانتظار قليلاً ثم المحاولة مجدداً.";
+                if (httpStatus >= 500) return "حدث تعذر مؤقت من خادم Google Drive. يرجى المحاولة مجدداً بعد قليل.";
+                return "تعذر إكمال العملية مع Google Drive. تحقق من الاتصال وحاول مجدداً.";
+        }
+    }
+
+    private static String classifyHttpError(int httpStatus, String responseBody) {
+        String lower = responseBody == null ? "" : responseBody.toLowerCase(Locale.US);
+        if (httpStatus == 401) return "auth_expired";
+        if (httpStatus == 403) {
+            if (lower.contains("accessnotconfigured") || lower.contains("has not been used in project") || lower.contains("disabled")) {
+                return "api_disabled";
+            }
+            if (lower.contains("ratelimit") || lower.contains("userratelimitexceeded") || lower.contains("quotaexceeded")) {
+                return "rate_limited";
+            }
+            return "permission_denied";
+        }
+        if (httpStatus == 404) return "folder_missing";
+        if (httpStatus == 429) return "rate_limited";
+        if (httpStatus >= 500) return "server_error";
+        return "unknown";
+    }
 
     @Override
     public void load() {
@@ -90,8 +189,65 @@ public class GoogleDriveBackupPlugin extends Plugin {
         return getContext().getSharedPreferences(GoogleDriveSyncWorker.PREFS_NAME, Context.MODE_PRIVATE);
     }
 
+    private void recordDevError(String code, int httpStatus, String devDetail) {
+        String safeDetail = devDetail == null ? "" : devDetail;
+        if (safeDetail.length() > 300) safeDetail = safeDetail.substring(0, 300);
+        // Never persist or log access tokens or Authorization headers.
+        prefs().edit()
+                .putInt("lastHttpStatus", httpStatus)
+                .putString("lastDevError", "code=" + code + ",http=" + httpStatus + (safeDetail.isEmpty() ? "" : ("," + safeDetail)))
+                .putString("lastBackgroundError", mapDriveErrorToArabic(code, httpStatus))
+                .apply();
+        Log.w(TAG, "Drive error code=" + code + " status=" + httpStatus);
+    }
+
+    private void rejectClean(PluginCall call, Exception e, String fallbackCode) {
+        if (e instanceof DriveHttpException) {
+            DriveHttpException de = (DriveHttpException) e;
+            recordDevError(de.code, de.httpStatus, de.devDetail);
+            call.reject(mapDriveErrorToArabic(de.code, de.httpStatus), de.code);
+            return;
+        }
+        String code = fallbackCode;
+        if (e instanceof UnknownHostException || e instanceof SocketTimeoutException || e instanceof IOException) {
+            code = "network_error";
+        }
+        recordDevError(code, 0, e == null ? "" : e.getClass().getSimpleName());
+        call.reject(mapDriveErrorToArabic(code, 0), code);
+    }
+
     @PluginMethod
     public void getStatus(PluginCall call) {
+        call.resolve(buildStatusObject());
+    }
+
+    @PluginMethod
+    public void recordDiagnostic(PluginCall call) {
+        SharedPreferences.Editor ed = prefs().edit();
+        String lastFileId = call.getString("lastFileId");
+        String lastFolderId = call.getString("lastFolderId");
+        String lastFileName = call.getString("lastFileName");
+        String lastUploadAt = call.getString("lastUploadAt");
+        String lastRestoreAt = call.getString("lastRestoreAt");
+        String lastIntegrityResult = call.getString("lastIntegrityResult");
+        String lastError = call.getString("lastError");
+        Integer lastFileCount = call.getInt("lastFileCount");
+        Integer lastPendingCount = call.getInt("lastPendingCount");
+        if (lastFileId != null) ed.putString("lastFileId", lastFileId);
+        if (lastFolderId != null) ed.putString("lastFolderId", lastFolderId);
+        if (lastFileName != null) ed.putString("lastFileName", lastFileName);
+        if (lastUploadAt != null) ed.putString("lastUploadAt", lastUploadAt);
+        if (lastRestoreAt != null) ed.putString("lastRestoreAt", lastRestoreAt);
+        if (lastIntegrityResult != null) ed.putString("lastIntegrityResult", lastIntegrityResult);
+        if (lastError != null) ed.putString("lastBackgroundError", lastError);
+        if (lastFileCount != null) ed.putInt("lastFileCount", lastFileCount);
+        if (lastPendingCount != null) ed.putInt("lastPendingCount", lastPendingCount);
+        ed.apply();
+        if (lastRestoreAt != null) {
+            Log.i(TAG, "Restore completed fileId=" + (lastFileId == null ? "" : lastFileId)
+                    + " fileName=" + (lastFileName == null ? "" : lastFileName)
+                    + " integrity=" + (lastIntegrityResult == null ? "" : lastIntegrityResult));
+        }
         call.resolve(buildStatusObject());
     }
 
@@ -122,7 +278,8 @@ public class GoogleDriveBackupPlugin extends Plugin {
             startActivityForResult(call, picker, "handleAccountPickerResult");
         } catch (Exception e) {
             pendingConnectCall = null;
-            call.reject("تعذر فتح منتقي حساب Google: " + e.getMessage());
+            Log.w(TAG, "Account picker error: " + e.getClass().getSimpleName());
+            call.reject("تعذر فتح نافذة اختيار حساب Google. حاول مجدداً.", "picker_failed");
         }
     }
 
@@ -131,7 +288,7 @@ public class GoogleDriveBackupPlugin extends Plugin {
         if (result == null || result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
             pendingConnectCall = null;
             if (call != null) {
-                call.reject("تم إلغاء اختيار حساب Google.");
+                call.reject("تم إلغاء اختيار حساب Google.", "cancelled");
             }
             return;
         }
@@ -139,7 +296,7 @@ public class GoogleDriveBackupPlugin extends Plugin {
         if (email == null || email.trim().isEmpty()) {
             pendingConnectCall = null;
             if (call != null) {
-                call.reject("لم يتم استلام بريد إلكتروني صالح من حساب Google.");
+                call.reject("لم يتم استلام بريد إلكتروني صالح من حساب Google.", "invalid_account");
             }
             return;
         }
@@ -167,7 +324,7 @@ public class GoogleDriveBackupPlugin extends Plugin {
                             authResolutionLauncher.launch(sender);
                         } else {
                             pendingConnectCall = null;
-                            call.reject("تعذر بدء شاشة موافقة Google Drive.");
+                            call.reject("تعذر فتح شاشة الموافقة على ربط Google Drive.", "auth_ui_failed");
                         }
                     } else if (authResult.getAccessToken() != null) {
                         saveConnectedState(email, pendingStoreKey);
@@ -175,12 +332,13 @@ public class GoogleDriveBackupPlugin extends Plugin {
                         call.resolve(buildStatusObject());
                     } else {
                         pendingConnectCall = null;
-                        call.reject("لم يرجع Google رمز تفويض صالحاً.");
+                        call.reject("انتهت صلاحية ربط حساب Google. يرجى إعادة الربط.", "auth_expired");
                     }
                 })
                 .addOnFailureListener(err -> {
                     pendingConnectCall = null;
-                    call.reject("فشل تفويض Google Drive: " + err.getMessage());
+                    Log.w(TAG, "Drive authorization failed: " + err.getClass().getSimpleName());
+                    call.reject("تعذر تفويض حساب Google Drive. تحقق من اتصال الإنترنت وحاول مجدداً.", "auth_failed");
                 });
     }
 
@@ -189,20 +347,21 @@ public class GoogleDriveBackupPlugin extends Plugin {
         pendingConnectCall = null;
         if (call == null) return;
         if (result == null || result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
-            call.reject("تم رفض أو إلغاء صلاحية الوصول إلى Google Drive.");
+            call.reject("تم رفض أو إلغاء صلاحية الوصول إلى Google Drive.", "cancelled");
             return;
         }
         try {
             AuthorizationResult authResult = Identity.getAuthorizationClient(getContext())
                     .getAuthorizationResultFromIntent(result.getData());
             if (authResult.getAccessToken() == null) {
-                call.reject("لم يتم منح صلاحية الوصول إلى Google Drive.");
+                call.reject("لم يتم منح صلاحية الوصول إلى Google Drive.", "permission_denied");
                 return;
             }
             saveConnectedState(pendingAccountEmail, pendingStoreKey);
             call.resolve(buildStatusObject());
         } catch (Exception e) {
-            call.reject("تعذر إكمال تفويض Google Drive: " + e.getMessage());
+            Log.w(TAG, "Auth resolution error: " + e.getClass().getSimpleName());
+            call.reject("تعذر إكمال تفويض حساب Google Drive. حاول مجدداً.", "auth_failed");
         }
     }
 
@@ -210,11 +369,13 @@ public class GoogleDriveBackupPlugin extends Plugin {
         SharedPreferences.Editor ed = prefs().edit()
                 .putString("email", email)
                 .putBoolean("needsInteractiveAuth", false)
-                .remove("lastBackgroundError");
+                .remove("lastBackgroundError")
+                .remove("lastDevError");
         if (storeKey != null && !storeKey.isEmpty()) {
             ed.putString("storeKey", storeKey);
         }
         ed.apply();
+        Log.i(TAG, "Google Drive connected for storeKey=" + (storeKey == null ? "" : storeKey));
     }
 
     @PluginMethod
@@ -224,6 +385,7 @@ public class GoogleDriveBackupPlugin extends Plugin {
         JSObject res = new JSObject();
         res.put("disconnected", true);
         call.resolve(res);
+        Log.i(TAG, "Google Drive disconnected safely.");
     }
 
     @PluginMethod
@@ -231,31 +393,169 @@ public class GoogleDriveBackupPlugin extends Plugin {
         String rootName = call.getString("rootName", "بقالتي برو");
         String backupsName = call.getString("backupsName", "النسخ الاحتياطية");
         String storeKey = call.getString("storeKey", "store_local_1");
+        String preferredStoreFolderId = call.getString("preferredStoreFolderId", null);
+        boolean forceRefresh = Boolean.TRUE.equals(call.getBoolean("forceRefresh", false));
+        JSArray altKeysRaw = call.getArray("alternateStoreKeys", new JSArray());
+        List<String> alternateStoreKeys = new ArrayList<>();
+        if (altKeysRaw != null) {
+            for (int i = 0; i < altKeysRaw.length(); i++) {
+                String k = altKeysRaw.optString(i, "").trim();
+                if (!k.isEmpty() && !k.equals(storeKey) && !alternateStoreKeys.contains(k)) {
+                    alternateStoreKeys.add(k);
+                }
+            }
+        }
 
         executor.execute(() -> {
             try {
                 String token = acquireSilentToken();
-                String rootId = findOrCreateFolder(token, rootName, null);
-                String backupsId = findOrCreateFolder(token, backupsName, rootId);
-                String storeId = findOrCreateFolder(token, storeKey, backupsId);
+
+                // Fast-path: reuse cached storeFolderId only after verifying it still exists and is NOT trashed!
+                if (!forceRefresh && preferredStoreFolderId != null && !preferredStoreFolderId.trim().isEmpty()) {
+                    if (isFolderAlive(token, preferredStoreFolderId.trim())) {
+                        String cachedRoot = prefs().getString("rootFolderId", "");
+                        String cachedBackups = prefs().getString("backupsFolderId", "");
+                        JSArray alts = new JSArray();
+                        if (!cachedBackups.isEmpty() && !alternateStoreKeys.isEmpty()) {
+                            List<FolderCandidate> backupFolders = findFolderCandidates(token, backupsName, cachedRoot.isEmpty() ? null : cachedRoot);
+                            alts = collectAlternateStoreFolders(token, backupFolders, alternateStoreKeys, preferredStoreFolderId.trim());
+                        }
+                        prefs().edit()
+                                .putString("storeFolderId", preferredStoreFolderId.trim())
+                                .putString("lastFolderId", preferredStoreFolderId.trim())
+                                .putInt("lastHttpStatus", 200)
+                                .apply();
+                        JSObject res = new JSObject();
+                        res.put("rootFolderId", cachedRoot);
+                        res.put("backupsFolderId", cachedBackups);
+                        res.put("storeFolderId", preferredStoreFolderId.trim());
+                        res.put("resolvedStoreKey", storeKey);
+                        res.put("duplicateFolderCount", 0);
+                        res.put("wasRecreated", false);
+                        res.put("alternateStoreFolders", alts);
+                        call.resolve(res);
+                        return;
+                    }
+                    Log.w(TAG, "Cached storeFolderId is missing or trashed; re-discovering folder hierarchy.");
+                }
+
+                // Discover all matching root folders (handle duplicates across retries/reinstalls!).
+                List<FolderCandidate> rootCandidates = findFolderCandidates(token, rootName, null);
+                int totalDuplicates = Math.max(0, rootCandidates.size() - 1);
+                String rootId;
+                List<FolderCandidate> backupsCandidates = new ArrayList<>();
+                boolean wasRecreated = false;
+
+                if (rootCandidates.isEmpty()) {
+                    rootId = createFolder(token, rootName, null);
+                    wasRecreated = true;
+                } else {
+                    for (FolderCandidate rootCand : rootCandidates) {
+                        backupsCandidates.addAll(findFolderCandidates(token, backupsName, rootCand.id));
+                    }
+                    totalDuplicates += Math.max(0, backupsCandidates.size() - 1);
+                    if (backupsCandidates.isEmpty()) {
+                        rootId = rootCandidates.get(0).id;
+                    } else {
+                        rootId = rootCandidates.get(0).id;
+                    }
+                }
+
+                String backupsId;
+                if (backupsCandidates.isEmpty()) {
+                    backupsId = createFolder(token, backupsName, rootId);
+                    backupsCandidates.add(new FolderCandidate(backupsId, backupsName, ""));
+                    wasRecreated = true;
+                } else {
+                    ResolvedFolderSelection bestBackups = pickBestBackupsFolder(token, backupsCandidates, storeKey, alternateStoreKeys);
+                    backupsId = bestBackups.folderId;
+                }
+
+                // Collect store folders across ALL matching backups folders so we never pick an empty duplicate!
+                List<FolderCandidate> storeCandidates = new ArrayList<>();
+                Set<String> seenStoreFolderIds = new HashSet<>();
+                for (FolderCandidate bCand : backupsCandidates) {
+                    for (FolderCandidate sCand : findFolderCandidates(token, storeKey, bCand.id)) {
+                        if (seenStoreFolderIds.add(sCand.id)) {
+                            storeCandidates.add(sCand);
+                        }
+                    }
+                }
+                totalDuplicates += Math.max(0, storeCandidates.size() - 1);
+
+                String storeId;
+                if (storeCandidates.isEmpty()) {
+                    storeId = createFolder(token, storeKey, backupsId);
+                    wasRecreated = true;
+                } else {
+                    ResolvedFolderSelection selectedStore = pickBestStoreFolder(token, storeCandidates);
+                    storeId = selectedStore.folderId;
+                }
+
+                JSArray alternateFolders = collectAlternateStoreFolders(token, backupsCandidates, alternateStoreKeys, storeId);
+
+                // Include any duplicate store folders for the same storeKey so restore can list all real backups.
+                for (FolderCandidate extra : storeCandidates) {
+                    if (!extra.id.equals(storeId)) {
+                        JSObject altObj = new JSObject();
+                        altObj.put("storeKey", storeKey);
+                        altObj.put("folderId", extra.id);
+                        alternateFolders.put(altObj);
+                    }
+                }
 
                 prefs().edit()
                         .putString("rootFolderId", rootId)
                         .putString("backupsFolderId", backupsId)
                         .putString("storeFolderId", storeId)
+                        .putString("lastFolderId", storeId)
                         .putString("storeKey", storeKey)
+                        .putInt("lastHttpStatus", 200)
                         .putBoolean("needsInteractiveAuth", false)
+                        .remove("lastDevError")
                         .apply();
+
+                Log.i(TAG, "Resolved Drive folders root=" + rootId + " backups=" + backupsId
+                        + " store=" + storeId + " duplicates=" + totalDuplicates + " alts=" + alternateFolders.length());
 
                 JSObject res = new JSObject();
                 res.put("rootFolderId", rootId);
                 res.put("backupsFolderId", backupsId);
                 res.put("storeFolderId", storeId);
+                res.put("resolvedStoreKey", storeKey);
+                res.put("duplicateFolderCount", totalDuplicates);
+                res.put("wasRecreated", wasRecreated);
+                res.put("alternateStoreFolders", alternateFolders);
                 call.resolve(res);
             } catch (Exception e) {
-                call.reject(e.getMessage());
+                rejectClean(call, e, "network_error");
             }
         });
+    }
+
+    private JSArray collectAlternateStoreFolders(
+            String token,
+            List<FolderCandidate> backupsCandidates,
+            List<String> alternateStoreKeys,
+            String primaryStoreFolderId
+    ) throws Exception {
+        JSArray out = new JSArray();
+        Set<String> seen = new HashSet<>();
+        seen.add(primaryStoreFolderId);
+        for (String altKey : alternateStoreKeys) {
+            for (FolderCandidate bCand : backupsCandidates) {
+                List<FolderCandidate> found = findFolderCandidates(token, altKey, bCand.id);
+                for (FolderCandidate cand : found) {
+                    if (seen.add(cand.id)) {
+                        JSObject item = new JSObject();
+                        item.put("storeKey", altKey);
+                        item.put("folderId", cand.id);
+                        out.put(item);
+                    }
+                }
+            }
+        }
+        return out;
     }
 
     @PluginMethod
@@ -267,7 +567,7 @@ public class GoogleDriveBackupPlugin extends Plugin {
         JSObject propsObj = call.getObject("appProperties", new JSObject());
 
         if (storeFolderId == null || fileName == null || content == null) {
-            call.reject("بيانات الرفع غير مكتملة.");
+            call.reject("بيانات رفع النسخة الاحتياطية غير مكتملة.", "invalid_request");
             return;
         }
 
@@ -281,11 +581,29 @@ public class GoogleDriveBackupPlugin extends Plugin {
         executor.execute(() -> {
             try {
                 String token = acquireSilentToken();
+                if (!isFolderAlive(token, storeFolderId)) {
+                    throw new DriveHttpException("folder_missing", 404, "storeFolderId_not_alive");
+                }
                 JSONObject uploaded = performAtomicUpload(token, storeFolderId, fileName, content, innerSha256, appProps);
+                String uploadedFileId = uploaded.optString("fileId", "");
+                String uploadedName = uploaded.optString("name", fileName);
+                String nowIso = GoogleDriveSyncWorker.utcIsoNow();
+                prefs().edit()
+                        .putString("lastFileId", uploadedFileId)
+                        .putString("lastFolderId", storeFolderId)
+                        .putString("lastFileName", uploadedName)
+                        .putString("lastUploadAt", nowIso)
+                        .putString("lastIntegrityResult", "verified")
+                        .putInt("lastHttpStatus", 200)
+                        .remove("lastBackgroundError")
+                        .remove("lastDevError")
+                        .apply();
+                Log.i(TAG, "Uploaded snapshot fileId=" + uploadedFileId
+                        + " folderId=" + storeFolderId + " name=" + uploadedName);
                 JSObject res = JSObject.fromJSONObject(uploaded);
                 call.resolve(res);
             } catch (Exception e) {
-                call.reject(e.getMessage());
+                rejectClean(call, e, "network_error");
             }
         });
     }
@@ -294,40 +612,52 @@ public class GoogleDriveBackupPlugin extends Plugin {
     public void listFiles(PluginCall call) {
         String storeFolderId = call.getString("storeFolderId");
         if (storeFolderId == null || storeFolderId.trim().isEmpty()) {
-            call.reject("معرّف مجلد المتجر غير محدد.");
+            call.reject("مجلد النسخ الاحتياطية غير محدد.", "folder_missing");
             return;
         }
         executor.execute(() -> {
             try {
                 String token = acquireSilentToken();
-                String query = "'" + escapeDriveQuery(storeFolderId) + "' in parents and trashed = false and mimeType != 'application/vnd.google-apps.folder'";
-                String url = DRIVE_API_BASE + "/files?q=" + Uri.encode(query)
-                        + "&fields=files(id,name,size,modifiedTime,md5Checksum,sha256Checksum,appProperties)&pageSize=100&orderBy=name desc";
-                JSONObject json = new JSONObject(httpRequest("GET", url, token, null, null));
-                JSONArray rawFiles = json.optJSONArray("files");
-                JSArray files = new JSArray();
-                if (rawFiles != null) {
-                    for (int i = 0; i < rawFiles.length(); i++) {
-                        JSONObject f = rawFiles.getJSONObject(i);
-                        JSObject mapped = new JSObject();
-                        mapped.put("fileId", f.optString("id"));
-                        mapped.put("name", f.optString("name"));
-                        mapped.put("sizeBytes", f.optLong("size", 0));
-                        mapped.put("modifiedTime", f.optString("modifiedTime"));
-                        mapped.put("md5Checksum", f.optString("md5Checksum", ""));
-                        mapped.put("sha256Checksum", f.optString("sha256Checksum", ""));
-                        JSONObject ap = f.optJSONObject("appProperties");
-                        if (ap != null) {
-                            mapped.put("appProperties", JSObject.fromJSONObject(ap));
-                        }
-                        files.put(mapped);
-                    }
+                if (!isFolderAlive(token, storeFolderId.trim())) {
+                    throw new DriveHttpException("folder_missing", 404, "listFiles_folder_missing_or_trashed");
                 }
+                String query = "'" + escapeDriveQuery(storeFolderId.trim())
+                        + "' in parents and trashed = false and mimeType != '" + FOLDER_MIME + "'";
+                String fields = "nextPageToken,files(id,name,size,modifiedTime,md5Checksum,sha256Checksum,appProperties)";
+                JSONArray rawFiles = fetchAllPages(token, query, fields, "name desc");
+
+                JSArray files = new JSArray();
+                for (int i = 0; i < rawFiles.length(); i++) {
+                    JSONObject f = rawFiles.getJSONObject(i);
+                    JSObject mapped = new JSObject();
+                    mapped.put("fileId", f.optString("id"));
+                    mapped.put("name", f.optString("name"));
+                    mapped.put("sizeBytes", f.optLong("size", 0));
+                    mapped.put("modifiedTime", f.optString("modifiedTime"));
+                    mapped.put("md5Checksum", f.optString("md5Checksum", ""));
+                    mapped.put("sha256Checksum", f.optString("sha256Checksum", ""));
+                    JSONObject ap = f.optJSONObject("appProperties");
+                    if (ap != null) {
+                        mapped.put("appProperties", JSObject.fromJSONObject(ap));
+                    }
+                    files.put(mapped);
+                }
+
+                prefs().edit()
+                        .putString("lastFolderId", storeFolderId.trim())
+                        .putInt("lastFileCount", files.length())
+                        .putInt("lastHttpStatus", 200)
+                        .apply();
+                Log.i(TAG, "Listed Drive files folderId=" + storeFolderId.trim() + " count=" + files.length());
+
                 JSObject res = new JSObject();
                 res.put("files", files);
+                res.put("totalCount", files.length());
+                res.put("folderValid", true);
+                res.put("nextPageChecked", true);
                 call.resolve(res);
             } catch (Exception e) {
-                call.reject(e.getMessage());
+                rejectClean(call, e, "network_error");
             }
         });
     }
@@ -336,23 +666,31 @@ public class GoogleDriveBackupPlugin extends Plugin {
     public void downloadFile(PluginCall call) {
         String fileId = call.getString("fileId");
         if (fileId == null || fileId.trim().isEmpty()) {
-            call.reject("معرّف الملف غير محدد.");
+            call.reject("معرّف النسخة الاحتياطية غير محدد.", "file_missing");
             return;
         }
         executor.execute(() -> {
             try {
                 String token = acquireSilentToken();
-                String metaUrl = DRIVE_API_BASE + "/files/" + Uri.encode(fileId) + "?fields=name,size";
+                String metaUrl = DRIVE_API_BASE + "/files/" + Uri.encode(fileId) + "?fields=name,size,trashed";
                 JSONObject meta = new JSONObject(httpRequest("GET", metaUrl, token, null, null));
+                if (meta.optBoolean("trashed", false)) {
+                    throw new DriveHttpException("file_missing", 404, "file_is_trashed");
+                }
                 String contentUrl = DRIVE_API_BASE + "/files/" + Uri.encode(fileId) + "?alt=media";
                 String content = httpRequest("GET", contentUrl, token, null, null);
+                prefs().edit()
+                        .putString("lastFileId", fileId)
+                        .putString("lastFileName", meta.optString("name", ""))
+                        .putInt("lastHttpStatus", 200)
+                        .apply();
                 JSObject res = new JSObject();
                 res.put("name", meta.optString("name", ""));
                 res.put("sizeBytes", content.getBytes(StandardCharsets.UTF_8).length);
                 res.put("content", content);
                 call.resolve(res);
             } catch (Exception e) {
-                call.reject(e.getMessage());
+                rejectClean(call, e, "network_error");
             }
         });
     }
@@ -363,10 +701,11 @@ public class GoogleDriveBackupPlugin extends Plugin {
         String fileName = call.getString("fileName");
         String content = call.getString("content");
         String sha256 = call.getString("sha256", "");
+        int pendingCount = call.getInt("pendingCount", 0);
         JSObject appProperties = call.getObject("appProperties", new JSObject());
 
         if (storeFolderId == null || fileName == null || content == null) {
-            call.reject("بيانات الجدولة الخلفية غير مكتملة.");
+            call.reject("بيانات جدولة المزامنة الخلفية غير مكتملة.", "invalid_request");
             return;
         }
 
@@ -379,6 +718,7 @@ public class GoogleDriveBackupPlugin extends Plugin {
             meta.put("storeFolderId", storeFolderId);
             meta.put("fileName", fileName);
             meta.put("sha256", sha256);
+            meta.put("pendingCount", pendingCount);
             meta.put("appProperties", new JSONObject(appProperties.toString()));
             File metaFile = new File(getContext().getFilesDir(), GoogleDriveSyncWorker.STAGED_META_FILE);
             try (FileOutputStream out = new FileOutputStream(metaFile, false)) {
@@ -400,19 +740,23 @@ public class GoogleDriveBackupPlugin extends Plugin {
                     work
             );
 
+            prefs().edit().putInt("lastPendingCount", pendingCount).apply();
+            Log.i(TAG, "Scheduled background Drive sync folderId=" + storeFolderId + " fileName=" + fileName);
+
             JSObject res = new JSObject();
             res.put("scheduled", true);
             res.put("workId", work.getId().toString());
             call.resolve(res);
         } catch (Exception e) {
-            call.reject("تعذر جدولة المزامنة الخلفية: " + e.getMessage());
+            Log.w(TAG, "Failed to schedule background sync: " + e.getClass().getSimpleName());
+            call.reject("تعذر جدولة المزامنة التلقائية في الخلفية. بياناتك المحلية محفوظة.", "schedule_failed");
         }
     }
 
     private String acquireSilentToken() throws Exception {
         String email = prefs().getString("email", null);
         if (email == null || email.trim().isEmpty()) {
-            throw new Exception("حساب Google Drive غير مرتبط حالياً.");
+            throw new DriveHttpException("not_connected", 401, "missing_email_pref");
         }
         AuthorizationRequest request = AuthorizationRequest.builder()
                 .setRequestedScopes(Collections.singletonList(new Scope(GoogleDriveSyncWorker.DRIVE_FILE_SCOPE)))
@@ -423,7 +767,7 @@ public class GoogleDriveBackupPlugin extends Plugin {
         );
         if (authResult.hasResolution() || authResult.getAccessToken() == null) {
             prefs().edit().putBoolean("needsInteractiveAuth", true).apply();
-            throw new Exception("انتهت صلاحية تفويض Google Drive؛ يرجى إعادة ربط الحساب من الإعدادات.");
+            throw new DriveHttpException("auth_expired", 401, "silent_token_needs_resolution");
         }
         prefs().edit().putBoolean("needsInteractiveAuth", false).apply();
         return authResult.getAccessToken();
@@ -442,8 +786,162 @@ public class GoogleDriveBackupPlugin extends Plugin {
         obj.put("storeFolderId", p.getString("storeFolderId", null));
         obj.put("lastBackgroundSyncAt", p.getString("lastBackgroundSyncAt", null));
         obj.put("lastBackgroundError", p.getString("lastBackgroundError", null));
+        obj.put("lastFileId", p.getString("lastFileId", null));
+        obj.put("lastFolderId", p.getString("lastFolderId", null));
+        obj.put("lastFileName", p.getString("lastFileName", null));
+        obj.put("lastUploadAt", p.getString("lastUploadAt", null));
+        obj.put("lastRestoreAt", p.getString("lastRestoreAt", null));
+        obj.put("lastHttpStatus", p.getInt("lastHttpStatus", 0));
+        obj.put("lastFileCount", p.getInt("lastFileCount", 0));
+        obj.put("lastPendingCount", p.getInt("lastPendingCount", 0));
+        obj.put("lastIntegrityResult", p.getString("lastIntegrityResult", null));
         obj.put("needsInteractiveAuth", p.getBoolean("needsInteractiveAuth", false));
         return obj;
+    }
+
+    /**
+     * Fetches ALL pages matching a Drive v3 query using nextPageToken pagination.
+     */
+    private static JSONArray fetchAllPages(String token, String query, String fields, String orderBy) throws Exception {
+        JSONArray combined = new JSONArray();
+        String pageToken = null;
+        int pages = 0;
+        do {
+            StringBuilder url = new StringBuilder(DRIVE_API_BASE)
+                    .append("/files?q=").append(Uri.encode(query))
+                    .append("&fields=").append(Uri.encode(fields))
+                    .append("&pageSize=100");
+            if (orderBy != null && !orderBy.isEmpty()) {
+                url.append("&orderBy=").append(Uri.encode(orderBy));
+            }
+            if (pageToken != null && !pageToken.isEmpty()) {
+                url.append("&pageToken=").append(Uri.encode(pageToken));
+            }
+            JSONObject json = new JSONObject(httpRequest("GET", url.toString(), token, null, null));
+            JSONArray pageFiles = json.optJSONArray("files");
+            if (pageFiles != null) {
+                for (int i = 0; i < pageFiles.length(); i++) {
+                    combined.put(pageFiles.getJSONObject(i));
+                }
+            }
+            pageToken = json.optString("nextPageToken", "");
+            pages += 1;
+        } while (!pageToken.isEmpty() && pages < MAX_PAGINATION_PAGES);
+        return combined;
+    }
+
+    private static boolean isFolderAlive(String token, String folderId) throws Exception {
+        String url = DRIVE_API_BASE + "/files/" + Uri.encode(folderId) + "?fields=id,name,mimeType,trashed";
+        try {
+            JSONObject meta = new JSONObject(httpRequest("GET", url, token, null, null));
+            boolean isFolder = FOLDER_MIME.equals(meta.optString("mimeType", ""));
+            boolean trashed = meta.optBoolean("trashed", false);
+            return isFolder && !trashed;
+        } catch (DriveHttpException e) {
+            if (e.httpStatus == 404) {
+                return false;
+            }
+            // Do NOT mask auth, permission, rate limit, or network errors as missing folder!
+            throw e;
+        }
+    }
+
+    private static List<FolderCandidate> findFolderCandidates(String token, String name, String parentId) throws Exception {
+        StringBuilder q = new StringBuilder();
+        q.append("mimeType = '").append(FOLDER_MIME).append("' and trashed = false and name = '")
+                .append(escapeDriveQuery(name)).append("'");
+        if (parentId != null && !parentId.isEmpty()) {
+            q.append(" and '").append(escapeDriveQuery(parentId)).append("' in parents");
+        } else {
+            q.append(" and 'root' in parents");
+        }
+        JSONArray found = fetchAllPages(token, q.toString(), "nextPageToken,files(id,name,modifiedTime)", "modifiedTime desc");
+        List<FolderCandidate> out = new ArrayList<>();
+        for (int i = 0; i < found.length(); i++) {
+            JSONObject f = found.getJSONObject(i);
+            out.add(new FolderCandidate(f.getString("id"), f.optString("name", name), f.optString("modifiedTime", "")));
+        }
+        return out;
+    }
+
+    private static int countDailyJsonFiles(String token, String folderId) throws Exception {
+        String query = "'" + escapeDriveQuery(folderId)
+                + "' in parents and trashed = false and mimeType != '" + FOLDER_MIME + "'";
+        JSONArray files = fetchAllPages(token, query, "nextPageToken,files(id,name)", "name desc");
+        int count = 0;
+        for (int i = 0; i < files.length(); i++) {
+            String name = files.getJSONObject(i).optString("name", "");
+            if (DAILY_BACKUP_NAME.matcher(name).matches()) {
+                count += 1;
+            }
+        }
+        return count;
+    }
+
+    private static ResolvedFolderSelection pickBestStoreFolder(String token, List<FolderCandidate> candidates) throws Exception {
+        if (candidates.size() == 1) {
+            return new ResolvedFolderSelection(candidates.get(0).id, 0);
+        }
+        String bestId = candidates.get(0).id;
+        int bestCount = -1;
+        for (FolderCandidate cand : candidates) {
+            int count = countDailyJsonFiles(token, cand.id);
+            if (count > bestCount) {
+                bestCount = count;
+                bestId = cand.id;
+            }
+        }
+        return new ResolvedFolderSelection(bestId, candidates.size() - 1);
+    }
+
+    private static ResolvedFolderSelection pickBestBackupsFolder(
+            String token,
+            List<FolderCandidate> backupsCandidates,
+            String primaryStoreKey,
+            List<String> alternateStoreKeys
+    ) throws Exception {
+        if (backupsCandidates.size() == 1) {
+            return new ResolvedFolderSelection(backupsCandidates.get(0).id, 0);
+        }
+        String bestId = backupsCandidates.get(0).id;
+        int bestScore = -1;
+        for (FolderCandidate cand : backupsCandidates) {
+            int score = 0;
+            List<FolderCandidate> primaryStores = findFolderCandidates(token, primaryStoreKey, cand.id);
+            for (FolderCandidate s : primaryStores) {
+                score += countDailyJsonFiles(token, s.id) * 10 + 1;
+            }
+            for (String altKey : alternateStoreKeys) {
+                List<FolderCandidate> altStores = findFolderCandidates(token, altKey, cand.id);
+                for (FolderCandidate s : altStores) {
+                    score += countDailyJsonFiles(token, s.id);
+                }
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                bestId = cand.id;
+            }
+        }
+        return new ResolvedFolderSelection(bestId, backupsCandidates.size() - 1);
+    }
+
+    private static String createFolder(String token, String name, String parentId) throws Exception {
+        JSONObject meta = new JSONObject();
+        meta.put("name", name);
+        meta.put("mimeType", FOLDER_MIME);
+        if (parentId != null && !parentId.isEmpty()) {
+            JSONArray parents = new JSONArray();
+            parents.put(parentId);
+            meta.put("parents", parents);
+        }
+        String createdJson = httpRequest(
+                "POST",
+                DRIVE_API_BASE + "/files?fields=id,name",
+                token,
+                "application/json; charset=UTF-8",
+                meta.toString().getBytes(StandardCharsets.UTF_8)
+        );
+        return new JSONObject(createdJson).getString("id");
     }
 
     /**
@@ -451,7 +949,8 @@ public class GoogleDriveBackupPlugin extends Plugin {
      * 1) Uploads content to a temporary file inside storeFolderId.
      * 2) Reads back the uploaded file bytes and verifies raw UTF-8 SHA-256 and exact byte length.
      * 3) Deletes temporary file on any mismatch (never corrupting the previous healthy file!).
-     * 4) Promotes temp file to the final YYYY-MM-DD.json name, removing any superseded duplicate only after verification.
+     * 4) Lists existing final copies with full nextPageToken pagination.
+     * 5) Promotes temp file to YYYY-MM-DD.json, removing superseded duplicates only after verification.
      */
     static JSONObject performAtomicUpload(
             String token,
@@ -500,15 +999,15 @@ public class GoogleDriveBackupPlugin extends Plugin {
         if (!actualRawSha256.equalsIgnoreCase(expectedRawSha256) || readBackBytes.length != payloadBytes.length) {
             try {
                 httpRequest("DELETE", DRIVE_API_BASE + "/files/" + Uri.encode(tempFileId), token, null, null);
-            } catch (Exception ignored) {}
-            throw new Exception("فشل التحقق من مطابقة بصمة SHA-256 للملف المؤقت على Google Drive.");
+            } catch (Exception ignored) {
+            }
+            throw new DriveHttpException("integrity_failed", 0, "temp_sha256_mismatch");
         }
 
-        // Step 3: Check existing final file(s) with the same name
+        // Step 3: Check existing final file(s) with the same name using pagination
         String existingQuery = "'" + escapeDriveQuery(storeFolderId) + "' in parents and name = '"
                 + escapeDriveQuery(finalFileName) + "' and trashed = false";
-        String listUrl = DRIVE_API_BASE + "/files?q=" + Uri.encode(existingQuery) + "&fields=files(id,name)";
-        JSONArray existingFiles = new JSONObject(httpRequest("GET", listUrl, token, null, null)).optJSONArray("files");
+        JSONArray existingFiles = fetchAllPages(token, existingQuery, "nextPageToken,files(id,name)", null);
 
         // Step 4: Promote temp file to final name
         JSONObject renamePayload = new JSONObject();
@@ -527,13 +1026,12 @@ public class GoogleDriveBackupPlugin extends Plugin {
         ));
 
         // Step 5: Remove superseded older copy of the SAME day file only after new verified copy is promoted.
-        if (existingFiles != null) {
-            for (int i = 0; i < existingFiles.length(); i++) {
-                String oldId = existingFiles.getJSONObject(i).optString("id");
-                if (!oldId.isEmpty() && !oldId.equals(tempFileId)) {
-                    try {
-                        httpRequest("DELETE", DRIVE_API_BASE + "/files/" + Uri.encode(oldId), token, null, null);
-                    } catch (Exception ignored) {}
+        for (int i = 0; i < existingFiles.length(); i++) {
+            String oldId = existingFiles.getJSONObject(i).optString("id");
+            if (!oldId.isEmpty() && !oldId.equals(tempFileId)) {
+                try {
+                    httpRequest("DELETE", DRIVE_API_BASE + "/files/" + Uri.encode(oldId), token, null, null);
+                } catch (Exception ignored) {
                 }
             }
         }
@@ -548,39 +1046,6 @@ public class GoogleDriveBackupPlugin extends Plugin {
         result.put("verified", true);
         result.put("verifiedSha256", innerSha256 == null || innerSha256.isEmpty() ? actualRawSha256 : innerSha256);
         return result;
-    }
-
-    private static String findOrCreateFolder(String token, String name, String parentId) throws Exception {
-        StringBuilder q = new StringBuilder();
-        q.append("mimeType = 'application/vnd.google-apps.folder' and trashed = false and name = '")
-                .append(escapeDriveQuery(name)).append("'");
-        if (parentId != null && !parentId.isEmpty()) {
-            q.append(" and '").append(escapeDriveQuery(parentId)).append("' in parents");
-        } else {
-            q.append(" and 'root' in parents");
-        }
-        String searchUrl = DRIVE_API_BASE + "/files?q=" + Uri.encode(q.toString()) + "&fields=files(id,name)&pageSize=5";
-        JSONArray found = new JSONObject(httpRequest("GET", searchUrl, token, null, null)).optJSONArray("files");
-        if (found != null && found.length() > 0) {
-            return found.getJSONObject(0).getString("id");
-        }
-
-        JSONObject meta = new JSONObject();
-        meta.put("name", name);
-        meta.put("mimeType", "application/vnd.google-apps.folder");
-        if (parentId != null && !parentId.isEmpty()) {
-            JSONArray parents = new JSONArray();
-            parents.put(parentId);
-            meta.put("parents", parents);
-        }
-        String createdJson = httpRequest(
-                "POST",
-                DRIVE_API_BASE + "/files?fields=id,name",
-                token,
-                "application/json; charset=UTF-8",
-                meta.toString().getBytes(StandardCharsets.UTF_8)
-        );
-        return new JSONObject(createdJson).getString("id");
     }
 
     private static String httpRequest(String method, String urlStr, String token, String contentType, byte[] body) throws Exception {
@@ -618,7 +1083,8 @@ public class GoogleDriveBackupPlugin extends Plugin {
         }
         conn.disconnect();
         if (code < 200 || code >= 300) {
-            throw new Exception("Google Drive HTTP " + code + (responseText.isEmpty() ? "" : (": " + responseText)));
+            String errCode = classifyHttpError(code, responseText);
+            throw new DriveHttpException(errCode, code, "drive_http_" + code);
         }
         return responseText;
     }

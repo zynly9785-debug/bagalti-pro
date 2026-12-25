@@ -17,9 +17,9 @@ import com.google.android.gms.tasks.Tasks;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Collections;
@@ -34,6 +34,7 @@ import java.util.TimeZone;
  * Background WorkManager worker that uploads staged Google Drive snapshots reliably
  * even after the app is closed or the device is restarted.
  * Never deletes the staged file until Drive confirms atomic upload + SHA-256 verification.
+ * Strictly preserves least-privilege drive.file scope and never logs OAuth tokens or secrets.
  */
 public class GoogleDriveSyncWorker extends Worker {
     private static final String TAG = "GoogleDriveSyncWorker";
@@ -68,6 +69,7 @@ public class GoogleDriveSyncWorker extends Worker {
             String storeFolderId = meta.getString("storeFolderId");
             String fileName = meta.getString("fileName");
             String innerSha256 = meta.optString("sha256", "");
+            int pendingCount = meta.optInt("pendingCount", 0);
             Map<String, String> appProps = new HashMap<>();
             JSONObject propsObj = meta.optJSONObject("appProperties");
             if (propsObj != null) {
@@ -87,9 +89,12 @@ public class GoogleDriveSyncWorker extends Worker {
                     Identity.getAuthorizationClient(context).authorize(authRequest)
             );
             if (authResult.hasResolution() || authResult.getAccessToken() == null) {
+                Log.w(TAG, "Background sync requires interactive re-authorization.");
                 prefs.edit()
                         .putBoolean("needsInteractiveAuth", true)
-                        .putString("lastBackgroundError", "انتهت صلاحية تفويض Google Drive؛ يرجى إعادة ربط الحساب من الإعدادات.")
+                        .putInt("lastHttpStatus", 401)
+                        .putString("lastBackgroundError", "انتهت صلاحية ربط حساب Google. يرجى إعادة الربط من الإعدادات.")
+                        .putString("lastDevError", "auth_resolution_required")
                         .apply();
                 return Result.failure();
             }
@@ -104,30 +109,75 @@ public class GoogleDriveSyncWorker extends Worker {
                     appProps
             );
             if (!uploaded.optBoolean("verified", false)) {
-                prefs.edit().putString("lastBackgroundError", "فشل التحقق من سلامة النسخة المرفوعة في الخلفية.").apply();
+                Log.w(TAG, "Background upload integrity verification failed for file=" + fileName);
+                prefs.edit()
+                        .putString("lastBackgroundError", "فشل التحقق من سلامة النسخة الاحتياطية أثناء المزامنة. بياناتك المحلية محفوظة.")
+                        .putString("lastDevError", "background_integrity_mismatch")
+                        .apply();
                 return Result.retry();
             }
 
-            // Confirmed verified on Drive → safe to remove staged file and update timestamp.
+            String uploadedFileId = uploaded.optString("fileId", "");
+            String uploadedFileName = uploaded.optString("name", fileName);
+            String nowIso = utcIsoNow();
+
+            // Confirmed verified on Drive -> safe to remove staged file and update diagnostics.
             //noinspection ResultOfMethodCallIgnored
             contentFile.delete();
             //noinspection ResultOfMethodCallIgnored
             metaFile.delete();
 
-            SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-            iso.setTimeZone(TimeZone.getTimeZone("UTC"));
             prefs.edit()
                     .putBoolean("needsInteractiveAuth", false)
-                    .putString("lastBackgroundSyncAt", iso.format(new Date()))
+                    .putString("lastBackgroundSyncAt", nowIso)
+                    .putString("lastUploadAt", nowIso)
+                    .putString("lastFileId", uploadedFileId)
+                    .putString("lastFolderId", storeFolderId)
+                    .putString("lastFileName", uploadedFileName)
+                    .putInt("lastPendingCount", pendingCount)
+                    .putInt("lastHttpStatus", 200)
+                    .putString("lastIntegrityResult", "verified")
                     .remove("lastBackgroundError")
+                    .remove("lastDevError")
                     .apply();
 
+            Log.i(TAG, "Background Drive upload verified fileId=" + uploadedFileId
+                    + " folderId=" + storeFolderId + " fileName=" + uploadedFileName);
             return Result.success();
+        } catch (GoogleDriveBackupPlugin.DriveHttpException e) {
+            String arabicMessage = GoogleDriveBackupPlugin.mapDriveErrorToArabic(e.code, e.httpStatus);
+            Log.w(TAG, "Background Drive sync HTTP error code=" + e.code + " status=" + e.httpStatus);
+            prefs.edit()
+                    .putInt("lastHttpStatus", e.httpStatus)
+                    .putString("lastBackgroundError", arabicMessage)
+                    .putString("lastDevError", "code=" + e.code + ",http=" + e.httpStatus)
+                    .apply();
+            if ("auth_expired".equals(e.code)) {
+                prefs.edit().putBoolean("needsInteractiveAuth", true).apply();
+                return Result.failure();
+            }
+            if ("folder_missing".equals(e.code)) {
+                // Keep staged file intact so the foreground app can re-resolve the folder and retry safely.
+                return Result.failure();
+            }
+            return Result.retry();
         } catch (Exception e) {
-            Log.w(TAG, "Background Google Drive sync retry needed: " + e.getMessage());
-            prefs.edit().putString("lastBackgroundError", e.getMessage()).apply();
+            String msg = e.getMessage() == null ? "" : e.getMessage();
+            String arabicMessage = GoogleDriveBackupPlugin.mapDriveErrorToArabic("network_error", 0);
+            Log.w(TAG, "Background Google Drive sync retry needed: " + e.getClass().getSimpleName() + " " + msg);
+            prefs.edit()
+                    .putInt("lastHttpStatus", 0)
+                    .putString("lastBackgroundError", arabicMessage)
+                    .putString("lastDevError", e.getClass().getSimpleName())
+                    .apply();
             return Result.retry();
         }
+    }
+
+    static String utcIsoNow() {
+        SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+        iso.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return iso.format(new Date());
     }
 
     private static String readUtf8File(File file) throws Exception {

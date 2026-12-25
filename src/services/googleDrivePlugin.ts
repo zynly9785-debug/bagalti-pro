@@ -9,10 +9,19 @@ export const GOOGLE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export const GOOGLE_DRIVE_ROOT_FOLDER = 'بقالتي برو';
 export const GOOGLE_DRIVE_BACKUPS_FOLDER = 'النسخ الاحتياطية';
 
+export interface NativeAlternateStoreFolder {
+  storeKey: string;
+  folderId: string;
+}
+
 export interface NativeDriveFolderIds {
   rootFolderId: string;
   backupsFolderId: string;
   storeFolderId: string;
+  resolvedStoreKey?: string;
+  duplicateFolderCount?: number;
+  wasRecreated?: boolean;
+  alternateStoreFolders?: NativeAlternateStoreFolder[];
 }
 
 export interface NativeDriveFileInfo {
@@ -36,7 +45,28 @@ export interface NativeDriveConnectionStatus {
   storeFolderId: string | null;
   lastBackgroundSyncAt: string | null;
   lastBackgroundError: string | null;
+  lastFileId?: string | null;
+  lastFolderId?: string | null;
+  lastFileName?: string | null;
+  lastUploadAt?: string | null;
+  lastRestoreAt?: string | null;
+  lastHttpStatus?: number;
+  lastFileCount?: number;
+  lastPendingCount?: number;
+  lastIntegrityResult?: string | null;
   needsInteractiveAuth: boolean;
+}
+
+export interface NativeDriveDiagnosticPatch {
+  lastFileId?: string;
+  lastFolderId?: string;
+  lastFileName?: string;
+  lastUploadAt?: string;
+  lastRestoreAt?: string;
+  lastIntegrityResult?: string;
+  lastError?: string;
+  lastFileCount?: number;
+  lastPendingCount?: number;
 }
 
 export interface GoogleDriveBackupPluginInterface {
@@ -47,6 +77,9 @@ export interface GoogleDriveBackupPluginInterface {
     rootName: string;
     backupsName: string;
     storeKey: string;
+    preferredStoreFolderId?: string | null;
+    alternateStoreKeys?: string[];
+    forceRefresh?: boolean;
   }): Promise<NativeDriveFolderIds>;
   uploadSnapshotAtomic(options: {
     storeFolderId: string;
@@ -55,15 +88,22 @@ export interface GoogleDriveBackupPluginInterface {
     sha256: string;
     appProperties?: Record<string, string>;
   }): Promise<NativeDriveFileInfo & { verified: boolean; verifiedSha256: string }>;
-  listFiles(options: { storeFolderId: string }): Promise<{ files: NativeDriveFileInfo[] }>;
+  listFiles(options: { storeFolderId: string }): Promise<{
+    files: NativeDriveFileInfo[];
+    totalCount?: number;
+    folderValid?: boolean;
+    nextPageChecked?: boolean;
+  }>;
   downloadFile(options: { fileId: string }): Promise<{ content: string; sizeBytes: number; name: string }>;
   stageAndScheduleBackgroundSync(options: {
     storeFolderId: string;
     fileName: string;
     content: string;
     sha256: string;
+    pendingCount?: number;
     appProperties?: Record<string, string>;
   }): Promise<{ scheduled: boolean; workId: string }>;
+  recordDiagnostic?(patch: NativeDriveDiagnosticPatch): Promise<NativeDriveConnectionStatus>;
 }
 
 const nativePlugin = registerPlugin<GoogleDriveBackupPluginInterface>('GoogleDriveBackup');
@@ -77,4 +117,4 @@ export function getGoogleDrivePlugin(): GoogleDriveBackupPluginInterface {
 }
 
 export const WEB_UNAVAILABLE_MESSAGE =
-  'ربط Google Drive الأصلي يعمل على تطبيق Android (مع OAuth الرسمي لـ com.baqalatypro.pos). في معاينة الويب يمكنك فحص الواجهة وحالة النسخ المحلية فقط.';
+  'ربط Google Drive متاح داخل تطبيق أندرويد الرسمي فقط. في معاينة الويب يمكنك فحص الواجهة وحالة النسخ المحلية فقط.';

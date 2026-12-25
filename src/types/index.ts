@@ -394,6 +394,12 @@ export interface SharedPreferences {
   google_drive_initial_snapshot_done?: boolean;
   google_drive_auto_sync?: boolean;
   google_drive_conflicts_json?: string;
+  google_drive_last_file_id?: string;
+  google_drive_last_file_name?: string;
+  google_drive_last_upload_at?: string;
+  google_drive_last_restore_at?: string;
+  google_drive_last_file_count?: number;
+  google_drive_last_integrity_result?: string;
 }
 
 export type DriveConflictEntity =
@@ -429,5 +435,12 @@ export interface DriveBackupFileSummary {
   sha256?: string;
   lastDeviceSeq?: number;
   operationsCount?: number;
+  storeKey?: string;
+  storeId?: number;
+  folderId?: string;
+  dataStartDate?: string;
+  completenessStatus?: 'complete' | 'partial';
+  isInitialHistoricalSnapshot?: boolean;
 }
+
 

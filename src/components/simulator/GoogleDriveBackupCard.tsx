@@ -10,11 +10,16 @@ import {
   CheckCircle2,
   FolderOpen,
   ShieldCheck,
+  X,
+  ArrowRight,
+  Info,
 } from 'lucide-react';
 import { googleDriveBackup } from '../../services/googleDriveBackupInstance.ts';
-import type {
-  DriveRestoreCandidate,
-  DriveSyncStateSnapshot,
+import {
+  toUserArabicDriveError,
+  type DriveRestoreCandidate,
+  type DriveRestoreCatalogItem,
+  type DriveSyncStateSnapshot,
 } from '../../services/googleDriveBackupService.ts';
 import type {
   DriveBackupFileSummary,
@@ -30,7 +35,7 @@ interface Props {
   onRestored: () => void;
 }
 
-function formatArabicDateTime(iso: string | null): string {
+function formatArabicDateTime(iso: string | null | undefined): string {
   if (!iso) return 'لم تتم بعد';
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return iso;
@@ -44,9 +49,9 @@ function formatArabicDateTime(iso: string | null): string {
 }
 
 function formatFileSize(bytes: number): string {
-  if (!bytes || bytes < 1024) return `${bytes || 0} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  if (!bytes || bytes < 1024) return `${bytes || 0} بايت`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} كيلوبايت`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} ميجابايت`;
 }
 
 export const GoogleDriveBackupCard: React.FC<Props> = ({
@@ -69,25 +74,46 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
     conflictCount: 0,
     initialSnapshotDone: false,
     lastError: null,
+    lastErrorKind: null,
     needsInteractiveAuth: false,
+    lastFileId: null,
+    lastFolderId: null,
+    lastFileName: null,
+    lastUploadAt: null,
+    lastRestoreAt: null,
+    lastFileCount: 0,
+    lastIntegrityResult: null,
+    duplicateFolderCount: 0,
   });
   const [busy, setBusy] = useState(false);
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [files, setFiles] = useState<DriveBackupFileSummary[]>([]);
+  const [filesError, setFilesError] = useState<string | null>(null);
   const [conflicts, setConflicts] = useState<DriveConflictRecord[]>([]);
+  const [showRestoreChooser, setShowRestoreChooser] = useState(false);
+  const [restoreCatalog, setRestoreCatalog] = useState<DriveRestoreCatalogItem[]>([]);
+  const [restoreCatalogError, setRestoreCatalogError] = useState<string | null>(null);
   const [restoreCandidate, setRestoreCandidate] = useState<DriveRestoreCandidate | null>(null);
   const [showFiles, setShowFiles] = useState(false);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
 
-  const loadExtras = async (connected: boolean) => {
+  const loadExtras = async (connected: boolean, surfaceError = false) => {
     setConflicts(googleDriveBackup.listConflicts().filter((c) => c.status === 'pending'));
     if (connected) {
       try {
         const list = await googleDriveBackup.listDailyFiles();
         setFiles(list);
-      } catch {
-        // Keep previous list if offline.
+        setFilesError(null);
+      } catch (err) {
+        const mapped = toUserArabicDriveError(err, 'list');
+        setFilesError(mapped.message);
+        if (surfaceError) {
+          onNotify(mapped.message);
+        }
       }
     } else {
       setFiles([]);
+      setFilesError(null);
     }
   };
 
@@ -96,7 +122,7 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
       setStatus(next);
       setConflicts(googleDriveBackup.listConflicts().filter((c) => c.status === 'pending'));
     });
-    void googleDriveBackup.refreshStatus().then((next) => loadExtras(next.connected));
+    void googleDriveBackup.refreshStatus().then((next) => loadExtras(next.connected, false));
     return unsubscribe;
   }, []);
 
@@ -104,16 +130,19 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
     setBusy(true);
     try {
       const res = await googleDriveBackup.connect(switchAccount);
-      await loadExtras(res.status.connected);
+      await loadExtras(res.status.connected, false);
       if (res.initialUpload) {
-        onNotify(`تم ربط Google Drive (${res.status.email}) ورفع النسخة التاريخية الأولى بنجاح.`);
+        const note = res.initialUpload.completenessStatus === 'partial'
+          ? ' (تم توثيق ملاحظة اكتمال جزئي للسجل التاريخي)'
+          : '';
+        onNotify(`تم ربط حساب Google Drive ورفع النسخة الاحتياطية الأولى بنجاح${note}.`);
       } else if (res.initialUploadError) {
-        onNotify(`تم ربط الحساب (${res.status.email})، لكن تعذر رفع النسخة الأولى الآن: ${res.initialUploadError}`);
+        onNotify(`تم ربط الحساب، لكن فشل رفع النسخة التاريخية الأولى: ${res.initialUploadError} يمكنك إعادة المحاولة دون فصل الحساب.`);
       } else {
-        onNotify(`تم ربط حساب Google Drive بنجاح (${res.status.email}).`);
+        onNotify('تم ربط حساب Google Drive بنجاح.');
       }
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'تعذر ربط حساب Google Drive.');
+      onNotify(toUserArabicDriveError(err, 'connect').message);
     } finally {
       setBusy(false);
     }
@@ -124,37 +153,49 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
     try {
       await googleDriveBackup.disconnect();
       setFiles([]);
+      setFilesError(null);
+      setRestoreCatalog([]);
+      setRestoreCatalogError(null);
+      setShowRestoreChooser(false);
       setRestoreCandidate(null);
       onNotify('تم فصل حساب Google Drive بأمان دون حذف أي نسخة سابقة.');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'تعذر فصل الحساب.');
+      onNotify(toUserArabicDriveError(err, 'general').message);
     } finally {
       setBusy(false);
     }
   };
 
-  const handleUploadNow = async () => {
+  const handleUploadNow = async (forceInitial = false) => {
     setBusy(true);
     try {
-      const res = await googleDriveBackup.uploadNow();
-      await loadExtras(true);
-      onNotify(`تم رفع النسخة (${res.fileName}) والتحقق منها بنجاح (${res.operationsUploaded} عملية).`);
+      const res = await googleDriveBackup.uploadNow({ forceInitial });
+      await loadExtras(true, false);
+      const partialNote = res.completenessStatus === 'partial'
+        ? ' (ملاحظة: بعض البيانات التاريخية السحابية لم يُؤكَّد سحبها بعد)'
+        : '';
+      onNotify(`تم رفع النسخة الاحتياطية بنجاح (${res.fileName})${partialNote}.`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'تعذر رفع النسخة إلى Google Drive.');
+      onNotify(toUserArabicDriveError(err, 'upload').message);
     } finally {
       setBusy(false);
     }
   };
 
-  const handlePrepareRestore = async () => {
-    setBusy(true);
+  const handleOpenRestoreChooser = async () => {
+    setShowRestoreChooser(true);
+    setRestoreCandidate(null);
+    setRestoreCatalogError(null);
+    setLoadingCatalog(true);
     try {
-      const candidate = await googleDriveBackup.findLatestValidBackup();
-      setRestoreCandidate(candidate);
+      const catalog = await googleDriveBackup.listRestoreCatalog();
+      setRestoreCatalog(catalog);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'تعذر العثور على نسخة صالحة للاستعادة.');
+      const mapped = toUserArabicDriveError(err, 'list');
+      setRestoreCatalog([]);
+      setRestoreCatalogError(mapped.message);
     } finally {
-      setBusy(false);
+      setLoadingCatalog(false);
     }
   };
 
@@ -164,16 +205,19 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
     try {
       const res = await googleDriveBackup.restoreFromCandidate(restoreCandidate);
       setRestoreCandidate(null);
+      setShowRestoreChooser(false);
       onRestored();
-      await loadExtras(true);
-      const fallbackNote = res.isFallback
-        ? ' (تم استخدام أحدث نسخة سابقة سليمة بعد تخطي ملف تالف)'
-        : '';
+      await loadExtras(true, false);
       onNotify(
-        `تمت استعادة البيانات من ${res.restoredDate}${fallbackNote} (${res.counts.products} صنف · ${res.counts.sales} فاتورة).`,
+        `تم استعادة بيانات متجرك بنجاح من نسخة ${res.restoredDate} (${res.counts.products} صنف · ${res.counts.customers} عميل · ${res.counts.sales} فاتورة).`,
       );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'تعذرت الاستعادة؛ بقيت بياناتك الحالية آمنة.');
+      const mapped = toUserArabicDriveError(err, 'restore');
+      onNotify(mapped.message);
+      // Keep the chooser open so the user can return and pick another backup safely.
+      setRestoreCandidate(null);
+      setRestoreCatalogError(mapped.message);
+      setShowRestoreChooser(true);
     } finally {
       setBusy(false);
     }
@@ -183,17 +227,21 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
     setBusy(true);
     try {
       await googleDriveBackup.resolveConflict(conflictId, choice);
-      await loadExtras(status.connected);
-      onNotify(choice === 'local' ? 'تم الاحتفاظ بالنسخة المحلية لهذا السجل.' : 'تم اعتماد النسخة القادمة من الجهاز الآخر.');
+      await loadExtras(status.connected, false);
+      onNotify(
+        choice === 'local'
+          ? 'تم الاحتفاظ بالنسخة المحلية لهذا السجل.'
+          : 'تم اعتماد النسخة القادمة من الجهاز الآخر.',
+      );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'تعذرت معالجة التعارض.');
+      onNotify(toUserArabicDriveError(err, 'general').message);
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="space-y-3">
+    <div dir="rtl" className="space-y-3 text-right">
       <div className={cardClass}>
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -205,18 +253,24 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
             <div>
               <h3 className="font-bold text-sm">النسخ الاحتياطي السحابي (Google Drive)</h3>
               <p className={`text-[11px] ${subTextClass}`}>
-                طبقة نسخ احتياطي مستقلة لا تؤثر على تسجيل الدخول أو SQLite أو Supabase.
+                طبقة نسخ احتياطي مستقلة لا تؤثر على تسجيل الدخول أو قاعدة البيانات المحلية أو السحابية.
               </p>
             </div>
           </div>
           <span
             className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
               status.connected
-                ? 'bg-emerald-100 text-emerald-800'
+                ? status.initialSnapshotDone
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : 'bg-amber-100 text-amber-900'
                 : 'bg-gray-100 text-gray-600'
             }`}
           >
-            {status.connected ? 'متصل' : 'غير متصل'}
+            {status.connected
+              ? status.initialSnapshotDone
+                ? 'متصل'
+                : 'بانتظار أول نسخة'
+              : 'غير متصل'}
           </span>
         </div>
 
@@ -243,20 +297,67 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
             <div className={subTextClass}>حالة المزامنة</div>
             <div className="font-bold mt-0.5">
               {status.syncing
-                ? 'جاري الرفع والتحقق...'
+                ? 'جارٍ الرفع والتحقق...'
                 : status.needsInteractiveAuth
-                  ? 'يتطلب إعادة تفويض'
-                  : status.connected
-                    ? 'جاهز'
-                    : 'بانتظار الربط'}
+                  ? 'يتطلب إعادة ربط'
+                  : status.connected && !status.initialSnapshotDone
+                    ? 'لم تكتمل النسخة الأولى'
+                    : status.connected
+                      ? 'جاهز'
+                      : 'بانتظار الربط'}
             </div>
           </div>
         </div>
 
+        {status.connected && !status.initialSnapshotDone && !status.syncing && (
+          <div className="rounded-xl bg-amber-50 border border-amber-300 p-2.5 text-[11px] text-amber-950 space-y-2">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+              <span>
+                لم يكتمل رفع النسخة التاريخية الأولى بعد. بياناتك المحلية محفوظة بالكامل، ويمكنك إعادة المحاولة دون فصل الحساب.
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={busy || !status.available}
+              onClick={() => void handleUploadNow(true)}
+              className="w-full rounded-lg bg-amber-700 text-white py-2 text-[11px] font-bold flex items-center justify-center gap-1.5 disabled:opacity-45"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>إعادة محاولة رفع النسخة التاريخية الأولى</span>
+            </button>
+          </div>
+        )}
+
         {status.lastError && (
-          <div className="rounded-xl bg-red-50 border border-red-200 p-2.5 text-[11px] text-red-800 flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{status.lastError}</span>
+          <div className="rounded-xl bg-red-50 border border-red-200 p-2.5 text-[11px] text-red-800 space-y-2">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{status.lastError}</span>
+            </div>
+            {status.connected && (
+              <div className="flex gap-2">
+                {status.needsInteractiveAuth || status.lastErrorKind === 'auth_expired' ? (
+                  <button
+                    type="button"
+                    disabled={busy || !status.available}
+                    onClick={() => void handleConnect(false)}
+                    className="rounded-lg bg-red-700 text-white px-3 py-1.5 text-[11px] font-bold"
+                  >
+                    إعادة ربط الحساب
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy || status.syncing || !status.available}
+                    onClick={() => void handleUploadNow(!status.initialSnapshotDone)}
+                    className="rounded-lg bg-red-700 text-white px-3 py-1.5 text-[11px] font-bold"
+                  >
+                    إعادة المحاولة الآن
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -276,7 +377,7 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
               <button
                 type="button"
                 disabled={busy || status.syncing || !status.available}
-                onClick={() => void handleUploadNow()}
+                onClick={() => void handleUploadNow(!status.initialSnapshotDone)}
                 className="w-full rounded-xl bg-[#1E3A2F] text-white py-3 text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-45"
               >
                 {busy || status.syncing ? (
@@ -289,8 +390,8 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
 
               <button
                 type="button"
-                disabled={busy || isRestricted || !status.available}
-                onClick={() => void handlePrepareRestore()}
+                disabled={busy || loadingCatalog || isRestricted || !status.available}
+                onClick={() => void handleOpenRestoreChooser()}
                 className="w-full rounded-xl border border-[#1E3A2F]/30 py-2.5 text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-45"
               >
                 <Download className="w-4 h-4" />
@@ -302,8 +403,9 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
                   type="button"
                   disabled={busy || !status.available}
                   onClick={() => {
-                    setShowFiles((v) => !v);
-                    if (!showFiles) void loadExtras(true);
+                    const next = !showFiles;
+                    setShowFiles(next);
+                    if (next) void loadExtras(true, true);
                   }}
                   className="rounded-xl border border-black/15 py-2 text-[11px] font-bold flex items-center justify-center gap-1.5"
                 >
@@ -324,6 +426,16 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
               <button
                 type="button"
                 disabled={busy}
+                onClick={() => setShowDiagnostics((v) => !v)}
+                className="w-full rounded-xl border border-black/10 py-1.5 text-[10px] font-semibold flex items-center justify-center gap-1.5 opacity-80"
+              >
+                <Info className="w-3.5 h-3.5" />
+                <span>{showDiagnostics ? 'إخفاء تفاصيل النسخ' : 'عرض تفاصيل النسخ والتشخيص'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busy}
                 onClick={() => void handleDisconnect()}
                 className="w-full rounded-xl border border-red-200 bg-red-50 text-red-700 py-2 text-[11px] font-bold flex items-center justify-center gap-1.5"
               >
@@ -333,26 +445,179 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
             </>
           )}
         </div>
+
+        {showDiagnostics && (
+          <div className="rounded-xl bg-black/5 p-2.5 text-[10px] space-y-1">
+            <div>آخر ملف مرفوع: <strong>{status.lastFileName || '—'}</strong></div>
+            <div>معرّف آخر ملف: <strong className="break-all">{status.lastFileId || '—'}</strong></div>
+            <div>معرّف المجلد: <strong className="break-all">{status.lastFolderId || '—'}</strong></div>
+            <div>وقت آخر رفع ناجح: <strong>{formatArabicDateTime(status.lastUploadAt)}</strong></div>
+            <div>وقت آخر استعادة ناجحة: <strong>{formatArabicDateTime(status.lastRestoreAt)}</strong></div>
+            <div>عدد النسخ المكتشفة: <strong>{status.lastFileCount}</strong></div>
+            <div>العمليات المعلقة: <strong>{status.pendingCount}</strong></div>
+            <div>حالة سلامة آخر نسخة: <strong>{status.lastIntegrityResult === 'verified' ? 'سليمة ومحققة' : 'لم يُتحقق بعد'}</strong></div>
+            {status.duplicateFolderCount > 0 && (
+              <div className="text-amber-800">تم اكتشاف مجلدات مكررة ({status.duplicateFolderCount}) وتم فحصها جميعاً بأمان.</div>
+            )}
+          </div>
+        )}
       </div>
 
+      {/* Manual backup chooser screen (NEVER auto-restores the newest file!) */}
+      {showRestoreChooser && !restoreCandidate && (
+        <div className={`${cardClass} border-2 border-[#1E3A2F]`}>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold">
+              <FolderOpen className="w-5 h-5 text-[#1E3A2F]" />
+              <span>اختر النسخة الاحتياطية للاستعادة</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowRestoreChooser(false)}
+              className="p-1 rounded-lg hover:bg-black/5"
+              aria-label="إغلاق"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <p className={`text-[11px] ${subTextClass}`}>
+            تُعرض جميع النسخ الاحتياطية الموجودة فعلياً في Google Drive من الأحدث إلى الأقدم. اختر النسخة المطلوبة بنفسك لمراجعة ملخصها قبل الاستعادة.
+          </p>
+
+          {loadingCatalog ? (
+            <div className="py-6 flex flex-col items-center justify-center gap-2 text-xs">
+              <RefreshCw className="w-5 h-5 animate-spin text-[#1E3A2F]" />
+              <span>جارٍ جلب جميع النسخ الاحتياطية والتحقق من سلامتها...</span>
+            </div>
+          ) : restoreCatalogError ? (
+            <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-[11px] text-red-800 space-y-2">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{restoreCatalogError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleOpenRestoreChooser()}
+                className="rounded-lg bg-red-700 text-white px-3 py-1.5 font-bold"
+              >
+                إعادة المحاولة
+              </button>
+            </div>
+          ) : restoreCatalog.length === 0 ? (
+            <div className="rounded-xl bg-black/5 p-3 text-[11px]">
+              لم يتم العثور على نسخ احتياطية لهذا المتجر.
+            </div>
+          ) : (
+            <div className="space-y-2 max-h-80 overflow-y-auto">
+              {restoreCatalog.map((item) => {
+                const isValid = item.status === 'valid' && Boolean(item.candidate);
+                const badgeClass =
+                  item.status === 'valid'
+                    ? item.completenessStatus === 'partial'
+                      ? 'bg-amber-100 text-amber-900'
+                      : 'bg-emerald-100 text-emerald-800'
+                    : item.status === 'store_mismatch'
+                      ? 'bg-purple-100 text-purple-900'
+                      : 'bg-red-100 text-red-800';
+                return (
+                  <div
+                    key={item.file.fileId}
+                    className="rounded-xl border border-black/15 p-3 space-y-1.5 text-[11px]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="font-bold text-xs">{item.file.name}</div>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${badgeClass}`}>
+                        {item.statusLabelAr}
+                      </span>
+                    </div>
+                    <div className={`grid grid-cols-2 gap-1 ${subTextClass}`}>
+                      <div>تاريخ النسخة: <strong className="text-current">{item.file.dateKey}</strong></div>
+                      <div>الحجم: <strong className="text-current">{formatFileSize(item.file.sizeBytes)}</strong></div>
+                      <div>بداية البيانات: <strong className="text-current">{item.dataStartDate || 'غير محدد'}</strong></div>
+                      <div>هوية المتجر: <strong className="text-current">{item.storeId ? `متجر #${item.storeId}` : item.storeKey || 'غير محدد'}</strong></div>
+                    </div>
+                    <div className={subTextClass}>
+                      آخر تحديث: <strong className="text-current">{formatArabicDateTime(item.updatedAt)}</strong>
+                      {item.isInitialHistoricalSnapshot ? ' · نسخة تاريخية أولى' : ''}
+                    </div>
+                    {item.completenessWarnings.length > 0 && (
+                      <div className="rounded-lg bg-amber-50 text-amber-900 p-1.5 text-[10px]">
+                        {item.completenessWarnings[0]}
+                      </div>
+                    )}
+                    {item.errorAr && (
+                      <div className="rounded-lg bg-red-50 text-red-800 p-1.5 text-[10px]">
+                        {item.errorAr}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      disabled={!isValid || busy || isRestricted}
+                      onClick={() => {
+                        if (item.candidate) {
+                          setRestoreCandidate(item.candidate);
+                        }
+                      }}
+                      className="w-full rounded-lg bg-[#1E3A2F] text-white py-2 text-[11px] font-bold disabled:bg-gray-300 disabled:text-gray-600"
+                    >
+                      {isValid ? 'مراجعة هذه النسخة للاستعادة' : 'غير قابلة للاستعادة'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Confirmation step with full summary of the selected backup */}
       {restoreCandidate && (
         <div className={`${cardClass} border-2 border-[#C9A961]`}>
-          <div className="flex items-center gap-2 text-sm font-bold">
-            <ShieldCheck className="w-5 h-5 text-[#1E3A2F]" />
-            <span>تأكيد استعادة النسخة الاحتياطية</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold">
+              <ShieldCheck className="w-5 h-5 text-[#1E3A2F]" />
+              <span>تأكيد استعادة النسخة المختارة</span>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setRestoreCandidate(null);
+                setShowRestoreChooser(true);
+              }}
+              className="text-[11px] font-bold text-[#1E3A2F] flex items-center gap-1"
+            >
+              <ArrowRight className="w-3.5 h-3.5" />
+              <span>رجوع</span>
+            </button>
           </div>
-          <div className="text-[11px] space-y-1">
-            <div>الملف: <strong>{restoreCandidate.file.name}</strong></div>
+          <div className="text-[11px] space-y-1.5">
+            <div>اسم الملف: <strong>{restoreCandidate.file.name}</strong></div>
+            <div>تاريخ النسخة: <strong>{restoreCandidate.file.dateKey}</strong></div>
+            <div>تاريخ بداية البيانات: <strong>{restoreCandidate.dataStartDate || 'غير محدد'}</strong></div>
+            <div>هوية المتجر: <strong>{restoreCandidate.report.metadata.store_id ? `متجر #${restoreCandidate.report.metadata.store_id}` : restoreCandidate.file.storeKey || '—'}</strong></div>
             <div>آخر تحديث: <strong>{formatArabicDateTime(restoreCandidate.updatedAt)}</strong></div>
-            <div>آخر عملية محفوظة (Seq): <strong>{restoreCandidate.lastDeviceSeq}</strong></div>
-            <div>عدد العمليات اليومية: <strong>{restoreCandidate.operationsCount}</strong></div>
-            {restoreCandidate.isFallback && (
-              <div className="text-amber-800 bg-amber-50 rounded-lg p-2">
-                تم تخطي ملف أحدث تالف والاختيار التلقائي لأحدث نسخة سابقة سليمة ({restoreCandidate.file.dateKey}).
+            <div>تتضمن إعدادات المتجر: <strong>{restoreCandidate.hasStorePreferences ? 'نعم' : 'لا (نسخة أقدم)'}</strong></div>
+            {restoreCandidate.report.counts && (
+              <div className="rounded-xl bg-black/5 p-2 grid grid-cols-2 gap-1">
+                <div>الأصناف: <strong>{restoreCandidate.report.counts.products}</strong></div>
+                <div>العملاء: <strong>{restoreCandidate.report.counts.customers}</strong></div>
+                <div>المبيعات: <strong>{restoreCandidate.report.counts.sales}</strong></div>
+                <div>المرتجعات: <strong>{restoreCandidate.report.counts.returns}</strong></div>
+                <div>المدفوعات: <strong>{restoreCandidate.report.counts.customer_payments}</strong></div>
+                <div>المصروفات: <strong>{restoreCandidate.report.counts.expenses}</strong></div>
+                <div>كشوف الحسابات: <strong>{restoreCandidate.report.counts.customer_ledger}</strong></div>
+                <div>الورديات: <strong>{restoreCandidate.report.counts.drawer_shifts}</strong></div>
+              </div>
+            )}
+            {restoreCandidate.completenessWarnings.length > 0 && (
+              <div className="rounded-lg bg-amber-50 border border-amber-200 p-2 text-amber-900">
+                {restoreCandidate.completenessWarnings.join(' — ')}
               </div>
             )}
             <p className={subTextClass}>
-              سيتم إنشاء نسخة أمان محلية من بياناتك الحالية قبل الاستعادة والتحقق من الأرصدة والسجلات بعد التطبيق.
+              سيتم إنشاء نسخة أمان محلية من بياناتك الحالية قبل الاستعادة والتحقق من سلامة الأرصدة والعلاقات بعد التطبيق.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -360,17 +625,21 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
               type="button"
               disabled={busy}
               onClick={() => void handleConfirmRestore()}
-              className="rounded-xl bg-[#1E3A2F] text-white py-2.5 text-xs font-bold"
+              className="rounded-xl bg-[#1E3A2F] text-white py-2.5 text-xs font-bold flex items-center justify-center gap-1.5"
             >
-              استعادة الآن
+              {busy && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+              <span>تأكيد الاستعادة الآن</span>
             </button>
             <button
               type="button"
               disabled={busy}
-              onClick={() => setRestoreCandidate(null)}
+              onClick={() => {
+                setRestoreCandidate(null);
+                setShowRestoreChooser(true);
+              }}
               className="rounded-xl border border-black/20 py-2.5 text-xs font-bold"
             >
-              إلغاء
+              إلغاء والعودة
             </button>
           </div>
         </div>
@@ -421,8 +690,19 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
             <h4 className="font-bold text-xs">النسخ اليومية في Google Drive ({files.length})</h4>
             <CheckCircle2 className="w-4 h-4 text-[#1E3A2F]" />
           </div>
-          {files.length === 0 ? (
-            <p className={`text-[11px] ${subTextClass}`}>لا توجد نسخ يومية محفوظة بعد داخل مجلد المتجر.</p>
+          {filesError ? (
+            <div className="rounded-xl bg-red-50 border border-red-200 p-2.5 text-[11px] text-red-800 space-y-2">
+              <div>{filesError}</div>
+              <button
+                type="button"
+                onClick={() => void loadExtras(true, true)}
+                className="rounded-lg bg-red-700 text-white px-3 py-1 font-bold"
+              >
+                إعادة المحاولة
+              </button>
+            </div>
+          ) : files.length === 0 ? (
+            <p className={`text-[11px] ${subTextClass}`}>لم يتم العثور على نسخ احتياطية لهذا المتجر بعد.</p>
           ) : (
             <div className="space-y-1.5 max-h-60 overflow-y-auto">
               {files.map((file) => (
@@ -434,7 +714,7 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
                     <div className="font-bold">{file.name}</div>
                     <div className={subTextClass}>
                       {formatFileSize(file.sizeBytes)}
-                      {file.lastDeviceSeq !== undefined ? ` · Seq ${file.lastDeviceSeq}` : ''}
+                      {file.dataStartDate ? ` · بداية البيانات: ${file.dataStartDate}` : ''}
                     </div>
                   </div>
                   <button
@@ -446,14 +726,14 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
                         const candidate = await googleDriveBackup.inspectBackupFile(file);
                         setRestoreCandidate(candidate);
                       } catch (err) {
-                        onNotify(err instanceof Error ? err.message : 'تعذر فحص الملف.');
+                        onNotify(toUserArabicDriveError(err, 'restore').message);
                       } finally {
                         setBusy(false);
                       }
                     }}
                     className="rounded-lg border border-[#1E3A2F]/30 px-2.5 py-1 font-bold shrink-0"
                   >
-                    استعادة
+                    مراجعة
                   </button>
                 </div>
               ))}

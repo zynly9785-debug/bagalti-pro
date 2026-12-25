@@ -30,4 +30,5 @@ export const googleDriveBackup = createGoogleDriveBackupService({
   setWritesPaused: (paused) => db.setWritesPausedForRestore(paused),
   setSyncPaused: (paused) => setSyncPausedForRestore(paused),
   flushPendingWrites: () => db.flushPendingWrites(),
+  hasCloudAccountLinked: () => Boolean(db.getSharedPreferences().cloud_store_id),
 });

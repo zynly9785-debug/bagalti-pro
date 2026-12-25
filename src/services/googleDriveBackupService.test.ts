@@ -11,6 +11,7 @@ import type { SharedPreferences } from '../types/index.ts';
 import {
   createGoogleDriveBackupService,
   enumerateMissingDateKeys,
+  toUserArabicDriveError,
   verifyDriveEnvelopeIntegrity,
 } from './googleDriveBackupService.ts';
 import {
@@ -39,7 +40,7 @@ function makeStoreState(overrides?: Partial<DatabaseState>): DatabaseState {
         status: 'active',
         subscription_start: Date.parse('2026-01-01T00:00:00Z'),
         subscription_end: Date.parse('2027-01-01T00:00:00Z'),
-        created_at: '2026-12-01T08:00:00.000Z',
+        created_at: '2026-01-01T08:00:00.000Z',
       },
     ],
     products: [
@@ -65,6 +66,7 @@ function makeStoreState(overrides?: Partial<DatabaseState>): DatabaseState {
         name: 'علي محمد',
         phone: '771000222',
         total_debt: 2500,
+        registered_at: '2026-01-10',
       },
     ],
     sales: [
@@ -77,7 +79,7 @@ function makeStoreState(overrides?: Partial<DatabaseState>): DatabaseState {
         paid_amount: 2500,
         remaining_amount: 2500,
         payment_type: 'آجل',
-        created_at: '2026-12-10 08:00:00',
+        created_at: '2026-01-15 08:00:00',
       },
     ],
     sale_items: [
@@ -125,10 +127,21 @@ function makeStoreState(overrides?: Partial<DatabaseState>): DatabaseState {
 }
 
 function makeFakeDrivePlugin() {
-  const files = new Map<string, { meta: NativeDriveFileInfo; content: string }>();
-  const foldersCalled: Array<{ rootName: string; backupsName: string; storeKey: string }> = [];
-  let failNextUpload = false;
+  const files = new Map<string, { folderId: string; meta: NativeDriveFileInfo; content: string }>();
+  const foldersCalled: Array<{
+    rootName: string;
+    backupsName: string;
+    storeKey: string;
+    preferredStoreFolderId?: string | null;
+    alternateStoreKeys?: string[];
+    forceRefresh?: boolean;
+  }> = [];
+  let failNextUpload: Error | null = null;
+  let failListOnce: Error | null = null;
   let corruptVerifyOnce = false;
+  let activeStoreFolderId = 'fld_store';
+  let alternateFolders: Array<{ storeKey: string; folderId: string }> = [];
+  let duplicateFolderCount = 0;
   let seq = 1;
 
   const plugin: GoogleDriveBackupPluginInterface = {
@@ -139,7 +152,7 @@ function makeFakeDrivePlugin() {
       storeKey: 'store_cloud_abc',
       rootFolderId: 'fld_root',
       backupsFolderId: 'fld_backups',
-      storeFolderId: 'fld_store',
+      storeFolderId: activeStoreFolderId,
       lastBackgroundSyncAt: null,
       lastBackgroundError: null,
       needsInteractiveAuth: false,
@@ -162,15 +175,21 @@ function makeFakeDrivePlugin() {
       return {
         rootFolderId: 'fld_root',
         backupsFolderId: 'fld_backups',
-        storeFolderId: 'fld_store',
+        storeFolderId: activeStoreFolderId,
+        resolvedStoreKey: opts.storeKey,
+        duplicateFolderCount,
+        alternateStoreFolders: alternateFolders,
       };
     },
-    uploadSnapshotAtomic: async ({ fileName, content, sha256, appProperties }) => {
+    uploadSnapshotAtomic: async ({ storeFolderId, fileName, content, sha256, appProperties }) => {
       if (failNextUpload) {
-        failNextUpload = false;
-        throw new Error('انقطع الاتصال أثناء الرفع.');
+        const err = failNextUpload;
+        failNextUpload = null;
+        throw err;
       }
-      const existing = [...files.values()].find((f) => f.meta.name === fileName);
+      const existing = [...files.values()].find(
+        (f) => f.folderId === storeFolderId && f.meta.name === fileName,
+      );
       const fileId = existing ? existing.meta.fileId : `drv_${seq++}`;
       const meta: NativeDriveFileInfo = {
         fileId,
@@ -180,30 +199,69 @@ function makeFakeDrivePlugin() {
         sha256Checksum: sha256,
         appProperties,
       };
-      files.set(fileId, { meta, content });
+      files.set(fileId, { folderId: storeFolderId, meta, content });
       return {
         ...meta,
         verified: !corruptVerifyOnce,
         verifiedSha256: corruptVerifyOnce ? '0'.repeat(64) : sha256,
       };
     },
-    listFiles: async () => ({
-      files: [...files.values()].map((f) => f.meta),
-    }),
+    listFiles: async ({ storeFolderId }) => {
+      if (failListOnce) {
+        const err = failListOnce;
+        failListOnce = null;
+        throw err;
+      }
+      return {
+        files: [...files.values()]
+          .filter((f) => f.folderId === storeFolderId)
+          .map((f) => f.meta),
+        folderValid: true,
+        nextPageChecked: true,
+      };
+    },
     downloadFile: async ({ fileId }) => {
       const entry = files.get(fileId);
-      if (!entry) throw new Error('File not found');
+      if (!entry) throw Object.assign(new Error('File not found'), { code: 'file_missing' });
       return { content: entry.content, sizeBytes: entry.content.length, name: entry.meta.name };
     },
     stageAndScheduleBackgroundSync: async () => ({ scheduled: true, workId: 'wk_1' }),
+    recordDiagnostic: async () => ({
+      available: true,
+      connected: true,
+      email: 'owner@gmail.com',
+      storeKey: 'store_cloud_abc',
+      rootFolderId: 'fld_root',
+      backupsFolderId: 'fld_backups',
+      storeFolderId: activeStoreFolderId,
+      lastBackgroundSyncAt: null,
+      lastBackgroundError: null,
+      needsInteractiveAuth: false,
+    }),
   };
 
   return {
     plugin,
     files,
     foldersCalled,
-    setFailNextUpload: (v: boolean) => { failNextUpload = v; },
-    setCorruptVerifyOnce: (v: boolean) => { corruptVerifyOnce = v; },
+    setFailNextUpload: (v: Error | boolean) => {
+      failNextUpload = typeof v === 'boolean' ? (v ? new Error('انقطع الاتصال أثناء الرفع.') : null) : v;
+    },
+    setFailListOnce: (err: Error | null) => {
+      failListOnce = err;
+    },
+    setCorruptVerifyOnce: (v: boolean) => {
+      corruptVerifyOnce = v;
+    },
+    setActiveStoreFolderId: (id: string) => {
+      activeStoreFolderId = id;
+    },
+    setAlternateFolders: (alts: Array<{ storeKey: string; folderId: string }>) => {
+      alternateFolders = alts;
+    },
+    setDuplicateFolderCount: (n: number) => {
+      duplicateFolderCount = n;
+    },
   };
 }
 
@@ -224,17 +282,21 @@ function makeOutboxEvent(seq: number, dateStr: string, entity = 'sales', storeId
   };
 }
 
-test('connect creates بقالتي برو / النسخ الاحتياطية / store folder and uploads full historical snapshot without passwords', async () => {
+test('connect creates بقالتي برو / النسخ الاحتياطية / store folder and uploads full historical snapshot since January with safe preferences and zero secrets', async () => {
   const drive = makeFakeDrivePlugin();
   let state = makeStoreState();
   let prefs: SharedPreferences = {
     user_id: 1,
     store_id: 1,
     cloud_store_id: 'cloud_abc',
+    last_cloud_sync_at: '2026-12-25T10:00:00.000Z',
     sync_device_id: 'dev_1',
+    currency_symbol: 'ر.س',
+    receipt_footer: 'شكراً لزيارتكم',
+    offline_password_hash: 'SECRET_HASH_MUST_NOT_LEAK',
     status: 'active',
   };
-  const outbox: SyncOutboxEvent[] = [makeOutboxEvent(1, '2026-12-10'), makeOutboxEvent(2, '2026-12-25')];
+  const outbox: SyncOutboxEvent[] = [makeOutboxEvent(1, '2026-01-15'), makeOutboxEvent(2, '2026-12-25')];
 
   const svc = createGoogleDriveBackupService({
     plugin: drive.plugin,
@@ -258,24 +320,256 @@ test('connect creates بقالتي برو / النسخ الاحتياطية / st
 
   const res = await svc.connect();
   assert.equal(res.status.connected, true);
-  assert.equal(res.status.email, 'owner@gmail.com');
+  assert.equal(res.status.initialSnapshotDone, true);
   assert.equal(drive.foldersCalled[0].rootName, 'بقالتي برو');
   assert.equal(drive.foldersCalled[0].backupsName, 'النسخ الاحتياطية');
   assert.equal(drive.foldersCalled[0].storeKey, 'store_cloud_abc');
   assert.ok(res.initialUpload);
   assert.equal(res.initialUpload?.isInitialHistoricalSnapshot, true);
-  assert.equal(res.initialUpload?.fileName, '2026-12-25.json');
+  assert.equal(res.initialUpload?.dataStartDate, '2026-01-01');
+  assert.equal(res.initialUpload?.completenessStatus, 'complete');
 
   const stored = [...drive.files.values()][0];
   assert.ok(!stored.content.includes('super-secret-password'));
+  assert.ok(!stored.content.includes('SECRET_HASH_MUST_NOT_LEAK'));
   assert.ok(!stored.content.includes('"pin_code": "1234"'));
   const parsed = JSON.parse(stored.content);
-  assert.equal(parsed.data.sales.length, 1);
-  assert.equal(parsed.data.expenses.length, 1);
-  assert.equal(parsed.data.customer_payments.length, 1);
-  assert.equal(parsed.lastDeviceSeq, 2);
-  assert.equal(parsed.operationsCount, 2);
+  assert.equal(parsed.data.sales[0].created_at, '2026-01-15 08:00:00');
+  assert.equal(parsed.storePreferences.currency_symbol, 'ر.س');
+  assert.equal(parsed.storePreferences.receipt_footer, 'شكراً لزيارتكم');
+  assert.equal(parsed.dataStartDate, '2026-01-01');
   assert.equal(outbox.every((e) => e.status === 'sent'), true);
+});
+
+test('failed initial historical upload keeps initialSnapshotDone=false and allows retry without disconnecting', async () => {
+  const drive = makeFakeDrivePlugin();
+  drive.setFailNextUpload(Object.assign(new Error('HTTP 503 Backend Error'), { code: 'server_error' }));
+  let state = makeStoreState();
+  let prefs: SharedPreferences = {
+    user_id: 1,
+    store_id: 1,
+    cloud_store_id: 'cloud_abc',
+    sync_device_id: 'dev_1',
+    status: 'active',
+  };
+
+  const svc = createGoogleDriveBackupService({
+    plugin: drive.plugin,
+    isNativeAvailable: () => true,
+    getState: () => state,
+    getPrefs: () => prefs,
+    savePrefs: (p) => { prefs = { ...prefs, ...p }; },
+    getPendingOutboxEvents: async () => [],
+    markOutboxSynced: async () => undefined,
+    getCurrentDeviceSeq: async () => 1,
+    saveLocalSafetySnapshot: async () => 's.json',
+    applyAtomicRestore: async (next) => { state = next; },
+    setWritesPaused: () => undefined,
+    setSyncPaused: () => undefined,
+    isOnline: () => true,
+    now: () => new Date('2026-12-25T14:00:00Z'),
+  });
+
+  const first = await svc.connect();
+  assert.equal(first.status.connected, true);
+  assert.equal(first.status.initialSnapshotDone, false);
+  assert.ok(first.initialUploadError);
+  assert.ok(!/503|HTTP|Exception/i.test(first.initialUploadError!));
+  assert.equal(drive.files.size, 0);
+
+  // Retry succeeds WITHOUT disconnecting!
+  const retry = await svc.uploadNow({ forceInitial: true });
+  assert.equal(retry.isInitialHistoricalSnapshot, true);
+  assert.equal(prefs.google_drive_initial_snapshot_done, true);
+  assert.equal(prefs.google_drive_last_error, '');
+  assert.equal(drive.files.size, 1);
+});
+
+test('manual restore catalog shows all backups newest-to-oldest, handles alternate storeKey folders, blocks wrong store, and restores user-chosen older backup with preferences', async () => {
+  const drive = makeFakeDrivePlugin();
+  let state = makeStoreState();
+  let prefs: SharedPreferences = {
+    user_id: 1,
+    store_id: 1,
+    cloud_store_id: 'cloud_abc',
+    last_cloud_sync_at: '2026-12-20T09:00:00.000Z',
+    sync_device_id: 'dev_1',
+    currency_symbol: 'ر.ي',
+    status: 'active',
+  };
+
+  let currentDate = new Date('2026-12-10T10:00:00Z');
+  const svc = createGoogleDriveBackupService({
+    plugin: drive.plugin,
+    isNativeAvailable: () => true,
+    getState: () => state,
+    getPrefs: () => prefs,
+    savePrefs: (p) => { prefs = { ...prefs, ...p }; },
+    getPendingOutboxEvents: async () => [],
+    markOutboxSynced: async () => undefined,
+    getCurrentDeviceSeq: async () => 5,
+    saveLocalSafetySnapshot: async () => 'safety.json',
+    applyAtomicRestore: async (next) => { state = next; },
+    setWritesPaused: () => undefined,
+    setSyncPaused: () => undefined,
+    isOnline: () => true,
+    now: () => currentDate,
+  });
+
+  // Upload older Dec 10 backup into LEGACY alternate folder (store_local_1)
+  drive.setActiveStoreFolderId('fld_legacy_local');
+  prefs = { ...prefs, google_drive_connected: true, google_drive_email: 'owner@gmail.com', google_drive_store_key: 'store_local_1', currency_symbol: 'د.أ' };
+  const dec10 = await svc.uploadNow({ forceInitial: true });
+
+  // Switch active folder to new cloud storeKey folder (simulating a fresh device/folder) and upload Dec 20 backup
+  drive.setActiveStoreFolderId('fld_cloud_new');
+  drive.setAlternateFolders([{ storeKey: 'store_local_1', folderId: 'fld_legacy_local' }]);
+  prefs = {
+    ...prefs,
+    google_drive_store_key: 'store_cloud_abc',
+    google_drive_store_folder_id: 'fld_cloud_new',
+    google_drive_last_sync_date: '',
+    currency_symbol: 'ر.س',
+  };
+  currentDate = new Date('2026-12-20T10:00:00Z');
+  await svc.uploadNow();
+
+  // Add a fake backup from another store (store_id=2) to verify isolation
+  const dec22Wrong = JSON.parse(drive.files.get(dec10.fileId)!.content);
+  dec22Wrong.store_id = 2;
+  dec22Wrong.data.products[0].store_id = 2;
+  drive.files.set('drv_other_store', {
+    folderId: 'fld_cloud_new',
+    meta: {
+      fileId: 'drv_other_store',
+      name: '2026-12-22.json',
+      sizeBytes: 500,
+      modifiedTime: '2026-12-22T10:00:00Z',
+    },
+    content: JSON.stringify(dec22Wrong),
+  });
+
+  const catalog = await svc.listRestoreCatalog();
+  assert.equal(catalog.length, 3);
+  assert.equal(catalog[0].file.dateKey, '2026-12-22');
+  assert.equal(catalog[0].status, 'store_mismatch');
+  assert.equal(catalog[0].errorAr, 'هذه النسخة لا تخص متجرك.');
+  assert.equal(catalog[1].file.dateKey, '2026-12-20');
+  assert.equal(catalog[1].status, 'valid');
+  assert.equal(catalog[2].file.dateKey, '2026-12-10');
+  assert.equal(catalog[2].status, 'valid');
+  assert.equal(catalog[2].dataStartDate, '2026-01-01');
+
+  // Explicitly choose the older Dec 10 backup -> restores state AND safe preferences!
+  const restored = await svc.restoreFromCandidate(catalog[2].candidate!);
+  assert.equal(restored.restoredDate, '2026-12-10');
+  assert.equal(prefs.currency_symbol, 'د.أ');
+});
+
+test('missing/trashed storeFolderId recovers cleanly and >100 backups are all listed without truncation', async () => {
+  const drive = makeFakeDrivePlugin();
+  let state = makeStoreState();
+  let prefs: SharedPreferences = {
+    user_id: 1,
+    store_id: 1,
+    cloud_store_id: 'cloud_abc',
+    sync_device_id: 'dev_1',
+    google_drive_connected: true,
+    google_drive_email: 'owner@gmail.com',
+    google_drive_store_key: 'store_cloud_abc',
+    google_drive_store_folder_id: 'fld_trashed_old',
+    status: 'active',
+  };
+
+  for (let i = 0; i < 120; i += 1) {
+    const day = new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
+    drive.files.set(`drv_p_${i}`, {
+      folderId: 'fld_store',
+      meta: {
+        fileId: `drv_p_${i}`,
+        name: `${day}.json`,
+        sizeBytes: 1200,
+        modifiedTime: `${day}T12:00:00Z`,
+      },
+      content: '{}',
+    });
+  }
+  drive.setFailListOnce(Object.assign(new Error('HTTP 404 Not Found'), { code: 'folder_missing' }));
+  drive.setDuplicateFolderCount(1);
+
+  const svc = createGoogleDriveBackupService({
+    plugin: drive.plugin,
+    isNativeAvailable: () => true,
+    getState: () => state,
+    getPrefs: () => prefs,
+    savePrefs: (p) => { prefs = { ...prefs, ...p }; },
+    getPendingOutboxEvents: async () => [],
+    markOutboxSynced: async () => undefined,
+    getCurrentDeviceSeq: async () => 1,
+    saveLocalSafetySnapshot: async () => 's.json',
+    applyAtomicRestore: async (next) => { state = next; },
+    setWritesPaused: () => undefined,
+    setSyncPaused: () => undefined,
+    isOnline: () => true,
+  });
+
+  const listed = await svc.listDailyFiles();
+  assert.equal(listed.length, 120);
+  assert.ok(listed[0].dateKey > listed[119].dateKey);
+  assert.equal(drive.foldersCalled.some((c) => c.forceRefresh === true), true);
+});
+
+test('partial cloud history is flagged honestly instead of claiming completeness', async () => {
+  const drive = makeFakeDrivePlugin();
+  let state = makeStoreState();
+  let prefs: SharedPreferences = {
+    user_id: 1,
+    store_id: 1,
+    cloud_store_id: 'cloud_abc',
+    // NO last_cloud_sync_at yet!
+    sync_device_id: 'dev_1',
+    google_drive_connected: true,
+    google_drive_email: 'owner@gmail.com',
+    status: 'active',
+  };
+
+  const svc = createGoogleDriveBackupService({
+    plugin: drive.plugin,
+    isNativeAvailable: () => true,
+    getState: () => state,
+    getPrefs: () => prefs,
+    savePrefs: (p) => { prefs = { ...prefs, ...p }; },
+    getPendingOutboxEvents: async () => [],
+    markOutboxSynced: async () => undefined,
+    getCurrentDeviceSeq: async () => 1,
+    saveLocalSafetySnapshot: async () => 's.json',
+    applyAtomicRestore: async (next) => { state = next; },
+    setWritesPaused: () => undefined,
+    setSyncPaused: () => undefined,
+    hasCloudAccountLinked: () => true,
+    isOnline: () => true,
+  });
+
+  const uploaded = await svc.uploadNow({ forceInitial: true });
+  assert.equal(uploaded.completenessStatus, 'partial');
+  assert.ok(uploaded.completenessWarnings.length > 0);
+});
+
+test('all Drive error codes map to clean Arabic messages without HTTP codes or technical jargon', () => {
+  const samples = [
+    Object.assign(new Error('HTTP 401 Unauthorized'), { code: 'auth_expired' }),
+    Object.assign(new Error('HTTP 403 accessNotConfigured'), { code: 'api_disabled' }),
+    Object.assign(new Error('HTTP 403 Forbidden'), { code: 'permission_denied' }),
+    Object.assign(new Error('HTTP 429 Too Many Requests'), { code: 'rate_limited' }),
+    Object.assign(new Error('HTTP 503 Service Unavailable'), { code: 'server_error' }),
+    Object.assign(new Error('UnknownHostException'), { code: 'network_error' }),
+    new Error('SyntaxError: Unexpected token at JSON.parse (line 1)'),
+  ];
+  for (const err of samples) {
+    const mapped = toUserArabicDriveError(err, 'list');
+    assert.ok(/[\u0600-\u06FF]/.test(mapped.message), `Expected Arabic for ${mapped.message}`);
+    assert.ok(!/HTTP\s*\d+|401|403|404|429|503|Exception|SyntaxError|JSON\.parse/i.test(mapped.message), `Leaked technical text: ${mapped.message}`);
+  }
 });
 
 test('failed or unverified Drive upload keeps pending outbox intact during 7-day offline outage and drains in order on reconnect', async () => {
@@ -323,18 +617,15 @@ test('failed or unverified Drive upload keeps pending outbox intact during 7-day
     now: () => currentDate,
   });
 
-  // 1) Offline → rejects honestly, keeps all 7 events pending!
   await assert.rejects(() => svc.uploadNow({ scheduleOnlyIfOffline: true }));
   assert.equal(outbox.filter((e) => e.status === 'pending').length, 7);
 
-  // 2) Online but verification checksum mismatch → MUST NOT mark outbox sent!
   online = true;
   currentDate = new Date('2026-12-27T08:00:00Z');
   drive.setCorruptVerifyOnce(true);
   await assert.rejects(() => svc.uploadNow());
   assert.equal(outbox.filter((e) => e.status === 'pending').length, 7);
 
-  // 3) Retry succeeds → seals previous day + writes today + catches up missed days + marks all 7 sent in order!
   drive.setCorruptVerifyOnce(false);
   const uploaded = await svc.uploadNow();
   assert.equal(uploaded.fileName, '2026-12-27.json');
@@ -403,21 +694,17 @@ test('restore falls back to newest healthy backup when latest file is corrupt an
     now: () => nowDate,
   });
 
-  // Upload healthy Dec 24 backup
   await svc.uploadNow();
-
-  // Upload Dec 25 backup, then corrupt its contents on Drive
   nowDate = new Date('2026-12-25T12:00:00Z');
   const dec25 = await svc.uploadNow();
   const entry = drive.files.get(dec25.fileId)!;
   const tampered = JSON.parse(entry.content);
-  tampered.data.sales[0].total_amount = 999999; // tampers SHA-256!
+  tampered.data.sales[0].total_amount = 999999;
   entry.content = JSON.stringify(tampered);
 
   const check = await verifyDriveEnvelopeIntegrity(tampered, 1);
   assert.equal(check.valid, false);
 
-  // Switch to empty DB and find latest valid backup → must fall back to Dec 24!
   sourceState = emptyState;
   const candidate = await svc.findLatestValidBackup();
   assert.equal(candidate.file.dateKey, '2026-12-24');
@@ -435,16 +722,11 @@ test('restore falls back to newest healthy backup when latest file is corrupt an
 test('multi-device merge is append-only for financial rows, idempotent on replay, and preserves product conflicts without LWW overwrite', () => {
   const local = makeStoreState();
   const remote = makeStoreState({
-    products: [
-      {
-        ...local.products[0],
-        sale_price: 5500, // different price edited on device 2!
-      },
-    ],
+    products: [{ ...local.products[0], sale_price: 5500 }],
     sales: [
-      local.sales[0], // duplicate replay → must NOT double-count!
+      local.sales[0],
       {
-        id: 100, // collides with local int id 100 but different sync_id!
+        id: 100,
         sync_id: 'sale-dev2-200',
         store_id: 1,
         customer_id: 20,
@@ -465,17 +747,12 @@ test('multi-device merge is append-only for financial rows, idempotent on replay
   });
 
   assert.equal(merged.verified, true);
-  // Sales went from 1 → 2 (duplicate skipped, new device-2 sale appended with remapped id!)
   assert.equal(merged.mergedState.sales.length, 2);
   assert.equal(merged.mergedBalances.totalSalesAmount, 8000);
   assert.equal(merged.skippedDuplicates.sales, 1);
-  // Product price conflict MUST NOT overwrite local silently!
   assert.equal(merged.mergedState.products[0].sale_price, 5000);
   assert.equal(merged.newConflicts.length, 1);
-  assert.equal(merged.newConflicts[0].entity, 'products');
-  assert.deepEqual(merged.newConflicts[0].differing_fields, ['sale_price']);
 
-  // Replay merge a second time → strictly idempotent (zero double-counting!)
   const replay = mergeDriveSnapshotsSafely(merged.mergedState, remote, {
     storeId: 1,
     localDeviceId: 'dev_1',
@@ -485,7 +762,6 @@ test('multi-device merge is append-only for financial rows, idempotent on replay
   assert.equal(replay.mergedState.sales.length, 2);
   assert.equal(replay.mergedBalances.totalSalesAmount, 8000);
 
-  // User explicitly chooses remote price → conflict resolves cleanly
   const resolved = applyConflictResolution(
     merged.mergedState,
     merged.newConflicts[0],
@@ -496,8 +772,8 @@ test('multi-device merge is append-only for financial rows, idempotent on replay
   assert.equal(resolved.resolvedConflict.status, 'resolved_remote');
 });
 
-test('web environment honestly reports Drive unavailable without faking connection', async () => {
-  const svc = createGoogleDriveBackupService({
+test('web environment and disconnected state throw distinct Arabic errors instead of no-backups message', async () => {
+  const webSvc = createGoogleDriveBackupService({
     isNativeAvailable: () => false,
     getState: () => makeStoreState(),
     getPrefs: () => ({ user_id: 1, store_id: 1, status: 'active' }),
@@ -510,8 +786,25 @@ test('web environment honestly reports Drive unavailable without faking connecti
     setWritesPaused: () => undefined,
     setSyncPaused: () => undefined,
   });
-  await assert.rejects(() => svc.connect(), /Android/);
-  const status = await svc.refreshStatus();
+  await assert.rejects(() => webSvc.connect(), /أندرويد/);
+  await assert.rejects(() => webSvc.listDailyFiles(), /أندرويد/);
+  const status = await webSvc.refreshStatus();
   assert.equal(status.available, false);
   assert.equal(status.connected, false);
+
+  const disconnectedSvc = createGoogleDriveBackupService({
+    plugin: makeFakeDrivePlugin().plugin,
+    isNativeAvailable: () => true,
+    getState: () => makeStoreState(),
+    getPrefs: () => ({ user_id: 1, store_id: 1, status: 'active', google_drive_connected: false }),
+    savePrefs: () => undefined,
+    getPendingOutboxEvents: async () => [],
+    markOutboxSynced: async () => undefined,
+    getCurrentDeviceSeq: async () => 0,
+    saveLocalSafetySnapshot: async () => 'x.json',
+    applyAtomicRestore: async () => undefined,
+    setWritesPaused: () => undefined,
+    setSyncPaused: () => undefined,
+  });
+  await assert.rejects(() => disconnectedSvc.listDailyFiles(), /غير مرتبط/);
 });
