@@ -188,17 +188,19 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     setIsOpenShiftModal(true);
   };
 
-  const confirmOpenDrawer = () => {
+  const confirmOpenDrawer = async () => {
     if (isRestricted) return;
     try {
-      const shift = db.openDrawerShift(storeId, shiftUserName, Number(openingCash) || 0);
+      const shift = await db.runCriticalWrite(() =>
+        db.openDrawerShift(storeId, shiftUserName, Number(openingCash) || 0),
+      );
       setActiveShift(shift);
       setIsOpenShiftModal(false);
       setBackupNotice(`تم فتح الدرج للمستخدم ${shift.operator_name}`);
       window.setTimeout(() => setBackupNotice(null), 4000);
     } catch (error) {
-      setBackupNotice(error instanceof Error ? error.message : 'تعذر فتح الدرج');
-      window.setTimeout(() => setBackupNotice(null), 4000);
+      setBackupNotice(`لم يتم فتح الدرج في قاعدة البيانات: ${error instanceof Error ? error.message : 'خطأ تخزين'}`);
+      window.setTimeout(() => setBackupNotice(null), 5000);
     }
   };
 
@@ -207,22 +209,18 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     let closed: ReturnType<typeof db.closeDrawerShift>;
     try {
       const closing = Number(closingCash);
-      closed = db.closeDrawerShift(storeId, closing, activeShift?.operator_name);
+      closed = await db.runCriticalWrite(() =>
+        db.closeDrawerShift(storeId, closing, activeShift?.operator_name),
+      );
     } catch (error) {
-      setBackupNotice(error instanceof Error ? error.message : 'تعذر إغلاق الدرج');
-      window.setTimeout(() => setBackupNotice(null), 5000);
+      setBackupNotice(`لم يتم إغلاق الدرج في قاعدة البيانات: ${error instanceof Error ? error.message : 'خطأ تخزين'}. الوردية لا تزال مفتوحة.`);
+      window.setTimeout(() => setBackupNotice(null), 6000);
       return;
     }
 
     setZReportData(closed.report);
     setActiveShift(null);
     setClosingCash('');
-    try {
-      await db.flushPendingWrites();
-    } catch (error) {
-      setBackupNotice(`أُغلق الدرج في الجلسة الحالية، لكن تعذر تأكيد حفظه في SQLite؛ لا تغلق التطبيق (${error instanceof Error ? error.message : 'خطأ تخزين'}).`);
-      return;
-    }
     try {
       const backupMessage = await createLocalBackup(storeId);
       setBackupNotice(`تم إغلاق الدرج للمستخدم ${closed.operator_name} وحفظ التقرير. ${backupMessage}`);

@@ -106,18 +106,21 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
     if (!Number.isFinite(qty) || qty <= 0 || !item || qty > availableReturnQty + 1e-9) { setNotice(`الكمية غير صالحة. المتاح للإرجاع: ${availableReturnQty}`); return; }
     let savedReturn: ReturnItem;
     try {
-      savedReturn = db.returnFromInvoice({ store_id: storeId, sale_id: sale.id, customer_id: sale.customer_id, product_id: Number(selectedProductId), qty });
+      savedReturn = await db.runCriticalWrite(() =>
+        db.returnFromInvoice({
+          store_id: storeId,
+          sale_id: sale.id,
+          customer_id: sale.customer_id,
+          product_id: Number(selectedProductId),
+          qty,
+        }),
+      );
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'تعذر تسجيل المرتجع');
+      setNotice(`لم يتم حفظ المرتجع في قاعدة البيانات: ${err instanceof Error ? err.message : 'خطأ تخزين'}. لم يُسجل أي تغيير.`);
       return;
     }
 
-    let saveWarning = '';
-    try { await db.flushPendingWrites(); } catch (err) {
-      saveWarning = ` تحذير: تعذر تأكيد حفظ العملية في SQLite؛ لا تكررها ولا تغلق التطبيق قبل معالجة المشكلة (${err instanceof Error ? err.message : 'خطأ تخزين'}).`;
-    }
-
-    setNotice(`تم إرجاع ${qty} وحدة بقيمة ${formatCurrency(savedReturn.amount)}؛ خصم من الدين ${formatCurrency(savedReturn.debt_credit_amount || 0)}، ورد نقدي ${formatCurrency(savedReturn.cash_refund_amount || 0)}.${saveWarning}`);
+    setNotice(`تم إرجاع ${qty} وحدة بقيمة ${formatCurrency(savedReturn.amount)}؛ خصم من الدين ${formatCurrency(savedReturn.debt_credit_amount || 0)}، ورد نقدي ${formatCurrency(savedReturn.cash_refund_amount || 0)}.`);
     setShowFromInvoiceModal(false);
     setSelectedSaleId('');
     setSelectedProductId('');
@@ -132,23 +135,20 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
 
     const amount = Number(creditAmount);
     try {
-      db.creditReturn({
-        store_id: storeId,
-        customer_id: Number(creditCustomerId),
-        product_id: Number(creditProductId) || (products[0] ? products[0].id : 1),
-        amount,
-      });
+      await db.runCriticalWrite(() =>
+        db.creditReturn({
+          store_id: storeId,
+          customer_id: Number(creditCustomerId),
+          product_id: Number(creditProductId) || (products[0] ? products[0].id : 1),
+          amount,
+        }),
+      );
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'تعذر تسجيل المرتجع الدائن');
+      setNotice(`لم يتم حفظ المرتجع الدائن في قاعدة البيانات: ${err instanceof Error ? err.message : 'خطأ تخزين'}. لم يُسجل أي تغيير.`);
       return;
     }
 
-    let saveWarning = '';
-    try { await db.flushPendingWrites(); } catch (err) {
-      saveWarning = ` تحذير: تعذر تأكيد حفظ العملية في SQLite؛ لا تكررها ولا تغلق التطبيق قبل معالجة المشكلة (${err instanceof Error ? err.message : 'خطأ تخزين'}).`;
-    }
-
-    setNotice(`تم خصم ${amount} ر.ي من دين العميل كمرتجع دائن بنجاح!${saveWarning}`);
+    setNotice(`تم خصم ${amount} ر.ي من دين العميل كمرتجع دائن بنجاح!`);
     setShowCreditModal(false);
     setCreditAmount('');
     loadData();

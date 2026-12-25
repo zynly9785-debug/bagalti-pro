@@ -59,6 +59,7 @@ function AppContent() {
   const [activeStoreId, setActiveStoreId] = useState<number>(1);
   const [isOwnerDoorOpen, setIsOwnerDoorOpen] = useState(false);
   const [isPublishModalOpen, setIsPublishModalOpen] = useState(false);
+  const [sqliteWriteError, setSqliteWriteError] = useState<string | null>(null);
 
   const isNativeApp =
     Capacitor.isNativePlatform() ||
@@ -142,6 +143,15 @@ function AppContent() {
   }, [activeStoreId, currentScreen === 'login' || currentScreen === 'register' || currentScreen === 'owner']);
 
   useEffect(() => dailyLocalSync.startLifecycle(() => db.getRawState()), []);
+
+  useEffect(() => {
+    const onWriteError = (event: Event) => {
+      const detail = (event as CustomEvent<{ message?: string }>).detail;
+      setSqliteWriteError(detail?.message || 'تعذر حفظ التغييرات في قاعدة البيانات المحلية.');
+    };
+    window.addEventListener('bagalati:sqlite-write-error', onWriteError);
+    return () => window.removeEventListener('bagalati:sqlite-write-error', onWriteError);
+  }, []);
 
   const navigateTo = (screen: string, params: Record<string, any> = {}, replaceHistory = false) => {
     const prefs = db.getSharedPreferences();
@@ -311,6 +321,21 @@ function AppContent() {
       <div
         className={`h-[100dvh] w-full flex flex-col overflow-hidden selection:bg-[#C9A961]/30 transition-colors duration-200 ${theme.screenBg}`}
       >
+        {sqliteWriteError && (
+          <div
+            role="alert"
+            className="bg-[#8B2E2E] text-white px-3 py-2 text-[11px] font-bold flex items-center justify-between gap-2 shrink-0"
+          >
+            <span>تعذر حفظ آخر عملية في قاعدة البيانات: {sqliteWriteError}</span>
+            <button
+              type="button"
+              onClick={() => setSqliteWriteError(null)}
+              className="underline shrink-0"
+            >
+              إخفاء
+            </button>
+          </div>
+        )}
         <div className="flex-1 w-full overflow-y-auto flex flex-col relative">
           {renderActiveScreen()}
         </div>

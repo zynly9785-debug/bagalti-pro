@@ -38,6 +38,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
   const [editQuantity, setEditQuantity] = useState('');
   const [editExpiryDate, setEditExpiryDate] = useState('');
   const [editCategory, setEditCategory] = useState('');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     loadProducts();
@@ -73,27 +74,41 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
     setEditCategory(p.category || 'مواد أساسية');
   };
 
-  const handleSaveEdit = () => {
+  const handleSaveEdit = async () => {
     if (!editingProduct || isRestricted) return;
+    setErrorMessage(null);
     const sale = Number(editSalePrice) || editingProduct.sale_price;
     const cost = Number(editCostPrice) || editingProduct.cost_price;
     const qty = Number(editQuantity) || editingProduct.quantity;
 
-    db.updateProduct(storeId, editingProduct.id, {
-      sale_price: sale,
-      cost_price: cost,
-      quantity: qty,
-      expiry_date: editExpiryDate || undefined,
-      category: editCategory || undefined,
-    });
+    try {
+      await db.runCriticalWrite(() =>
+        db.updateProduct(storeId, editingProduct.id, {
+          sale_price: sale,
+          cost_price: cost,
+          quantity: qty,
+          expiry_date: editExpiryDate || undefined,
+          category: editCategory || undefined,
+        }),
+      );
+    } catch (error) {
+      setErrorMessage(`لم يتم حفظ تعديل الصنف في قاعدة البيانات: ${error instanceof Error ? error.message : 'خطأ تخزين'}. لم يتغير المخزون.`);
+      return;
+    }
 
     setEditingProduct(null);
     loadProducts();
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!deleteCandidate || isRestricted) return;
-    db.softDeleteProduct(storeId, deleteCandidate.id);
+    setErrorMessage(null);
+    try {
+      await db.runCriticalWrite(() => db.softDeleteProduct(storeId, deleteCandidate.id));
+    } catch (error) {
+      setErrorMessage(`لم يتم حذف الصنف في قاعدة البيانات: ${error instanceof Error ? error.message : 'خطأ تخزين'}. لا يزال الصنف موجوداً.`);
+      return;
+    }
     setDeleteCandidate(null);
     loadProducts();
   };
@@ -121,6 +136,12 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
         <div className="bg-[#8B2E2E] text-white px-3 py-1.5 text-[11px] font-bold flex items-center gap-1.5">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>{restriction.message}</span>
+        </div>
+      )}
+      {errorMessage && (
+        <div role="alert" className="bg-red-50 border-b border-red-200 text-red-800 px-3 py-2 text-[11px] font-bold flex items-center justify-between gap-2">
+          <span>{errorMessage}</span>
+          <button onClick={() => setErrorMessage(null)} className="text-red-700 underline shrink-0">إغلاق</button>
         </div>
       )}
 
@@ -296,6 +317,11 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
             <h3 className="font-bold text-sm text-[#0B3D2E]">
               تعديل بيانات: {editingProduct.name}
             </h3>
+            {errorMessage && (
+              <div role="alert" className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-[11px] font-bold text-red-800">
+                {errorMessage}
+              </div>
+            )}
 
             <div className="space-y-2 text-xs">
               <div>
@@ -373,6 +399,11 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
             <p className="text-xs text-gray-600">
               هل أنت متأكد من رغبتك في حذف الصنف "{deleteCandidate.name}" من قائمة البيع النشطة؟
             </p>
+            {errorMessage && (
+              <div role="alert" className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-[11px] font-bold text-red-800">
+                {errorMessage}
+              </div>
+            )}
             <div className="flex gap-2 pt-2">
               <button
                 disabled={isRestricted}

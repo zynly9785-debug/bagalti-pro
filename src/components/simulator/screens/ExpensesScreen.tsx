@@ -90,7 +90,6 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
       setError('أدخل مبلغاً موجباً وتاريخاً صحيحاً.');
       return;
     }
-    let operationApplied = false;
     try {
       const payload = {
         category,
@@ -101,33 +100,25 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
         reference: reference.trim() || undefined,
         notes: notes.trim() || undefined,
       };
-      if (editing) db.updateExpense(storeId, editing.id, payload);
-      else db.insertExpense({ ...payload, store_id: storeId });
-      operationApplied = true;
-      await db.flushPendingWrites();
+      await db.runCriticalWrite(() => {
+        if (editing) db.updateExpense(storeId, editing.id, payload);
+        else db.insertExpense({ ...payload, store_id: storeId });
+      });
       refresh();
       setIsFormOpen(false);
       resetForm();
       setNotice(editing ? 'تم تحديث المصروف.' : 'تم حفظ المصروف وإصدار إيصال له.');
       window.setTimeout(() => setNotice(''), 3000);
     } catch (e) {
-      if (operationApplied) {
-        refresh();
-        setIsFormOpen(false);
-        resetForm();
-        setNotice(`لم يمكن تأكيد حفظ المصروف في SQLite؛ لا تكرر العملية ولا تغلق التطبيق (${e instanceof Error ? e.message : 'خطأ تخزين'}).`);
-      } else {
-        setError(e instanceof Error ? e.message : 'تعذر حفظ المصروف.');
-      }
+      setError(`لم يتم حفظ المصروف في قاعدة البيانات: ${e instanceof Error ? e.message : 'خطأ تخزين'}. حاول مرة أخرى.`);
     }
   };
   const confirmRemoveExpense = async () => {
     if (!deleteTarget || isRestricted) return;
     try {
-      db.deleteExpense(storeId, deleteTarget.id);
-      await db.flushPendingWrites();
+      await db.runCriticalWrite(() => db.deleteExpense(storeId, deleteTarget.id));
     } catch (error) {
-      setNotice(`تعذر تأكيد حفظ حذف المصروف في SQLite؛ لا تكرر العملية (${error instanceof Error ? error.message : 'خطأ تخزين'}).`);
+      setNotice(`لم يتم حذف المصروف في قاعدة البيانات: ${error instanceof Error ? error.message : 'خطأ تخزين'}. لم يُحذف السجل.`);
       setDeleteTarget(null);
       refresh();
       return;

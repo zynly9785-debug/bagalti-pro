@@ -119,7 +119,7 @@ export const AddProductScreen: React.FC<Props> = ({ storeId, initialBarcode = ''
     setError('');
   };
 
-  const save = (addAnother = false) => {
+  const save = async (addAnother = false) => {
     setError('');
     if (restriction.restricted) {
       setError(restriction.message || 'الحساب مقيد حالياً — لا يمكن إضافة أصناف جديدة.');
@@ -200,29 +200,31 @@ export const AddProductScreen: React.FC<Props> = ({ storeId, initialBarcode = ''
       .map((u) => ({ name: u.name.trim(), factor: Number(u.factor), price: Number(u.price) }));
 
     try {
-      db.insertProduct({
-        store_id: storeId,
-        name: name.trim(),
-        barcode: barcode.trim(),
-        unit_type: unitType,
-        base_unit_name: finalBaseUnit,
-        units_per_pack: unitsPerPack,
-        packs_per_carton: packsPerCarton,
-        base_units_per_sale_unit: factor,
-        category: category === 'بدون تصنيف' ? undefined : category,
-        cost_price: cost,
-        sale_price: sale,
-        purchased_piece_qty: purchasedQtyMeta,
-        purchased_piece_total_cost: purchasedTotalMeta,
-        quantity: convertSaleUnitsToBaseUnits(qty, factor),
-        min_stock: Number(minStock) || 0,
-        sku: sku.trim() || undefined,
-        storage_location: location.trim() || undefined,
-        additional_sale_units: extraUnits,
-        is_active: 1,
-      });
+      await db.runCriticalWrite(() =>
+        db.insertProduct({
+          store_id: storeId,
+          name: name.trim(),
+          barcode: barcode.trim(),
+          unit_type: unitType,
+          base_unit_name: finalBaseUnit,
+          units_per_pack: unitsPerPack,
+          packs_per_carton: packsPerCarton,
+          base_units_per_sale_unit: factor,
+          category: category === 'بدون تصنيف' ? undefined : category,
+          cost_price: cost,
+          sale_price: sale,
+          purchased_piece_qty: purchasedQtyMeta,
+          purchased_piece_total_cost: purchasedTotalMeta,
+          quantity: convertSaleUnitsToBaseUnits(qty, factor),
+          min_stock: Number(minStock) || 0,
+          sku: sku.trim() || undefined,
+          storage_location: location.trim() || undefined,
+          additional_sale_units: extraUnits,
+          is_active: 1,
+        }),
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذر حفظ الصنف');
+      setError(`لم يتم حفظ الصنف في قاعدة البيانات: ${err instanceof Error ? err.message : 'خطأ تخزين'}. حاول مرة أخرى.`);
       return false;
     }
 
@@ -284,7 +286,7 @@ export const AddProductScreen: React.FC<Props> = ({ storeId, initialBarcode = ''
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            save(false);
+            void save(false);
           }}
           className="flex min-h-0 flex-1 flex-col"
         >
@@ -620,7 +622,9 @@ export const AddProductScreen: React.FC<Props> = ({ storeId, initialBarcode = ''
             <button
               type="button"
               disabled={restriction.restricted}
-              onClick={() => save(true)}
+              onClick={() => {
+                void save(true);
+              }}
               className="rounded-xl border border-emerald-700 px-2 py-3 text-xs font-bold disabled:opacity-40"
             >
               حفظ وإضافة آخر

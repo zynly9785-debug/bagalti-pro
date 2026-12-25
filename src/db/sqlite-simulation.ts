@@ -7,7 +7,7 @@ import { Capacitor } from '@capacitor/core';
 import { User, Product, Customer, CustomerPayment, CustomerLedgerEntry, CustomerPaymentPlan, CustomerCommunication, CustomerMergeRecord, DrawerShift, DrawerCloseReportSnapshot, StoreNotification, Sale, SaleItem, ReturnItem, SubscriptionPackage, SharedPreferences, ParkedSale, Expense, ShareOutboxItem } from '../types/index.ts';
 import { calculateZReportBreakdown, formatCurrency } from '../utils/pureLogic.ts';
 import { isStoreRestricted, validateFullNameParts } from '../utils/appRules.ts';
-import { NativeSqliteStore } from './NativeSqliteStore.ts';
+import { NativeSqliteStore, type OutboxStatus, type SyncOutboxEvent } from './NativeSqliteStore.ts';
 
 const STORAGE_KEY = 'grocery_pos_sqlite_db_clean_prod_v1';
 const PREFS_KEY = 'grocery_pos_shared_prefs_clean_prod_v1';
@@ -54,19 +54,59 @@ const INITIAL_SALES: Sale[] = [];
 const INITIAL_SALE_ITEMS: SaleItem[] = [];
 const INITIAL_RETURNS: ReturnItem[] = [];
 
-class SQLiteDatabaseHelper {
+export interface SQLiteDatabaseHelperOptions {
+  nativeStore?: NativeSqliteStore;
+  isNativeOverride?: boolean;
+}
+
+export class SQLiteDatabaseHelper {
   private state: DatabaseState;
   private lastCommittedSnapshot?: DatabaseState;
-  private readonly nativeStore = new NativeSqliteStore();
+  private lastDurableState: DatabaseState;
+  private lastDurableSnapshot?: DatabaseState;
+  private lastDurablePrefs: SharedPreferences;
+  private readonly nativeStore: NativeSqliteStore;
+  private readonly isNativeOverride?: boolean;
   private sharedPreferences: SharedPreferences;
+  private inMemoryTxSeq = 0;
+  private confirmedTxSeq = 0;
+  private prefTxSeq = 0;
+  private lastPersistError: string | null = null;
+  private lastWritePromise: Promise<void> = Promise.resolve();
+  private criticalWriteChain: Promise<void> = Promise.resolve();
+  private restorePaused = false;
   private readonly mutationListeners = new Set<
     (previousState: DatabaseState | undefined, nextState: DatabaseState) => void
   >();
 
-  constructor() {
+  constructor(options?: SQLiteDatabaseHelperOptions) {
+    this.nativeStore = options?.nativeStore ?? new NativeSqliteStore();
+    this.isNativeOverride = options?.isNativeOverride;
     this.state = this.loadState();
     this.lastCommittedSnapshot = this.cloneState(this.state);
+    this.lastDurableState = this.state;
+    this.lastDurableSnapshot = this.lastCommittedSnapshot;
     this.sharedPreferences = this.loadSharedPreferencesFromLegacyStorage();
+    this.lastDurablePrefs = this.sharedPreferences;
+  }
+
+  private isNativeMode(): boolean {
+    return this.isNativeOverride !== undefined ? this.isNativeOverride : Capacitor.isNativePlatform();
+  }
+
+  private emitWriteError(error: Error, scope: 'state' | 'preferences'): void {
+    this.lastPersistError = error.message;
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      try {
+        window.dispatchEvent(
+          new CustomEvent('bagalati:sqlite-write-error', {
+            detail: { scope, message: error.message },
+          }),
+        );
+      } catch {
+        // Never hide original error due to listener issues.
+      }
+    }
   }
 
   private shallowEqualIgnoringSyncTimestamp(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
@@ -139,39 +179,141 @@ class SQLiteDatabaseHelper {
     };
   }
 
-  /** Initialize encrypted native SQLite, migrating the previous local snapshot once. */
+  /** Initialize encrypted native SQLite, migrating the previous local snapshot once without wiping existing records. */
   public async initialize(): Promise<void> {
-    if (!Capacitor.isNativePlatform()) return;
-    await this.nativeStore.open();
+    if (!this.isNativeMode()) return;
+    if (!this.nativeStore.isOpen) {
+      await this.nativeStore.open();
+    }
     const persistedState = await this.nativeStore.loadState<DatabaseState>();
     if (persistedState) {
       this.state = this.normalizeState(persistedState);
       if (persistedState.users?.some((user) => Boolean(user.password))) {
-        await this.nativeStore.replaceState(this.state);
+        await this.nativeStore.replaceState(this.state, { recordOutbox: false });
       }
     } else {
-      const legacy = localStorage.getItem(STORAGE_KEY);
+      const legacy = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
       if (legacy) {
         try { this.state = this.normalizeState(JSON.parse(legacy)); } catch { /* Keep safe empty state. */ }
       }
-      await this.nativeStore.replaceState(this.state);
+      await this.nativeStore.replaceState(this.state, { recordOutbox: false });
     }
     const persistedPreferences = await this.nativeStore.loadPreferences<SharedPreferences>();
     if (persistedPreferences) {
       this.sharedPreferences = { ...this.defaultPreferences(), ...persistedPreferences };
     } else {
-      this.nativeStore.savePreferences(this.sharedPreferences);
+      await this.nativeStore.savePreferences(this.sharedPreferences);
     }
     await this.nativeStore.flush();
     if (this.nativeStore.error) throw new Error(this.nativeStore.error);
+    this.lastPersistError = null;
     this.lastCommittedSnapshot = this.cloneState(this.state);
-    localStorage.removeItem(STORAGE_KEY);
-    localStorage.removeItem(PREFS_KEY);
+    this.lastDurableState = this.state;
+    this.lastDurableSnapshot = this.lastCommittedSnapshot;
+    this.lastDurablePrefs = this.sharedPreferences;
+    this.confirmedTxSeq = this.inMemoryTxSeq;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(PREFS_KEY);
+    }
   }
 
-  /** Wait until pending native SQLite writes finish; rejects if a write failed. */
+  /** Wait until ALL pending native SQLite writes finish; rejects if any write failed (never swallows errors). */
   public async flushPendingWrites(): Promise<void> {
-    if (Capacitor.isNativePlatform() && this.nativeStore.isOpen) await this.nativeStore.flush();
+    let guard = 0;
+    while (true) {
+      guard += 1;
+      const currentPromise = this.lastWritePromise;
+      await currentPromise.catch(() => undefined);
+      if (this.isNativeMode() && this.nativeStore.isOpen) {
+        try {
+          await this.nativeStore.flush();
+        } catch (err) {
+          this.lastPersistError = null;
+          throw err;
+        }
+      }
+      const stillPending = this.isNativeMode() && this.nativeStore.isOpen && this.nativeStore.pendingWrites > 0;
+      if (!stillPending && this.lastWritePromise === currentPromise) break;
+      if (guard > 1000) {
+        throw new Error('تعذر إنهاء طابور حفظ البيانات بسبب تتابع مستمر للكتابات.');
+      }
+    }
+    if (this.lastPersistError) {
+      const message = this.lastPersistError;
+      this.lastPersistError = null;
+      throw new Error(message);
+    }
+  }
+
+  /**
+   * Serializes a critical business operation (sale, return, payment, expense, stock edit, shift close)
+   * so concurrent calls never interleave, waits for actual SQLite + sync_outbox commit before resolving,
+   * and rolls memory cleanly back to the last durable committed snapshot on any failure.
+   */
+  public async runCriticalWrite<T>(fn: () => T | Promise<T>): Promise<T> {
+    let release!: () => void;
+    const prev = this.criticalWriteChain;
+    this.criticalWriteChain = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
+    try {
+      // Ensure any prior queued writes are durably committed before starting this operation.
+      await this.flushPendingWrites();
+      const beforeState = this.lastDurableState;
+      const beforeSnapshot = this.lastDurableSnapshot;
+      const beforePrefs = this.lastDurablePrefs;
+      try {
+        const result = await fn();
+        await this.flushPendingWrites();
+        return result;
+      } catch (err) {
+        this.state = beforeState;
+        this.lastCommittedSnapshot = beforeSnapshot;
+        this.sharedPreferences = beforePrefs;
+        this.nativeStore.clearError();
+        this.lastPersistError = null;
+        this.confirmedTxSeq = this.inMemoryTxSeq;
+        throw err instanceof Error ? err : new Error('تعذر تأكيد حفظ العملية في قاعدة البيانات.');
+      }
+    } finally {
+      release();
+    }
+  }
+
+  /** Returns durability status so sync/backup flows can verify SQLite commit before claiming success. */
+  public getWriteDurabilityStatus(): {
+    pendingCount: number;
+    inMemoryTxSeq: number;
+    confirmedTxSeq: number;
+    lastError: string | null;
+    isDurable: boolean;
+  } {
+    const pendingCount = this.isNativeMode() && this.nativeStore.isOpen ? this.nativeStore.pendingWrites : 0;
+    const error = this.lastPersistError || this.nativeStore.error;
+    return {
+      pendingCount,
+      inMemoryTxSeq: this.inMemoryTxSeq,
+      confirmedTxSeq: this.confirmedTxSeq,
+      lastError: error,
+      isDurable: pendingCount === 0 && !error && this.confirmedTxSeq >= this.inMemoryTxSeq,
+    };
+  }
+
+  public async getSyncOutboxEvents(status?: OutboxStatus): Promise<SyncOutboxEvent[]> {
+    if (!this.nativeStore.isOpen) return [];
+    return this.nativeStore.getSyncOutboxEvents(status);
+  }
+
+  public async getCurrentDeviceSeq(): Promise<number> {
+    if (!this.nativeStore.isOpen) return 0;
+    return this.nativeStore.getCurrentDeviceSeq();
+  }
+
+  public async markOutboxEventStatus(eventId: string, status: OutboxStatus, lastError?: string | null): Promise<void> {
+    if (!this.nativeStore.isOpen) return;
+    await this.nativeStore.markOutboxEventStatus(eventId, status, lastError);
   }
 
   private defaultPreferences(): SharedPreferences {
@@ -255,7 +397,10 @@ class SQLiteDatabaseHelper {
     return defaultState;
   }
 
-  private persist(state: DatabaseState) {
+  private persist(state: DatabaseState, options?: { preferences?: Partial<SharedPreferences>; allowDuringRestore?: boolean }) {
+    if (this.restorePaused && !options?.allowDuringRestore) {
+      throw new Error('الكتابة متوقفة مؤقتاً أثناء استعادة النسخة الاحتياطية لحماية البيانات.');
+    }
     const previous = this.lastCommittedSnapshot ?? (this.state as DatabaseState | undefined);
     const previousStateRef = this.state;
     const syncCollections = ['products', 'customers', 'sales', 'sale_items', 'returns', 'expenses', 'customer_payments', 'customer_ledger', 'customer_payment_plans', 'customer_communications', 'customer_merge_records', 'drawer_shifts', 'quick_products'] as const;
@@ -293,20 +438,69 @@ class SQLiteDatabaseHelper {
         }
       }
     }
-    this.state = state;
-    try {
-      if (Capacitor.isNativePlatform() && this.nativeStore.isOpen) {
-        this.nativeStore.saveStateDelta(previous, state);
-      } else {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const nextTxSeq = this.inMemoryTxSeq + 1;
+    this.inMemoryTxSeq = nextTxSeq;
+    const txId = `m${nextTxSeq}_${nowMs.toString(36)}`;
+    const nextSnapshot = this.cloneState(state, previousStateRef, previous);
+    const updatedPrefs = options?.preferences ? { ...this.sharedPreferences, ...options.preferences } : undefined;
+
+    if (this.isNativeMode() && this.nativeStore.isOpen) {
+      this.state = state;
+      this.lastCommittedSnapshot = nextSnapshot;
+      if (updatedPrefs) this.sharedPreferences = updatedPrefs;
+      const writePromise = this.nativeStore.saveStateDelta(previous, nextSnapshot, {
+        txId,
+        createdAt: timestamp,
+        requireCleanQueue: true,
+        preferences: options?.preferences,
+        onError: (err) => {
+          // Always restore memory back to the last durably committed snapshot so
+          // a failed transaction never leaves uncommitted/divergent data in memory.
+          this.state = this.lastDurableState;
+          this.lastCommittedSnapshot = this.lastDurableSnapshot;
+          if (updatedPrefs) this.sharedPreferences = this.lastDurablePrefs;
+          this.emitWriteError(err, 'state');
+        },
+      });
+      this.lastWritePromise = writePromise.then(
+        () => {
+          this.lastDurableState = state;
+          this.lastDurableSnapshot = nextSnapshot;
+          if (updatedPrefs) this.lastDurablePrefs = updatedPrefs;
+          if (nextTxSeq > this.confirmedTxSeq) this.confirmedTxSeq = nextTxSeq;
+        },
+        () => {
+          // Error is already surfaced via onError callback, lastPersistError, and nativeStore.flush().
+        },
+      );
+    } else {
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          if (updatedPrefs) {
+            localStorage.setItem(PREFS_KEY, JSON.stringify(updatedPrefs));
+          }
+        } catch (err) {
+          const normalized = err instanceof Error ? err : new Error('تعذر حفظ البيانات محلياً (localStorage)');
+          this.state = this.lastDurableState;
+          this.lastCommittedSnapshot = this.lastDurableSnapshot;
+          if (updatedPrefs) this.sharedPreferences = this.lastDurablePrefs;
+          this.emitWriteError(normalized, 'state');
+          throw normalized;
+        }
       }
-    } catch {
-      // ignore
+      this.state = state;
+      this.lastCommittedSnapshot = nextSnapshot;
+      this.lastDurableState = state;
+      this.lastDurableSnapshot = nextSnapshot;
+      if (updatedPrefs) {
+        this.sharedPreferences = updatedPrefs;
+        this.lastDurablePrefs = updatedPrefs;
+      }
+      this.confirmedTxSeq = nextTxSeq;
+      this.lastPersistError = null;
     }
-    const nextSnapshot = this.mutationListeners.size > 0
-      ? this.cloneState(state, previousStateRef, previous)
-      : state;
-    this.lastCommittedSnapshot = nextSnapshot;
+
     if (this.mutationListeners.size > 0) {
       this.mutationListeners.forEach((listener) => {
         try {
@@ -359,8 +553,74 @@ class SQLiteDatabaseHelper {
     return this.state;
   }
 
+  public setWritesPausedForRestore(paused: boolean): void {
+    this.restorePaused = paused;
+  }
+
+  public isWritesPausedForRestore(): boolean {
+    return this.restorePaused;
+  }
+
   public restoreFromRawState(newState: DatabaseState) {
     this.persist(newState);
+  }
+
+  /**
+   * Atomically replaces database state inside a single SQLite transaction (BEGIN/COMMIT/ROLLBACK).
+   * Rolls memory back cleanly to the last durable committed snapshot on any failure.
+   */
+  public async replaceStateAtomic(newState: DatabaseState): Promise<void> {
+    await this.flushPendingWrites();
+    const beforeState = this.lastDurableState;
+    const beforeSnapshot = this.lastDurableSnapshot;
+    const normalized = this.normalizeState(newState);
+    const nextSnapshot = this.cloneState(normalized);
+
+    if (this.isNativeMode() && this.nativeStore.isOpen) {
+      try {
+        await this.nativeStore.replaceState(nextSnapshot, { recordOutbox: false });
+        await this.nativeStore.flush();
+        this.state = normalized;
+        this.lastCommittedSnapshot = nextSnapshot;
+        this.lastDurableState = normalized;
+        this.lastDurableSnapshot = nextSnapshot;
+        this.lastPersistError = null;
+        this.confirmedTxSeq = this.inMemoryTxSeq;
+      } catch (err) {
+        this.state = beforeState;
+        this.lastCommittedSnapshot = beforeSnapshot;
+        this.nativeStore.clearError();
+        this.lastPersistError = null;
+        this.confirmedTxSeq = this.inMemoryTxSeq;
+        throw err instanceof Error ? err : new Error('تعذر استبدال بيانات قاعدة SQLite؛ تمت إعادة الحالة السابقة.');
+      }
+    } else {
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+        } catch (err) {
+          this.state = beforeState;
+          this.lastCommittedSnapshot = beforeSnapshot;
+          throw err instanceof Error ? err : new Error('تعذر حفظ البيانات المستعادة محلياً.');
+        }
+      }
+      this.state = normalized;
+      this.lastCommittedSnapshot = nextSnapshot;
+      this.lastDurableState = normalized;
+      this.lastDurableSnapshot = nextSnapshot;
+      this.lastPersistError = null;
+      this.confirmedTxSeq = this.inMemoryTxSeq;
+    }
+
+    if (this.mutationListeners.size > 0) {
+      this.mutationListeners.forEach((listener) => {
+        try {
+          listener(beforeSnapshot, nextSnapshot);
+        } catch {
+          // Never allow listener errors to break restore.
+        }
+      });
+    }
   }
 
   // --- SharedPreferences helper ---
@@ -384,15 +644,33 @@ class SQLiteDatabaseHelper {
     const preferenceKeys: (keyof SharedPreferences)[] = ['currency_symbol', 'receipt_footer', 'receipt_width_mm', 'low_stock_alerts_enabled'];
     const preferencesChanged = preferenceKeys.some((key) => Object.prototype.hasOwnProperty.call(prefs, key) && before[key] !== updated[key]);
     if (preferencesChanged) updated.store_preferences_updated_at = new Date().toISOString();
-    this.sharedPreferences = updated;
-    try {
-      if (Capacitor.isNativePlatform() && this.nativeStore.isOpen) {
-        this.nativeStore.savePreferences(updated);
-      } else {
-        localStorage.setItem(PREFS_KEY, JSON.stringify(updated));
+    const nextPrefSeq = this.prefTxSeq + 1;
+    this.prefTxSeq = nextPrefSeq;
+    if (this.isNativeMode() && this.nativeStore.isOpen) {
+      this.sharedPreferences = updated;
+      const writePromise = this.nativeStore.savePreferences(updated, (err) => {
+        this.sharedPreferences = this.lastDurablePrefs;
+        this.emitWriteError(err, 'preferences');
+      });
+      this.lastWritePromise = writePromise.then(
+        () => {
+          this.lastDurablePrefs = updated;
+        },
+        () => undefined,
+      );
+    } else {
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem(PREFS_KEY, JSON.stringify(updated));
+        } catch (err) {
+          const normalized = err instanceof Error ? err : new Error('تعذر حفظ إعدادات التطبيق محلياً');
+          this.sharedPreferences = this.lastDurablePrefs;
+          this.emitWriteError(normalized, 'preferences');
+          throw normalized;
+        }
       }
-    } catch {
-      // ignore
+      this.sharedPreferences = updated;
+      this.lastDurablePrefs = updated;
     }
     return updated;
   }
@@ -2162,8 +2440,10 @@ class SQLiteDatabaseHelper {
       opening_at: new Date().toISOString(),
       status: 'open',
     };
-    this.persist({ ...this.state, drawer_shifts: [shift, ...shifts] });
-    this.saveSharedPreferences({ active_shift_id: shift.id });
+    this.persist(
+      { ...this.state, drawer_shifts: [shift, ...shifts] },
+      { preferences: { active_shift_id: shift.id } },
+    );
     return shift;
   }
 
@@ -2180,6 +2460,10 @@ class SQLiteDatabaseHelper {
       ? (this.state.drawer_shifts || []).find((s) => s.store_id === storeId && s.id === shiftId) || null
       : this.getActiveDrawerShift(storeId);
     if (!shift) throw new Error('لا توجد وردية مفتوحة');
+    return this.buildDrawerShiftReportForShift(storeId, shift);
+  }
+
+  private buildDrawerShiftReportForShift(storeId: number, shift: DrawerShift) {
     const start = shift.opening_at;
     const end = shift.closing_at || new Date().toISOString();
     const sales = this.getSales(storeId).filter((s) => s.shift_id === shift.id || (!s.shift_id && s.created_at >= start));
@@ -2229,10 +2513,10 @@ class SQLiteDatabaseHelper {
     const shifts = (this.state.drawer_shifts || []).map((s) => s.id === shift.id && s.store_id === storeId
       ? { ...s, status: 'closed' as const, closing_amount: closingAmount, closing_at: closedAt, closed_by: resolvedClosedBy }
       : s);
-    this.persist({ ...this.state, drawer_shifts: shifts });
-    this.saveSharedPreferences({ active_shift_id: undefined });
     const closedShift = shifts.find((s) => s.id === shift.id)!;
-    const report = this.getDrawerShiftReport(storeId, shift.id);
+    // Build report against the pending closedShift BEFORE persisting so shift status,
+    // close report snapshot, and active_shift_id clearing commit inside ONE atomic transaction.
+    const report = this.buildDrawerShiftReportForShift(storeId, closedShift);
     const store = this.findUserById(storeId);
     const variance = Math.round((closingAmount - report.expectedCash) * 100) / 100;
     const reportText = [
@@ -2283,7 +2567,10 @@ class SQLiteDatabaseHelper {
       report_text: reportText,
       is_immutable: true,
     };
-    this.persist({ ...this.state, drawer_close_reports: [snapshot, ...existingReports] });
+    this.persist(
+      { ...this.state, drawer_shifts: shifts, drawer_close_reports: [snapshot, ...existingReports] },
+      { preferences: { active_shift_id: undefined } },
+    );
     return { ...closedShift, report, snapshot };
   }
 

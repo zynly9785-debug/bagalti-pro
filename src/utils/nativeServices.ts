@@ -3,7 +3,8 @@ import { NativeBiometric, AccessControl } from '@capgo/capacitor-native-biometri
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import JSZip from 'jszip';
-import { db } from '../db/sqlite-simulation.ts';
+import { db, type DatabaseState } from '../db/sqlite-simulation.ts';
+import { createIntegrityBackupEnvelope } from '../services/backupIntegrity.ts';
 
 const BIOMETRIC_SERVER = 'com.baqalatypro.pos.login';
 export async function isBiometricReady(): Promise<boolean> {
@@ -57,9 +58,19 @@ export function buildSanitizedBackupSnapshot(): Record<string, unknown> {
 }
 
 export async function createLocalBackup(storeId: number): Promise<string> {
-  const snapshot = buildSanitizedBackupSnapshot();
+  const snapshot = buildSanitizedBackupSnapshot() as unknown as DatabaseState;
+  const prefs = db.getSharedPreferences();
+  const envelope = await createIntegrityBackupEnvelope({
+    state: snapshot,
+    store_id: storeId,
+    user_id: prefs.user_id || storeId,
+    device_id: prefs.sync_device_id || 'local-device',
+  });
   const zip = new JSZip();
-  zip.file('grocery_pos_database.json', JSON.stringify({ app: 'بقالتي برو', version: 1, createdAt: new Date().toISOString(), storeId, credentialsExcluded: true, data: snapshot }, null, 2));
+  zip.file(
+    'grocery_pos_database.json',
+    JSON.stringify({ ...envelope, version: envelope.schemaVersion, storeId }, null, 2),
+  );
   const base64 = await zip.generateAsync({ type: 'base64', compression: 'DEFLATE', compressionOptions: { level: 6 } });
   const name = `بقالتي برو/نسخة_${fileDateStamp()}.zip`;
   if (Capacitor.isNativePlatform()) {

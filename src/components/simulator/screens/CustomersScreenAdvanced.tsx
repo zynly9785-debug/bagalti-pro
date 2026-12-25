@@ -252,7 +252,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
     }
   };
 
-  const handleSaveCreditInvoice = (
+  const handleSaveCreditInvoice = async (
     payload: {
       customerId?: number | null;
       customerName?: string;
@@ -264,7 +264,13 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
     shareAfterSave: boolean,
   ) => {
     if (isRestricted) return;
-    const result = db.insertManualCreditInvoice(storeId, payload);
+    let result: ReturnType<typeof db.insertManualCreditInvoice>;
+    try {
+      result = await db.runCriticalWrite(() => db.insertManualCreditInvoice(storeId, payload));
+    } catch (error) {
+      notify(`لم يتم حفظ الفاتورة الآجلة في قاعدة البيانات: ${error instanceof Error ? error.message : 'خطأ تخزين'}. لم يُسجل أي تغيير.`);
+      return;
+    }
     setCreditInvoiceState({ open: false, fixedCustomer: null });
     load();
     notify(
@@ -300,17 +306,17 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
     shareAfterSave: boolean,
   ) => {
     if (isRestricted || !paymentCustomer) return;
-    const payment = db.payCustomerDebt(storeId, paymentCustomer.id, payload.amount, {
-      method: payload.method,
-      notes: payload.notes,
-      idempotencyKey: payload.idempotencyKey,
-    });
+    let payment: ReturnType<typeof db.payCustomerDebt>;
     try {
-      await db.flushPendingWrites();
+      payment = await db.runCriticalWrite(() =>
+        db.payCustomerDebt(storeId, paymentCustomer.id, payload.amount, {
+          method: payload.method,
+          notes: payload.notes,
+          idempotencyKey: payload.idempotencyKey,
+        }),
+      );
     } catch (error) {
-      setPaymentCustomer(null);
-      load();
-      notify(`تعذر تأكيد حفظ سند القبض في SQLite؛ لا تكرر السداد (${error instanceof Error ? error.message : 'خطأ تخزين'}).`);
+      notify(`لم يتم حفظ سند القبض في قاعدة البيانات: ${error instanceof Error ? error.message : 'خطأ تخزين'}. لم يُخصم أي مبلغ.`);
       return;
     }
     const updatedCustomer = db.getCustomerById(storeId, paymentCustomer.id) || paymentCustomer;

@@ -80,10 +80,11 @@ import {
   dailyLocalSync,
   downloadDailySyncFileOffline,
   mergeSanitizedRestoreState,
-  validateBackupPayload,
   type DailyBackupFileSummary,
   type DailySyncStatusSnapshot,
 } from '../../../services/dailyLocalSyncService.ts';
+import { executeSafeRestore } from '../../../services/backupIntegrity.ts';
+import { setSyncPausedForRestore } from '../../../services/syncService.ts';
 
 const sections = [
   ['general', 'بيانات المتجر', Store],
@@ -430,7 +431,7 @@ export const SettingsScreen: React.FC<Props> = ({
     notify('تم تغيير رمز PIN');
   };
 
-  const restore = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const restore = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (isRestricted) {
       notify('الحساب مقيد — مسموح إنشاء النسخ الاحتياطية فقط');
       e.target.value = '';
@@ -438,40 +439,34 @@ export const SettingsScreen: React.FC<Props> = ({
     }
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        let parsed: unknown;
-        if (file.name.endsWith('.json')) {
-          parsed = JSON.parse(String(reader.result));
-        } else {
-          const zip = await JSZip.loadAsync(file);
-          const entry = zip.file('grocery_pos_database.json');
-          if (!entry) throw new Error('الملف لا يحتوي قاعدة بيانات صالحة');
-          parsed = JSON.parse(await entry.async('text'));
-        }
-        const validation = validateBackupPayload(parsed);
-        if (!validation.valid || !validation.state) {
-          throw new Error(validation.error || 'ملف النسخة الاحتياطية غير صالح');
-        }
-        const currentSnapshot = JSON.parse(JSON.stringify(db.getRawState()));
-        await dailyLocalSync.savePreRestoreSafetySnapshot(currentSnapshot);
-        const merged = mergeSanitizedRestoreState(currentSnapshot, validation.state);
-        try {
-          db.restoreFromRawState(merged);
-        } catch (applyErr) {
-          db.restoreFromRawState(currentSnapshot);
-          throw applyErr;
-        }
-        load();
-        notify('تمت استعادة قاعدة البيانات بأمان (مع حفظ نسخة أمان قبل الاستعادة)');
-      } catch (err) {
-        notify(err instanceof Error ? err.message : 'تعذرت قراءة ملف النسخة الاحتياطية');
-      } finally {
-        e.target.value = '';
+    try {
+      let parsed: unknown;
+      if (file.name.toLowerCase().endsWith('.json')) {
+        parsed = JSON.parse(await file.text());
+      } else {
+        const zip = await JSZip.loadAsync(file);
+        const entry = zip.file('grocery_pos_database.json');
+        if (!entry) throw new Error('الملف لا يحتوي قاعدة بيانات صالحة');
+        parsed = JSON.parse(await entry.async('text'));
       }
-    };
-    reader.readAsText(file);
+      const result = await executeSafeRestore({
+        rawPayload: parsed,
+        expectedStoreId: storeId,
+        getCurrentState: () => db.getRawState(),
+        mergeState: (snapshot, candidate) => mergeSanitizedRestoreState(snapshot, candidate),
+        saveSafetySnapshot: (snapshot) => dailyLocalSync.savePreRestoreSafetySnapshot(snapshot),
+        applyAtomicRestore: (nextState) => db.replaceStateAtomic(nextState),
+        rollbackAtomicRestore: (prevState) => db.replaceStateAtomic(prevState),
+        setWritesPaused: (paused) => db.setWritesPausedForRestore(paused),
+        setSyncPaused: (paused) => setSyncPausedForRestore(paused),
+      });
+      load();
+      notify(`تمت استعادة قاعدة البيانات بأمان (${result.counts.products} صنف · ${result.counts.sales} فاتورة) مع حفظ نسخة أمان قبل الاستعادة`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذرت قراءة ملف النسخة الاحتياطية');
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const handleRestoreDailyFile = async (dateKey: string) => {
@@ -481,7 +476,13 @@ export const SettingsScreen: React.FC<Props> = ({
       const result = await dailyLocalSync.restoreFromDailyFile(
         dateKey,
         db.getRawState(),
-        (nextState) => db.restoreFromRawState(nextState),
+        (nextState) => db.replaceStateAtomic(nextState),
+        {
+          expectedStoreId: storeId,
+          getCurrentState: () => db.getRawState(),
+          setWritesPaused: (paused) => db.setWritesPausedForRestore(paused),
+          setSyncPaused: (paused) => setSyncPausedForRestore(paused),
+        },
       );
       setConfirmRestoreDate(null);
       load();

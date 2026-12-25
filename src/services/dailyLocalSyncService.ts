@@ -2,6 +2,13 @@ import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import type { DatabaseState } from '../db/sqlite-simulation.ts';
+import {
+  executeSafeRestore,
+  validateBackupStructureSync,
+  type BackupIntegrityReport,
+  type BackupMetadata,
+  type BackupBalancesSummary,
+} from './backupIntegrity.ts';
 
 export const DAILY_SYNC_FOLDER = 'بقالتي برو';
 const INDEX_FILE_NAME = '.daily_sync_index.json';
@@ -100,6 +107,11 @@ export interface DailyBackupFileSummary {
 export interface BackupValidationResult {
   valid: boolean;
   error?: string;
+  errors?: string[];
+  warnings?: string[];
+  schemaVersion?: number | null;
+  metadata?: BackupMetadata;
+  sha256Provided?: string | null;
   state?: DatabaseState;
   counts?: {
     users: number;
@@ -107,38 +119,42 @@ export interface BackupValidationResult {
     customers: number;
     sales: number;
     sale_items: number;
+    returns?: number;
+    expenses?: number;
+    customer_payments?: number;
+    customer_ledger?: number;
+    drawer_shifts?: number;
+    drawer_close_reports?: number;
   };
+  balances?: BackupBalancesSummary;
 }
 
-export function validateBackupPayload(raw: unknown): BackupValidationResult {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { valid: false, error: 'ملف النسخة الاحتياطية غير صالح أو تالف.' };
-  }
-  const envelope = raw as Record<string, unknown>;
-  const candidate = (
-    envelope.latestSnapshot && typeof envelope.latestSnapshot === 'object'
-      ? (envelope.latestSnapshot as Record<string, unknown>).state
-      : envelope.data ?? envelope
-  ) as Record<string, unknown> | undefined;
-
-  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
-    return { valid: false, error: 'لم يتم العثور على قاعدة بيانات كاملة داخل الملف.' };
-  }
-  for (const requiredKey of ['users', 'products', 'customers', 'sales', 'sale_items'] as const) {
-    if (!Array.isArray(candidate[requiredKey])) {
-      return { valid: false, error: `النسخة الاحتياطية تفتقد جدولاً أساسياً (${requiredKey})؛ لم يتم تعديل بيانات المتجر.` };
-    }
+export function validateBackupPayload(
+  raw: unknown,
+  options?: { expectedStoreId?: number; requireMetadata?: boolean; allowLegacyWithoutSchemaVersion?: boolean },
+): BackupValidationResult {
+  const result = validateBackupStructureSync(raw, options);
+  if (!result.valid || !result.state || !result.counts) {
+    return {
+      valid: false,
+      error: result.error || 'ملف النسخة الاحتياطية غير صالح أو تالف.',
+      errors: result.errors,
+      warnings: result.warnings,
+      schemaVersion: result.schemaVersion,
+      metadata: result.metadata,
+      sha256Provided: result.sha256Provided,
+    };
   }
   return {
     valid: true,
-    state: candidate as unknown as DatabaseState,
-    counts: {
-      users: (candidate.users as unknown[]).length,
-      products: (candidate.products as unknown[]).length,
-      customers: (candidate.customers as unknown[]).length,
-      sales: (candidate.sales as unknown[]).length,
-      sale_items: (candidate.sale_items as unknown[]).length,
-    },
+    errors: result.errors,
+    warnings: result.warnings,
+    schemaVersion: result.schemaVersion,
+    metadata: result.metadata,
+    sha256Provided: result.sha256Provided,
+    state: result.state,
+    counts: result.counts,
+    balances: result.balances,
   };
 }
 
@@ -979,31 +995,47 @@ export function createDailyLocalSyncManager(deps?: DailyLocalSyncDeps) {
   const restoreFromDailyFile = (
     dateKey: string,
     currentState: DatabaseState,
-    applyState: (nextState: DatabaseState) => void,
-  ): Promise<{ restoredDate: string; safetyFile: string; counts: NonNullable<BackupValidationResult['counts']> }> =>
+    applyState: (nextState: DatabaseState) => Promise<void> | void,
+    options?: {
+      expectedStoreId?: number;
+      setWritesPaused?: (paused: boolean) => void;
+      setSyncPaused?: (paused: boolean) => void;
+      getCurrentState?: () => DatabaseState;
+    },
+  ): Promise<{ restoredDate: string; safetyFile: string; counts: NonNullable<BackupValidationResult['counts']>; integrity?: BackupIntegrityReport }> =>
     enqueue(async () => {
       const cleanDate = dateKey.replace(/\.json$/i, '').trim();
       const doc = await loadDayDoc(cleanDate);
       if (!doc) {
         throw new Error(`تعذر العثور على الملف اليومي ${cleanDate}.json أو أن الملف تالف.`);
       }
-      const validation = validateBackupPayload(doc);
-      if (!validation.valid || !validation.state || !validation.counts) {
-        throw new Error(validation.error || 'الملف اليومي غير صالح للاستعادة.');
-      }
 
-      const safetySnapshot = JSON.parse(JSON.stringify(currentState)) as DatabaseState;
-      const safetyFile = await savePreRestoreSafetySnapshot(safetySnapshot);
-      const merged = mergeSanitizedRestoreState(safetySnapshot, validation.state);
-      try {
-        applyState(merged);
-        lastSyncedState = JSON.parse(JSON.stringify(merged)) as DatabaseState;
-      } catch (err) {
-        // Atomic rollback to pre-restore snapshot on any failure.
-        try { applyState(safetySnapshot); } catch { /* ignore */ }
-        throw err instanceof Error ? err : new Error('تعذر تطبيق الاستعادة؛ تمت إعادة البيانات السابقة.');
-      }
-      return { restoredDate: cleanDate, safetyFile, counts: validation.counts };
+      let latestAppliedState: DatabaseState = JSON.parse(JSON.stringify(currentState)) as DatabaseState;
+      const gateResult = await executeSafeRestore({
+        rawPayload: doc,
+        expectedStoreId: options?.expectedStoreId,
+        getCurrentState: () => (options?.getCurrentState ? options.getCurrentState() : latestAppliedState),
+        mergeState: (snapshot, candidate) => mergeSanitizedRestoreState(snapshot, candidate),
+        saveSafetySnapshot: (snapshot) => savePreRestoreSafetySnapshot(snapshot),
+        applyAtomicRestore: async (nextState) => {
+          await applyState(nextState);
+          latestAppliedState = JSON.parse(JSON.stringify(nextState)) as DatabaseState;
+        },
+        rollbackAtomicRestore: async (prevState) => {
+          await applyState(prevState);
+          latestAppliedState = JSON.parse(JSON.stringify(prevState)) as DatabaseState;
+        },
+        setWritesPaused: options?.setWritesPaused,
+        setSyncPaused: options?.setSyncPaused,
+      });
+
+      lastSyncedState = JSON.parse(JSON.stringify(latestAppliedState)) as DatabaseState;
+      return {
+        restoredDate: cleanDate,
+        safetyFile: gateResult.safetyFile,
+        counts: gateResult.counts,
+        integrity: gateResult.report,
+      };
     });
 
   return {

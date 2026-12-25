@@ -498,28 +498,22 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
 
     let result;
     try {
-      result = db.completeSale({
-        store_id: storeId,
-        customer_id: customerIdToUse,
-        new_customer_name: customerNameToUse,
-        total_amount: totalAmount,
-        discount_amount: discountAmount,
-        paid_amount: paidAmount,
-        remaining_amount: remainingAmount,
-        payment_type: paymentType,
-        items: saleItemsParam,
-      });
+      result = await db.runCriticalWrite(() =>
+        db.completeSale({
+          store_id: storeId,
+          customer_id: customerIdToUse,
+          new_customer_name: customerNameToUse,
+          total_amount: totalAmount,
+          discount_amount: discountAmount,
+          paid_amount: paidAmount,
+          remaining_amount: remainingAmount,
+          payment_type: paymentType,
+          items: saleItemsParam,
+        }),
+      );
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'تعذر إتمام البيع');
+      showToast(`لم يتم حفظ البيع في قاعدة البيانات: ${error instanceof Error ? error.message : 'خطأ تخزين'}. حاول مرة أخرى.`);
       return;
-    }
-
-    let persistenceFailed = false;
-    try {
-      await db.flushPendingWrites();
-    } catch (error) {
-      persistenceFailed = true;
-      showToast(`تحذير: تعذر تأكيد حفظ البيع في قاعدة SQLite (${error instanceof Error ? error.message : 'خطأ تخزين'}). لا تغلق التطبيق قبل معالجة المشكلة.`);
     }
 
     if (result.customerCreated) {
@@ -543,7 +537,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
     setProductQuery('');
     setCustomerQuery('');
     setSelectedCustomer(null);
-    if (!persistenceFailed) showToast('تم حفظ الفاتورة محلياً بنجاح');
+    showToast('تم حفظ الفاتورة محلياً بنجاح');
   };
 
   const generateWhatsAppInvoiceText = () => {

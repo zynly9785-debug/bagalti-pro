@@ -648,7 +648,20 @@ export async function restoreCloudSnapshot(): Promise<CloudSnapshotResult> {
   return { id: String(data.id), createdAt: String(data.created_at), recordCount: Number(data.record_count || 0) };
 }
 
+let syncPausedForRestore = false;
+
+export function setSyncPausedForRestore(paused: boolean): void {
+  syncPausedForRestore = paused;
+}
+
+export function isSyncPausedForRestore(): boolean {
+  return syncPausedForRestore;
+}
+
 export async function synchronizeStore(options?: { forceFullSync?: boolean }): Promise<SyncResult> {
+  if (syncPausedForRestore) {
+    throw new Error('المزامنة متوقفة مؤقتاً أثناء استعادة النسخة الاحتياطية.');
+  }
   if (activeSync) return activeSync;
   activeSync = (async () => {
     if (!supabase) throw new Error('الاتصال السحابي غير مهيأ.');
@@ -794,7 +807,7 @@ export function startAutoSync(onResult?: (result: SyncResult | null, error?: Err
   let running = false;
   const run = async (ignoreBackoff = false) => {
     const prefs = db.getSharedPreferences();
-    if (running || !prefs.cloud_store_id || prefs.sync_auto_enabled === false) return;
+    if (running || syncPausedForRestore || !prefs.cloud_store_id || prefs.sync_auto_enabled === false) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     if (isWifiOnlyBlocked()) return;
     if (!ignoreBackoff && prefs.sync_next_retry_at && Date.now() < prefs.sync_next_retry_at) return;
