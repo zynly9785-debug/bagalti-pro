@@ -9,8 +9,10 @@ import type { DatabaseState } from '../db/sqlite-simulation.ts';
 import type { SyncOutboxEvent } from '../db/NativeSqliteStore.ts';
 import type { SharedPreferences } from '../types/index.ts';
 import {
+  buildDriveDailyEnvelope,
   createGoogleDriveBackupService,
   enumerateMissingDateKeys,
+  extractSafeStorePreferences,
   toUserArabicDriveError,
   verifyDriveEnvelopeIntegrity,
 } from './googleDriveBackupService.ts';
@@ -808,3 +810,254 @@ test('web environment and disconnected state throw distinct Arabic errors instea
   });
   await assert.rejects(() => disconnectedSvc.listDailyFiles(), /غير مرتبط/);
 });
+
+test('restoreFromPickedFile migrates fresh empty phone with different store_id and restores safe preferences including dark_mode without leaking secrets', async () => {
+  const base = makeStoreState();
+  const sourceState = makeStoreState({
+    products: [{ ...base.products[0], store_id: 7 }],
+    customers: [{ ...base.customers[0], store_id: 7 }],
+    sales: [{ ...base.sales[0], store_id: 7 }],
+    returns: [],
+    expenses: [{ ...base.expenses![0], store_id: 7 }],
+    customer_payments: [{ ...base.customer_payments![0], store_id: 7 }],
+    customer_ledger: [],
+    drawer_shifts: [],
+    drawer_close_reports: [],
+  });
+  const sourcePrefs: SharedPreferences = {
+    user_id: 42,
+    store_id: 7,
+    status: 'active',
+    currency_symbol: 'ر.ي',
+    dark_mode: true,
+    receipt_footer: 'شكراً لتعاملكم',
+    google_drive_email: 'old@example.com',
+  };
+  const { json } = await buildDriveDailyEnvelope({
+    state: sourceState,
+    storeId: 7,
+    userId: 42,
+    deviceId: 'dev_old',
+    storeKey: 'store_local_7',
+    dateKey: '2026-12-24',
+    dayEvents: [],
+    lastDeviceSeq: 12,
+    isInitialHistoricalSnapshot: true,
+    storePreferences: {
+      ...extractSafeStorePreferences(sourcePrefs),
+      google_drive_email: 'old@example.com',
+    } as Partial<SharedPreferences>,
+    dataStartDate: '2026-01-01',
+    completenessStatus: 'complete',
+    now: new Date('2026-12-24T18:00:00Z'),
+  });
+
+  const emptyDb = (): DatabaseState => ({
+    users: [],
+    products: [],
+    customers: [],
+    sales: [],
+    sale_items: [],
+    returns: [],
+    subscription_packages: [],
+    parked_sales: [],
+    expenses: [],
+    customer_payments: [],
+    customer_ledger: [],
+    drawer_shifts: [],
+    drawer_close_reports: [],
+  });
+
+  // Fresh phone after reinstall: store_id defaults to 1 and all tables are empty.
+  let freshState = emptyDb();
+  let freshPrefs: SharedPreferences = {
+    user_id: 1,
+    store_id: 1,
+    status: 'active',
+    dark_mode: false,
+    google_drive_connected: false,
+  };
+  const svc = createGoogleDriveBackupService({
+    isNativeAvailable: () => false,
+    getState: () => freshState,
+    getPrefs: () => freshPrefs,
+    savePrefs: (p) => { freshPrefs = { ...freshPrefs, ...p }; },
+    getPendingOutboxEvents: async () => [],
+    markOutboxSynced: async () => undefined,
+    getCurrentDeviceSeq: async () => 0,
+    saveLocalSafetySnapshot: async () => 'pre_restore_safety.json',
+    applyAtomicRestore: async (next) => { freshState = next; },
+    setWritesPaused: () => undefined,
+    setSyncPaused: () => undefined,
+    now: () => new Date('2026-12-25T10:00:00Z'),
+  });
+
+  const result = await svc.restoreFromPickedFile({
+    fileName: '2026-12-24.json',
+    content: `\uFEFF${json}`,
+    sizeBytes: json.length,
+  });
+
+  assert.equal(result.fileName, '2026-12-24.json');
+  assert.equal(result.restoredDate, '2026-12-24');
+  assert.equal(result.restoredStoreId, 7);
+  assert.equal(result.darkMode, true);
+  assert.equal(freshState.products.length, 1);
+  assert.equal(freshState.customers[0].total_debt, 2500);
+  assert.equal(freshState.sales[0].total_amount, 5000);
+  assert.equal(freshPrefs.store_id, 7);
+  assert.equal(freshPrefs.user_id, 42);
+  assert.equal(freshPrefs.currency_symbol, 'ر.ي');
+  assert.equal(freshPrefs.receipt_footer, 'شكراً لتعاملكم');
+  assert.equal(freshPrefs.dark_mode, true);
+  assert.equal(freshPrefs.google_drive_email, undefined);
+  assert.equal(freshPrefs.google_drive_store_key, 'store_local_7');
+});
+
+test('restoreFromPickedFile rejects wrong store_id on non-empty store and rejects corrupt JSON cleanly in Arabic', async () => {
+  const existingState = makeStoreState();
+  let state = existingState;
+  let prefs: SharedPreferences = { user_id: 1, store_id: 1, status: 'active' };
+  const svc = createGoogleDriveBackupService({
+    isNativeAvailable: () => false,
+    getState: () => state,
+    getPrefs: () => prefs,
+    savePrefs: (p) => { prefs = { ...prefs, ...p }; },
+    getPendingOutboxEvents: async () => [],
+    markOutboxSynced: async () => undefined,
+    getCurrentDeviceSeq: async () => 0,
+    saveLocalSafetySnapshot: async () => 'x.json',
+    applyAtomicRestore: async (next) => { state = next; },
+    setWritesPaused: () => undefined,
+    setSyncPaused: () => undefined,
+  });
+
+  const otherStoreState = makeStoreState({
+    products: [{ ...existingState.products[0], store_id: 9 }],
+    customers: [{ ...existingState.customers[0], store_id: 9 }],
+    sales: [{ ...existingState.sales[0], store_id: 9 }],
+    returns: [],
+    expenses: [{ ...existingState.expenses![0], store_id: 9 }],
+    customer_payments: [{ ...existingState.customer_payments![0], store_id: 9 }],
+    customer_ledger: [],
+    drawer_shifts: [],
+    drawer_close_reports: [],
+  });
+  const { json: otherJson } = await buildDriveDailyEnvelope({
+    state: otherStoreState,
+    storeId: 9,
+    userId: 9,
+    deviceId: 'dev_9',
+    storeKey: 'store_local_9',
+    dateKey: '2026-12-24',
+    dayEvents: [],
+    lastDeviceSeq: 3,
+    isInitialHistoricalSnapshot: true,
+    now: new Date('2026-12-24T12:00:00Z'),
+  });
+
+  await assert.rejects(
+    () => svc.restoreFromPickedFile({ fileName: '2026-12-24.json', content: otherJson }),
+    /لا تخص متجرك/,
+  );
+  await assert.rejects(
+    () => svc.restoreFromPickedFile({ fileName: 'bad.json', content: '{not-valid-json' }),
+    /تالف/,
+  );
+  assert.equal(state.sales.length, 1);
+  assert.equal(state.sales[0].store_id, 1);
+});
+
+test('restoreFromPickedFile accepts DailySyncFileDocument format and pickAndRestoreFromDrive handles cancel cleanly', async () => {
+  const sourceState = makeStoreState();
+  const { json: driveJson } = await buildDriveDailyEnvelope({
+    state: sourceState,
+    storeId: 1,
+    userId: 1,
+    deviceId: 'dev_1',
+    storeKey: 'store_local_1',
+    dateKey: '2026-12-24',
+    dayEvents: [],
+    lastDeviceSeq: 5,
+    isInitialHistoricalSnapshot: true,
+    now: new Date('2026-12-24T12:00:00Z'),
+  });
+  const dailyDoc = {
+    schemaVersion: 1,
+    storeId: 1,
+    dateKey: '2026-12-24',
+    data: sourceState,
+    storePreferences: { currency_symbol: 'ر.س', dark_mode: true },
+  };
+
+  const emptyDb = (): DatabaseState => ({
+    users: [],
+    products: [],
+    customers: [],
+    sales: [],
+    sale_items: [],
+    returns: [],
+    subscription_packages: [],
+    parked_sales: [],
+    expenses: [],
+    customer_payments: [],
+    customer_ledger: [],
+    drawer_shifts: [],
+    drawer_close_reports: [],
+  });
+
+  let state = emptyDb();
+  let prefs: SharedPreferences = { user_id: 1, store_id: 1, status: 'active' };
+  const fake = makeFakeDrivePlugin();
+  let mode: 'cancel' | 'ok' = 'cancel';
+  fake.plugin.pickBackupFileFromDrive = async () => {
+    if (mode === 'cancel') {
+      throw new Error('USER_CANCELLED');
+    }
+    return {
+      fileName: '2026-12-24.json',
+      sizeBytes: driveJson.length,
+      content: driveJson,
+    };
+  };
+
+  const svc = createGoogleDriveBackupService({
+    plugin: fake.plugin,
+    isNativeAvailable: () => true,
+    getState: () => state,
+    getPrefs: () => prefs,
+    savePrefs: (p) => { prefs = { ...prefs, ...p }; },
+    getPendingOutboxEvents: async () => [],
+    markOutboxSynced: async () => undefined,
+    getCurrentDeviceSeq: async () => 0,
+    saveLocalSafetySnapshot: async () => 'x.json',
+    applyAtomicRestore: async (next) => { state = next; },
+    setWritesPaused: () => undefined,
+    setSyncPaused: () => undefined,
+  });
+
+  // Cancel path throws clean cancelled error without mutating state.
+  await assert.rejects(
+    () => svc.pickAndRestoreFromDrive(),
+    (err: unknown) => toUserArabicDriveError(err, 'restore').kind === 'cancelled',
+  );
+  assert.equal(state.sales.length, 0);
+
+  // Success path via native Drive picker restores full data.
+  mode = 'ok';
+  const pickedResult = await svc.pickAndRestoreFromDrive();
+  assert.equal(pickedResult.counts.sales, 1);
+  assert.equal(state.sales.length, 1);
+
+  // Legacy/simple daily document without envelopeSha256 also restores cleanly.
+  state = emptyDb();
+  const dailyResult = await svc.restoreFromPickedFile({
+    fileName: '2026-12-24.json',
+    content: JSON.stringify(dailyDoc),
+  });
+  assert.equal(dailyResult.counts.products, 1);
+  assert.equal(state.products.length, 1);
+  assert.equal(prefs.currency_symbol, 'ر.س');
+  assert.equal(prefs.dark_mode, true);
+});
+

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Cloud,
   CloudOff,
@@ -96,6 +96,7 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
   const [restoreCandidate, setRestoreCandidate] = useState<DriveRestoreCandidate | null>(null);
   const [showFiles, setShowFiles] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const loadExtras = async (connected: boolean, surfaceError = false) => {
     setConflicts(googleDriveBackup.listConflicts().filter((c) => c.status === 'pending'));
@@ -196,6 +197,71 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
       setRestoreCatalogError(mapped.message);
     } finally {
       setLoadingCatalog(false);
+    }
+  };
+
+  const notifyPickedRestoreSuccess = async (res: {
+    fileName: string;
+    restoredDate: string;
+    counts: {
+      products: number;
+      customers: number;
+      sales: number;
+      customer_payments: number;
+      expenses: number;
+    };
+    restoredPreferencesCount: number;
+  }) => {
+    setRestoreCandidate(null);
+    setShowRestoreChooser(false);
+    setRestoreCatalogError(null);
+    onRestored();
+    await loadExtras(status.connected, false);
+    const prefsSuffix =
+      res.restoredPreferencesCount > 0 ? ` · ${res.restoredPreferencesCount} إعداد` : '';
+    onNotify(
+      `تم استعادة جميع بيانات متجرك بنجاح من (${res.fileName} - ${res.restoredDate}): ${res.counts.products} صنف · ${res.counts.customers} عميل · ${res.counts.sales} فاتورة · ${res.counts.customer_payments} دفعة · ${res.counts.expenses} مصروف${prefsSuffix}.`,
+    );
+  };
+
+  const handleDirectDriveRestore = async () => {
+    if (!status.available) {
+      fileInputRef.current?.click();
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await googleDriveBackup.pickAndRestoreFromDrive();
+      await notifyPickedRestoreSuccess(res);
+    } catch (err) {
+      const mapped = toUserArabicDriveError(err, 'restore');
+      onNotify(
+        mapped.kind === 'cancelled'
+          ? 'تم إلغاء اختيار الملف؛ بقيت بياناتك الحالية كما هي.'
+          : mapped.message,
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleFileInputChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setBusy(true);
+    try {
+      const content = await file.text();
+      const res = await googleDriveBackup.restoreFromPickedFile({
+        fileName: file.name,
+        content,
+        sizeBytes: file.size,
+      });
+      await notifyPickedRestoreSuccess(res);
+    } catch (err) {
+      onNotify(toUserArabicDriveError(err, 'restore').message);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -361,7 +427,29 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
           </div>
         )}
 
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".json,application/json"
+          className="hidden"
+          onChange={(e) => void handleFileInputChange(e)}
+        />
+
         <div className="grid grid-cols-1 gap-2">
+          <button
+            type="button"
+            disabled={busy || isRestricted}
+            onClick={() => void handleDirectDriveRestore()}
+            className="w-full rounded-xl border-2 border-[#1E3A2F] bg-[#1E3A2F]/5 text-[#1E3A2F] py-3 text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-45"
+          >
+            {busy ? (
+              <RefreshCw className="w-4 h-4 animate-spin" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+            <span>استعادة بياناتي من Google Drive</span>
+          </button>
+
           {!status.connected ? (
             <button
               type="button"
@@ -394,8 +482,8 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
                 onClick={() => void handleOpenRestoreChooser()}
                 className="w-full rounded-xl border border-[#1E3A2F]/30 py-2.5 text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-45"
               >
-                <Download className="w-4 h-4" />
-                <span>استعادة بياناتي</span>
+                <FolderOpen className="w-4 h-4" />
+                <span>تصفح النسخ عبر الحساب المرتبط</span>
               </button>
 
               <div className="grid grid-cols-2 gap-2">

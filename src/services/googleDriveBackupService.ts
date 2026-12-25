@@ -259,8 +259,20 @@ export function toUserArabicDriveError(
   const rawMessage = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
   const lower = rawMessage.toLowerCase();
 
-  if (code === 'cancelled' || lower.includes('إلغاء') || lower.includes('تم رفض')) {
-    return new DriveUserError('cancelled', 'تم إلغاء عملية ربط حساب Google Drive.', rawMessage);
+  if (
+    code === 'cancelled' ||
+    code === 'canceled' ||
+    lower.includes('cancel') ||
+    lower.includes('إلغاء') ||
+    lower.includes('تم رفض')
+  ) {
+    return new DriveUserError(
+      'cancelled',
+      context === 'restore'
+        ? 'تم إلغاء اختيار الملف؛ بقيت بياناتك الحالية كما هي.'
+        : 'تم إلغاء عملية ربط حساب Google Drive.',
+      rawMessage,
+    );
   }
   if (code === 'web_unavailable' || lower.includes('تطبيق أندرويد') || lower.includes('android')) {
     return new DriveUserError('web_unavailable', WEB_UNAVAILABLE_MESSAGE, rawMessage);
@@ -1697,6 +1709,198 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
     };
   };
 
+  /**
+   * Restores a backup JSON file chosen directly by the user from Google Drive (or file picker).
+   * Supports full Drive v2 envelopes, IntegrityBackupEnvelope, and DailySyncFileDocument.
+   * Restores all database records and safe store preferences atomically as if the app was never deleted.
+   */
+  const restoreFromPickedFile = async (picked: {
+    fileName: string;
+    content: string;
+    sizeBytes?: number;
+  }) => {
+    let parsed: Record<string, unknown>;
+    try {
+      const cleaned = picked.content.replace(/^\uFEFF/, '');
+      const raw = JSON.parse(cleaned);
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new Error('not_object');
+      }
+      parsed = raw as Record<string, unknown>;
+    } catch {
+      throw await recordFailure(
+        new DriveUserError('integrity_failed', 'الملف المختار تالف أو ليس نسخة احتياطية صالحة من بقالتي برو.'),
+        'restore',
+      );
+    }
+
+    const prefs = deps.getPrefs();
+    const currentStoreId = prefs.store_id || 1;
+    const currentState = deps.getState();
+    const isCurrentStoreEmpty =
+      (currentState.products || []).filter((r) => r.store_id === currentStoreId).length === 0 &&
+      (currentState.customers || []).filter((r) => r.store_id === currentStoreId).length === 0 &&
+      (currentState.sales || []).filter((r) => r.store_id === currentStoreId).length === 0 &&
+      (currentState.returns || []).filter((r) => r.store_id === currentStoreId).length === 0 &&
+      (currentState.expenses || []).filter((r) => r.store_id === currentStoreId).length === 0 &&
+      (currentState.customer_payments || []).filter((r) => r.store_id === currentStoreId).length === 0;
+
+    const rawBackupStoreId = Number(parsed.store_id ?? parsed.storeId ?? NaN);
+    const backupStoreId = Number.isInteger(rawBackupStoreId) && rawBackupStoreId > 0 ? rawBackupStoreId : null;
+
+    if (!isCurrentStoreEmpty && backupStoreId !== null && backupStoreId !== currentStoreId) {
+      throw await recordFailure(new DriveUserError('store_mismatch', 'هذه النسخة لا تخص متجرك.'), 'restore');
+    }
+
+    // On a fresh/reinstalled empty device, validate strictly against the backup's own store_id
+    // so mixed-store tampering is still blocked while allowing seamless device migration.
+    const expectedStoreId = isCurrentStoreEmpty && backupStoreId !== null ? backupStoreId : currentStoreId;
+    const isDriveV2Envelope = typeof parsed.envelopeSha256 === 'string' && parsed.envelopeSha256.trim().length > 0;
+
+    let report: BackupIntegrityReport;
+    let storePreferences: Partial<SharedPreferences> | null = null;
+    let dataStartDate: string | null = null;
+    let completenessStatus: 'complete' | 'partial' = 'complete';
+    let completenessWarnings: string[] = [];
+    let resolvedStoreKey: string | null = null;
+
+    if (isDriveV2Envelope) {
+      const driveReport = await verifyDriveEnvelopeIntegrity(parsed, expectedStoreId);
+      if (driveReport.isStoreMismatch) {
+        throw await recordFailure(new DriveUserError('store_mismatch', 'هذه النسخة لا تخص متجرك.'), 'restore');
+      }
+      if (!driveReport.valid || !driveReport.state || !driveReport.counts) {
+        throw await recordFailure(
+          new DriveUserError('integrity_failed', 'النسخة الاحتياطية تالفة ولا يمكن استعادتها.'),
+          'restore',
+        );
+      }
+      report = driveReport;
+      storePreferences = driveReport.storePreferences;
+      dataStartDate = driveReport.dataStartDate;
+      completenessStatus = driveReport.completenessStatus;
+      completenessWarnings = driveReport.completenessWarnings;
+      resolvedStoreKey = driveReport.storeKey;
+    } else {
+      const genericReport = await verifyBackupIntegrity(parsed, {
+        expectedStoreId,
+        requireMetadata: false,
+        requireSha256: false,
+        allowLegacyWithoutSchemaVersion: true,
+      });
+      const isStoreMismatch = genericReport.errors.some(
+        (e) => e.includes('متجراً آخر') || e.includes('متجراً مختلفاً') || e.includes('لا يطابق المتجر الحالي'),
+      );
+      if (isStoreMismatch) {
+        throw await recordFailure(new DriveUserError('store_mismatch', 'هذه النسخة لا تخص متجرك.'), 'restore');
+      }
+      if (!genericReport.valid || !genericReport.state || !genericReport.counts) {
+        throw await recordFailure(
+          new DriveUserError('integrity_failed', 'النسخة الاحتياطية تالفة ولا يمكن استعادتها.'),
+          'restore',
+        );
+      }
+      report = genericReport;
+      storePreferences =
+        parsed.storePreferences && typeof parsed.storePreferences === 'object' && !Array.isArray(parsed.storePreferences)
+          ? (parsed.storePreferences as Partial<SharedPreferences>)
+          : null;
+      dataStartDate = typeof parsed.dataStartDate === 'string' && parsed.dataStartDate.trim() ? parsed.dataStartDate.trim() : null;
+      resolvedStoreKey = typeof parsed.storeKey === 'string' && parsed.storeKey.trim() ? parsed.storeKey.trim() : null;
+    }
+
+    const gate = await executeSafeRestore({
+      rawPayload: parsed,
+      expectedStoreId,
+      verifyOptions: isDriveV2Envelope
+        ? { requireMetadata: true, requireSha256: true, allowLegacyWithoutSchemaVersion: false }
+        : { requireMetadata: false, requireSha256: false, allowLegacyWithoutSchemaVersion: true },
+      getCurrentState: () => deps.getState(),
+      mergeState: (currentSnapshot, remoteState) => mergeSanitizedRestoreState(currentSnapshot, remoteState),
+      saveSafetySnapshot: (snapshot) => deps.saveLocalSafetySnapshot(snapshot),
+      applyAtomicRestore: (nextState) => deps.applyAtomicRestore(nextState),
+      rollbackAtomicRestore: (prevState) => deps.applyAtomicRestore(prevState),
+      setWritesPaused: (paused) => deps.setWritesPaused(paused),
+      setSyncPaused: (paused) => deps.setSyncPaused(paused),
+    });
+
+    const safeIncomingPrefs = extractOnlySafeIncomingPreferences(storePreferences);
+    const restoredAt = nowFn().toISOString();
+    const dateKeyMatch = picked.fileName.match(/(\d{4}-\d{2}-\d{2})/);
+    const restoredDate =
+      (typeof parsed.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dateKey) ? parsed.dateKey : null) ||
+      (dateKeyMatch ? dateKeyMatch[1] : getLocalDateKey(nowFn()));
+
+    const prefsPatch: Partial<SharedPreferences> = {
+      ...safeIncomingPrefs,
+      google_drive_last_sync_at: restoredAt,
+      google_drive_last_restore_at: restoredAt,
+      google_drive_last_sync_date: restoredDate,
+      google_drive_last_file_name: picked.fileName,
+      google_drive_last_integrity_result: 'verified',
+      google_drive_last_error: '',
+      ...(resolvedStoreKey ? { google_drive_store_key: resolvedStoreKey } : {}),
+    };
+    if (isCurrentStoreEmpty && report.metadata.store_id) {
+      prefsPatch.store_id = report.metadata.store_id;
+    }
+    if (isCurrentStoreEmpty && report.metadata.user_id) {
+      prefsPatch.user_id = report.metadata.user_id;
+    }
+
+    lastErrorKind = null;
+    await deps.savePrefs(prefsPatch);
+    await plugin
+      .recordDiagnostic?.({
+        lastFileName: picked.fileName,
+        lastRestoreAt: restoredAt,
+        lastIntegrityResult: 'verified',
+      })
+      .catch(() => undefined);
+
+    await emitStatus();
+    return {
+      fileName: picked.fileName,
+      restoredDate,
+      safetyFile: gate.safetyFile,
+      counts: gate.counts,
+      balances: gate.balances,
+      restoredPreferencesCount: Object.keys(safeIncomingPrefs).length,
+      restoredStoreId: report.metadata.store_id ?? expectedStoreId,
+      darkMode: typeof safeIncomingPrefs.dark_mode === 'boolean' ? safeIncomingPrefs.dark_mode : undefined,
+      dataStartDate,
+      completenessStatus,
+      completenessWarnings,
+    };
+  };
+
+  /**
+   * Launches Google Drive directly on Android so the user selects their saved backup file
+   * and returns straight to Baqalaty Pro with all data & settings restored automatically.
+   */
+  const pickAndRestoreFromDrive = async () => {
+    if (!isAvailable()) {
+      throw new DriveUserError('web_unavailable', WEB_UNAVAILABLE_MESSAGE);
+    }
+    if (typeof plugin.pickBackupFileFromDrive !== 'function') {
+      throw new DriveUserError(
+        'unknown',
+        'هذه النسخة من التطبيق لا تدعم فتح Google Drive المباشر. يرجى تحديث التطبيق إلى أحدث إصدار.',
+      );
+    }
+    let picked;
+    try {
+      picked = await plugin.pickBackupFileFromDrive();
+    } catch (err) {
+      const mapped = toUserArabicDriveError(err, 'restore');
+      if (mapped.kind === 'cancelled') {
+        throw mapped;
+      }
+      throw await recordFailure(mapped, 'restore');
+    }
+    return restoreFromPickedFile(picked);
+  };
+
   return {
     subscribeStatus,
     buildStatus,
@@ -1709,6 +1913,8 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
     findLatestValidBackup,
     inspectBackupFile,
     restoreFromCandidate,
+    restoreFromPickedFile,
+    pickAndRestoreFromDrive,
     mergeRemoteFileSafely,
     listConflicts,
     resolveConflict,

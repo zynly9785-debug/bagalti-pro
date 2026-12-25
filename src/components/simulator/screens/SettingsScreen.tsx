@@ -1318,7 +1318,13 @@ export const SettingsScreen: React.FC<Props> = ({
               subTextClass={theme.textSecondary}
               isRestricted={isRestricted}
               onNotify={notify}
-              onRestored={load}
+              onRestored={() => {
+                load();
+                const restoredPrefs = db.getSharedPreferences();
+                if (typeof restoredPrefs.dark_mode === 'boolean') {
+                  setDarkMode(restoredPrefs.dark_mode);
+                }
+              }}
             />
           )}
 

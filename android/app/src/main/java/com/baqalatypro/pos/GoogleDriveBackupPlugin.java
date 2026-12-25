@@ -4,10 +4,13 @@ import android.accounts.Account;
 import android.accounts.AccountManager;
 import android.app.Activity;
 import android.app.PendingIntent;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.database.Cursor;
 import android.net.Uri;
+import android.provider.OpenableColumns;
 import android.util.Log;
 
 import androidx.activity.result.ActivityResult;
@@ -693,6 +696,127 @@ public class GoogleDriveBackupPlugin extends Plugin {
                 rejectClean(call, e, "network_error");
             }
         });
+    }
+
+    /**
+     * Opens Google Drive directly so the user can manually select their saved backup file
+     * (even after reinstalling the app or switching phones, bypassing drive.file visibility limits
+     * without requesting broader OAuth scopes or changing Google Cloud settings).
+     * Falls back cleanly to the Android document picker if the Drive app is unavailable.
+     */
+    @PluginMethod
+    public void pickBackupFileFromDrive(PluginCall call) {
+        try {
+            Intent driveIntent = new Intent(Intent.ACTION_GET_CONTENT);
+            driveIntent.addCategory(Intent.CATEGORY_OPENABLE);
+            driveIntent.setType("*/*");
+            driveIntent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                    "application/json",
+                    "text/json",
+                    "text/plain",
+                    "application/octet-stream"
+            });
+            driveIntent.putExtra(Intent.EXTRA_LOCAL_ONLY, false);
+            driveIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            driveIntent.setPackage("com.google.android.apps.docs");
+            if (driveIntent.resolveActivity(getContext().getPackageManager()) != null) {
+                startActivityForResult(call, driveIntent, "handlePickBackupResult");
+                return;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Direct Google Drive picker unavailable, falling back to system picker: " + e.getClass().getSimpleName());
+        }
+
+        try {
+            Intent fallbackIntent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            fallbackIntent.addCategory(Intent.CATEGORY_OPENABLE);
+            fallbackIntent.setType("*/*");
+            fallbackIntent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                    "application/json",
+                    "text/json",
+                    "text/plain",
+                    "application/octet-stream"
+            });
+            fallbackIntent.putExtra(Intent.EXTRA_LOCAL_ONLY, false);
+            fallbackIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(call, fallbackIntent, "handlePickBackupResult");
+        } catch (Exception e) {
+            Log.w(TAG, "Fallback document picker failed: " + e.getClass().getSimpleName());
+            call.reject("تعذر فتح تطبيق Google Drive أو متصفح الملفات. تأكد من تثبيت Google Drive وحاول مجدداً.", "picker_failed");
+        }
+    }
+
+    @ActivityCallback
+    private void handlePickBackupResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result == null || result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+            call.reject("تم إلغاء اختيار ملف النسخة الاحتياطية.", "cancelled");
+            return;
+        }
+        Uri uri = result.getData().getData();
+        executor.execute(() -> {
+            final int maxBytes = 32 * 1024 * 1024; // 32 MB safety limit
+            try {
+                ContentResolver resolver = getContext().getContentResolver();
+                String fileName = queryDisplayName(resolver, uri);
+                if (fileName == null || fileName.trim().isEmpty()) {
+                    fileName = "backup.json";
+                }
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                try (InputStream in = resolver.openInputStream(uri)) {
+                    if (in == null) {
+                        throw new IOException("null_input_stream");
+                    }
+                    byte[] buf = new byte[16384];
+                    int total = 0;
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        total += n;
+                        if (total > maxBytes) {
+                            call.reject("حجم ملف النسخة الاحتياطية كبير جداً ولا يمكن فتحه بأمان.", "integrity_failed");
+                            return;
+                        }
+                        out.write(buf, 0, n);
+                    }
+                }
+                byte[] data = out.toByteArray();
+                String content = new String(data, StandardCharsets.UTF_8);
+                if (content.startsWith("\uFEFF")) {
+                    content = content.substring(1);
+                }
+                prefs().edit()
+                        .putString("lastFileName", fileName)
+                        .apply();
+                Log.i(TAG, "Picked backup file from Drive name=" + fileName + " bytes=" + data.length);
+                JSObject res = new JSObject();
+                res.put("fileName", fileName);
+                res.put("sizeBytes", data.length);
+                res.put("content", content);
+                res.put("uri", uri.toString());
+                call.resolve(res);
+            } catch (Exception e) {
+                Log.w(TAG, "Failed reading picked backup URI: " + e.getClass().getSimpleName());
+                call.reject("تعذر قراءة الملف المختار من Google Drive. تحقق من اتصال الإنترنت وحاول مجدداً.", "network_error");
+            }
+        });
+    }
+
+    private static String queryDisplayName(ContentResolver resolver, Uri uri) {
+        try (Cursor cursor = resolver.query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    return cursor.getString(idx);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        String last = uri.getLastPathSegment();
+        if (last != null && !last.trim().isEmpty()) {
+            int slash = last.lastIndexOf('/');
+            return slash >= 0 ? last.substring(slash + 1) : last;
+        }
+        return "backup.json";
     }
 
     @PluginMethod

@@ -69,6 +69,13 @@ export interface NativeDriveDiagnosticPatch {
   lastPendingCount?: number;
 }
 
+export interface NativePickedBackupFile {
+  fileName: string;
+  sizeBytes: number;
+  content: string;
+  uri?: string;
+}
+
 export interface GoogleDriveBackupPluginInterface {
   getStatus(): Promise<NativeDriveConnectionStatus>;
   connect(options: { storeKey: string; switchAccount?: boolean }): Promise<NativeDriveConnectionStatus>;
@@ -95,6 +102,7 @@ export interface GoogleDriveBackupPluginInterface {
     nextPageChecked?: boolean;
   }>;
   downloadFile(options: { fileId: string }): Promise<{ content: string; sizeBytes: number; name: string }>;
+  pickBackupFileFromDrive?(): Promise<NativePickedBackupFile>;
   stageAndScheduleBackgroundSync(options: {
     storeFolderId: string;
     fileName: string;
