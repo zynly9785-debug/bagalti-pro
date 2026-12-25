@@ -7,6 +7,7 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   Archive,
+  Bell,
   CalendarClock,
   ChevronDown,
   ChevronUp,
@@ -45,6 +46,7 @@ interface CustomerCardProps {
   onOpenNewCreditInvoice: (c: Customer) => void;
   onOpenPayment: (c: Customer) => void;
   onOpenShareMenu: (c: Customer) => void;
+  onRemindCustomer: (c: Customer) => void;
   onOpenQuickPhone: (c: Customer) => void;
   onEditCustomer: (c: Customer) => void;
   onScheduleDueDate: (c: Customer) => void;
@@ -58,7 +60,7 @@ interface CustomerCardProps {
   onShareTimelineRow: (c: Customer, row: CustomerTimelineRow) => void;
 }
 
-export const CustomerCard: React.FC<CustomerCardProps> = ({
+export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
   customer,
   sales,
   payments,
@@ -67,6 +69,7 @@ export const CustomerCard: React.FC<CustomerCardProps> = ({
   onOpenNewCreditInvoice,
   onOpenPayment,
   onOpenShareMenu,
+  onRemindCustomer,
   onOpenQuickPhone,
   onEditCustomer,
   onScheduleDueDate,
@@ -171,6 +174,24 @@ export const CustomerCard: React.FC<CustomerCardProps> = ({
               {formatCurrency(customer.total_debt)}
             </p>
           </div>
+
+          <button
+            type="button"
+            disabled={(customer.total_debt || 0) <= 0}
+            onClick={() => onRemindCustomer(customer)}
+            aria-label={`تذكير سداد للعميل ${customer.name}`}
+            title={(customer.total_debt || 0) > 0 ? 'إنشاء ومشاركة رسالة تذكير بالسداد' : 'لا توجد مديونية حالية'}
+            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-xl border text-[10px] font-extrabold transition shrink-0 ${
+              (customer.total_debt || 0) > 0
+                ? isDarkMode
+                  ? 'bg-amber-950/70 border-[#C9A961]/70 text-[#F3D892] hover:bg-amber-900/60'
+                  : 'bg-amber-50 border-amber-400 text-amber-900 hover:bg-amber-100'
+                : 'opacity-40 cursor-not-allowed bg-gray-100 border-gray-200 text-gray-500 dark:bg-slate-900 dark:border-slate-700'
+            }`}
+          >
+            <Bell className="w-3.5 h-3.5 shrink-0" />
+            <span>تذكير</span>
+          </button>
 
           <div className="relative">
             <button
@@ -497,4 +518,4 @@ export const CustomerCard: React.FC<CustomerCardProps> = ({
       </div>
     </article>
   );
-};
+});

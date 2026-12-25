@@ -62,7 +62,6 @@ class SQLiteDatabaseHelper {
   private readonly mutationListeners = new Set<
     (previousState: DatabaseState | undefined, nextState: DatabaseState) => void
   >();
-  private readonly shiftCloseListeners = new Set<() => void>();
 
   constructor() {
     this.state = this.loadState();
@@ -70,8 +69,65 @@ class SQLiteDatabaseHelper {
     this.sharedPreferences = this.loadSharedPreferencesFromLegacyStorage();
   }
 
-  private cloneState(state: DatabaseState): DatabaseState {
-    return JSON.parse(JSON.stringify(state)) as DatabaseState;
+  private shallowEqualIgnoringSyncTimestamp(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+    if (a === b) return true;
+    const keysA = Object.keys(a);
+    const keysB = Object.keys(b);
+    let countA = 0;
+    for (let i = 0; i < keysA.length; i += 1) {
+      const k = keysA[i];
+      if (k === '_sync_updated_at') continue;
+      countA += 1;
+      const va = a[k];
+      const vb = b[k];
+      if (va === vb) continue;
+      if (va !== null && vb !== null && typeof va === 'object' && typeof vb === 'object') {
+        if (JSON.stringify(va) !== JSON.stringify(vb)) return false;
+      } else {
+        return false;
+      }
+    }
+    let countB = 0;
+    for (let i = 0; i < keysB.length; i += 1) {
+      if (keysB[i] !== '_sync_updated_at') countB += 1;
+    }
+    return countA === countB;
+  }
+
+  private cloneRow(row: unknown): unknown {
+    if (!row || typeof row !== 'object') return row;
+    if (Array.isArray(row)) return row.map((item) => this.cloneRow(item));
+    return { ...(row as Record<string, unknown>) };
+  }
+
+  private cloneState(state: DatabaseState, previousState?: DatabaseState, previousSnapshot?: DatabaseState): DatabaseState {
+    const out: Record<string, unknown> = {};
+    const keys = Object.keys(state) as (keyof DatabaseState)[];
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i];
+      const val = state[key];
+      if (!Array.isArray(val)) {
+        out[key] = val;
+        continue;
+      }
+      // Reuse already-cloned immutable snapshot array when the collection reference did not change.
+      if (previousState && previousSnapshot && val === previousState[key] && Array.isArray(previousSnapshot[key])) {
+        out[key] = previousSnapshot[key];
+        continue;
+      }
+      const prevArr = previousSnapshot && Array.isArray(previousSnapshot[key]) ? (previousSnapshot[key] as unknown[]) : undefined;
+      const cloned = new Array(val.length);
+      for (let j = 0; j < val.length; j += 1) {
+        const item = val[j];
+        if (prevArr && j < prevArr.length && item === (previousState?.[key] as unknown[] | undefined)?.[j]) {
+          cloned[j] = prevArr[j];
+        } else {
+          cloned[j] = this.cloneRow(item);
+        }
+      }
+      out[key] = cloned;
+    }
+    return out as unknown as DatabaseState;
   }
 
   public subscribeMutations(
@@ -80,13 +136,6 @@ class SQLiteDatabaseHelper {
     this.mutationListeners.add(listener);
     return () => {
       this.mutationListeners.delete(listener);
-    };
-  }
-
-  public subscribeShiftClosed(listener: () => void): () => void {
-    this.shiftCloseListeners.add(listener);
-    return () => {
-      this.shiftCloseListeners.delete(listener);
     };
   }
 
@@ -208,27 +257,37 @@ class SQLiteDatabaseHelper {
 
   private persist(state: DatabaseState) {
     const previous = this.lastCommittedSnapshot ?? (this.state as DatabaseState | undefined);
+    const previousStateRef = this.state;
     const syncCollections = ['products', 'customers', 'sales', 'sale_items', 'returns', 'expenses', 'customer_payments', 'customer_ledger', 'customer_payment_plans', 'customer_communications', 'customer_merge_records', 'drawer_shifts', 'quick_products'] as const;
     const timestamp = new Date().toISOString();
+    const nowMs = Date.now();
     for (const collection of syncCollections) {
       const nextRows = (state[collection] || []) as Array<Record<string, unknown>>;
       const oldRows = ((previous?.[collection] as unknown[]) || []) as Array<Record<string, unknown>>;
-      const oldById = new Map(oldRows.map((row) => [String(row.sync_id || row.id || ''), row]));
-      for (const row of nextRows) {
+      // Fast path: untouched collection reference needs zero diffing or timestamp updates.
+      if (previous && nextRows === (previousStateRef?.[collection] as unknown)) {
+        continue;
+      }
+      const oldById = new Map<string, Record<string, unknown>>();
+      for (let i = 0; i < oldRows.length; i += 1) {
+        const old = oldRows[i];
+        oldById.set(String(old.sync_id || old.id || ''), old);
+      }
+      for (let i = 0; i < nextRows.length; i += 1) {
+        const row = nextRows[i];
         const key = String(row.sync_id || row.id || '');
         const oldRow = oldById.get(key);
         if (!oldRow) {
           row._sync_updated_at = row._sync_updated_at || timestamp;
           continue;
         }
-        const withoutTimestamp = (value: Record<string, unknown>) => {
-          const copy = { ...value };
-          delete copy._sync_updated_at;
-          return JSON.stringify(copy);
-        };
-        if (withoutTimestamp(row) !== withoutTimestamp(oldRow)) {
+        if (row === oldRow) {
+          row._sync_updated_at = oldRow._sync_updated_at || row._sync_updated_at;
+          continue;
+        }
+        if (!this.shallowEqualIgnoringSyncTimestamp(row, oldRow)) {
           const oldTime = Date.parse(String(oldRow._sync_updated_at || '')) || 0;
-          row._sync_updated_at = new Date(Math.max(Date.now(), oldTime + 1)).toISOString();
+          row._sync_updated_at = new Date(Math.max(nowMs, oldTime + 1)).toISOString();
         } else {
           row._sync_updated_at = oldRow._sync_updated_at || row._sync_updated_at;
         }
@@ -244,15 +303,19 @@ class SQLiteDatabaseHelper {
     } catch {
       // ignore
     }
-    const nextSnapshot = this.cloneState(state);
+    const nextSnapshot = this.mutationListeners.size > 0
+      ? this.cloneState(state, previousStateRef, previous)
+      : state;
     this.lastCommittedSnapshot = nextSnapshot;
-    this.mutationListeners.forEach((listener) => {
-      try {
-        listener(previous, nextSnapshot);
-      } catch {
-        // Never allow listener errors to block database persistence
-      }
-    });
+    if (this.mutationListeners.size > 0) {
+      this.mutationListeners.forEach((listener) => {
+        try {
+          listener(previous, nextSnapshot);
+        } catch {
+          // Never allow listener errors to block database persistence
+        }
+      });
+    }
   }
 
   private tombstone(state: DatabaseState, storeId: number, entity: 'customer' | 'expense' | 'quick_product', syncId?: string) {
@@ -317,27 +380,14 @@ class SQLiteDatabaseHelper {
 
   public saveSharedPreferences(prefs: Partial<SharedPreferences>) {
     const before = this.sharedPreferences;
-    const updated: SharedPreferences = { ...before };
-    const removedKeys: string[] = [];
-    for (const [key, value] of Object.entries(prefs)) {
-      if (value === undefined) {
-        delete (updated as unknown as Record<string, unknown>)[key];
-        removedKeys.push(key);
-      } else {
-        (updated as unknown as Record<string, unknown>)[key] = value;
-      }
-    }
+    const updated = { ...before, ...prefs };
     const preferenceKeys: (keyof SharedPreferences)[] = ['currency_symbol', 'receipt_footer', 'receipt_width_mm', 'low_stock_alerts_enabled'];
     const preferencesChanged = preferenceKeys.some((key) => Object.prototype.hasOwnProperty.call(prefs, key) && before[key] !== updated[key]);
     if (preferencesChanged) updated.store_preferences_updated_at = new Date().toISOString();
     this.sharedPreferences = updated;
     try {
       if (Capacitor.isNativePlatform() && this.nativeStore.isOpen) {
-        const nativePayload: Record<string, unknown> = { ...updated };
-        for (const removedKey of removedKeys) {
-          nativePayload[removedKey] = undefined;
-        }
-        this.nativeStore.savePreferences(nativePayload);
+        this.nativeStore.savePreferences(updated);
       } else {
         localStorage.setItem(PREFS_KEY, JSON.stringify(updated));
       }
@@ -395,7 +445,17 @@ class SQLiteDatabaseHelper {
   public updateUserProfile(userId: number, updates: Partial<User>) {
     const exists = this.state.users.some((u) => u.id === userId);
     if (exists) {
-      const updatedUsers = this.state.users.map((u) => (u.id === userId ? { ...u, ...updates, id: u.id } : u));
+      const updatedUsers = this.state.users.map((u) => {
+        if (u.id !== userId) return u;
+        return {
+          ...u,
+          ...updates,
+          id: u.id,
+          // Never erase an established subscription_start with undefined.
+          subscription_start: updates.subscription_start ?? u.subscription_start,
+          created_at: updates.created_at ?? u.created_at,
+        };
+      });
       this.persist({ ...this.state, users: updatedUsers });
       return;
     }
@@ -2224,13 +2284,6 @@ class SQLiteDatabaseHelper {
       is_immutable: true,
     };
     this.persist({ ...this.state, drawer_close_reports: [snapshot, ...existingReports] });
-    this.shiftCloseListeners.forEach((listener) => {
-      try {
-        listener();
-      } catch {
-        // Never block shift closing if post-close listeners fail
-      }
-    });
     return { ...closedShift, report, snapshot };
   }
 

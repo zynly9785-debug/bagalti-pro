@@ -17,6 +17,8 @@ const {
   grantLocalStoreTemporaryPassword,
   signInMerchant,
   changeMerchantPassword,
+  resolveAuthoritativeSubscriptionStartMs,
+  syncLocalProfileFromCloudStore,
 } = await import('./authService.ts');
 
 test('normalizes Yemeni local phone input to E.164', () => {
@@ -127,4 +129,71 @@ test('owner grants temporary password -> merchant logs in -> changes password se
   const relogin = await signInMerchant('0771234567', 'MerchantSecret99');
   assert.equal(relogin.id, registered.id);
   assert.equal(db.getSharedPreferences().must_change_password, false);
+});
+
+test('uninstall, reinstall, and cloud re-login preserves original subscription_start and lifecycle dates', () => {
+  const originalCreatedAt = '2025-03-10T08:30:00.000Z';
+  const originalSubStart = '2025-03-12T10:00:00.000Z';
+  const renewedAt = '2026-01-15T12:00:00.000Z';
+  const subEnd = '2027-03-12T10:00:00.000Z';
+
+  // Simulate cloud store record from Supabase
+  const cloudStore = {
+    id: 'cloud-store-uuid-42',
+    owner_user_id: 'auth-user-uuid-42',
+    local_store_id: '1',
+    store_name: 'بقالة الأمانة',
+    owner_name: 'خالد محمد صالح علي',
+    phone: '+967770112233',
+    governorate: 'صنعاء',
+    district: 'السبعين',
+    neighborhood: 'حدة',
+    status: 'active' as const,
+    created_at: originalCreatedAt,
+    subscription_start: originalSubStart,
+    subscription_end: subEnd,
+    last_renewed_at: renewedAt,
+    subscription_duration_days: 730,
+    subscription_price: 15000,
+    suspension_reason: null,
+  };
+
+  // Wipe local DB completely (simulates uninstalling the app / switching to a new phone)
+  storage.clear();
+  db.restoreFromRawState({
+    users: [],
+    products: [],
+    customers: [],
+    sales: [],
+    sale_items: [],
+    returns: [],
+    subscription_packages: [],
+    parked_sales: [],
+    expenses: [],
+    customer_payments: [],
+    customer_ledger: [],
+    customer_payment_plans: [],
+    customer_communications: [],
+    customer_merge_records: [],
+    drawer_shifts: [],
+    quick_products: [],
+    share_outbox: [],
+    store_notifications: [],
+    drawer_close_reports: [],
+    sync_tombstones: [],
+  } as any);
+
+  // Re-login after reinstall: local user must receive original Supabase dates, NEVER Date.now()
+  const synced = syncLocalProfileFromCloudStore(cloudStore, 'auth-user-uuid-42', '+967770112233');
+  assert.equal(synced.subscription_start, Date.parse(originalSubStart));
+  assert.equal(synced.subscription_end, Date.parse(subEnd));
+  assert.equal(synced.created_at, originalCreatedAt);
+  assert.equal(synced.last_renewed_at, renewedAt);
+  assert.equal(synced.subscription_duration_days, 730);
+
+  // Legacy cloud store without subscription_start column must fall back to created_at (NOT Date.now())
+  const legacyStore = { ...cloudStore, subscription_start: null };
+  assert.equal(resolveAuthoritativeSubscriptionStartMs(legacyStore), Date.parse(originalCreatedAt));
+  const resyncedLegacy = syncLocalProfileFromCloudStore(legacyStore, 'auth-user-uuid-42', '+967770112233');
+  assert.equal(resyncedLegacy.subscription_start, Date.parse(originalCreatedAt));
 });

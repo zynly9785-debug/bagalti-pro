@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { CapacitorSQLite, SQLiteConnection, type SQLiteDBConnection } from '@capacitor-community/sqlite';
-import { clearApplicationRecords, runInExistingTransaction, writePreferencesInTransaction } from './sqliteTransactionUtils.ts';
+import { clearApplicationRecords, runInExistingTransaction } from './sqliteTransactionUtils.ts';
 
 const DATABASE_NAME = 'bagalati_pro';
 const DATABASE_VERSION = 1;
@@ -129,18 +129,55 @@ export class NativeSqliteStore {
   }
 
   saveStateDelta(previous: unknown, next: unknown): void {
+    if (previous === next) return;
     this.enqueue(async () => {
       const db = this.requireDatabase();
-      const before = new Map(this.toRows(previous).map((row) => [this.rowKey(row), row]));
-      const after = new Map(this.toRows(next).map((row) => [this.rowKey(row), row]));
+      const prevObj = (previous || {}) as Record<string, unknown>;
+      const nextObj = (next || {}) as Record<string, unknown>;
+      const prevEntities = new Set(Object.keys(prevObj));
+      const nextEntities = new Set(Object.keys(nextObj));
+      const allEntities = new Set([...prevEntities, ...nextEntities]);
+
+      let changed = false;
+      const changedBefore = new Map<string, StoredRow>();
+      const changedAfter = new Map<string, StoredRow>();
+
+      const allSalesById = new Map<number, number>();
+      if (Array.isArray(nextObj.sales)) {
+        for (const sale of nextObj.sales as StateRecord[]) allSalesById.set(Number(sale.id), Number(sale.store_id) || 0);
+      }
+      const prevSalesById = new Map<number, number>();
+      if (Array.isArray(prevObj.sales)) {
+        for (const sale of prevObj.sales as StateRecord[]) prevSalesById.set(Number(sale.id), Number(sale.store_id) || 0);
+      }
+
+      const singleSlice = (entity: string, records: unknown, salesLookup: Map<number, number>): StoredRow[] => {
+        if (!Array.isArray(records) || records.length === 0) return [];
+        const sliceObj: Record<string, unknown> = { [entity]: records };
+        if (entity === 'sale_items') {
+          sliceObj.sales = Array.from(salesLookup.entries()).map(([id, store_id]) => ({ id, store_id }));
+        }
+        return this.toRows(sliceObj).filter((row) => row.entity === entity);
+      };
+
+      for (const entity of allEntities) {
+        const pList = prevObj[entity];
+        const nList = nextObj[entity];
+        if (pList === nList) continue;
+        changed = true;
+        for (const row of singleSlice(entity, pList, prevSalesById)) changedBefore.set(this.rowKey(row), row);
+        for (const row of singleSlice(entity, nList, allSalesById)) changedAfter.set(this.rowKey(row), row);
+      }
+      if (!changed) return;
+
       await db.beginTransaction();
       try {
-        for (const [key, row] of after) {
-          const old = before.get(key);
+        for (const [key, row] of changedAfter) {
+          const old = changedBefore.get(key);
           if (!old || old.payload_json !== row.payload_json) await this.upsertRow(db, row);
         }
-        for (const [key, row] of before) {
-          if (!after.has(key)) {
+        for (const [key, row] of changedBefore) {
+          if (!changedAfter.has(key)) {
             await runInExistingTransaction(db, 'DELETE FROM app_records WHERE entity = ? AND store_id = ? AND record_id = ?', [row.entity, row.store_id, row.record_id]);
           }
         }
@@ -157,14 +194,7 @@ export class NativeSqliteStore {
     const result = await this.requireDatabase().query('SELECT key, value_json FROM app_preferences');
     if (!result.values?.length) return null;
     const prefs: Record<string, unknown> = {};
-    for (const row of result.values as { key: string; value_json: string }[]) {
-      if (!row || typeof row.key !== 'string' || typeof row.value_json !== 'string') continue;
-      try {
-        prefs[row.key] = JSON.parse(row.value_json);
-      } catch {
-        // Ignore single malformed preference row rather than losing all settings.
-      }
-    }
+    for (const row of result.values as { key: string; value_json: string }[]) prefs[row.key] = JSON.parse(row.value_json);
     return prefs as T;
   }
 
@@ -173,7 +203,9 @@ export class NativeSqliteStore {
       const db = this.requireDatabase();
       await db.beginTransaction();
       try {
-        await writePreferencesInTransaction(db, prefs as Record<string, unknown>);
+        for (const [key, value] of Object.entries(prefs)) {
+          await runInExistingTransaction(db, 'INSERT INTO app_preferences(key,value_json) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json', [key, JSON.stringify(value)]);
+        }
         await db.commitTransaction();
       } catch (error) {
         await db.rollbackTransaction().catch(() => undefined);

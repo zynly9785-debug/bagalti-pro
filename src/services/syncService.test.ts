@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildRows, mergeRemote } from './syncService.ts';
+import {
+  buildRows,
+  compactRecordData,
+  computeSyncBackoffMs,
+  enqueueOfflineMutations,
+  evaluateStorageQuotaStatus,
+  loadOfflineSyncQueue,
+  mergeRemote,
+  saveOfflineSyncQueue,
+  sortRowsByDependencyOrder,
+} from './syncService.ts';
 import type { DatabaseState } from '../db/sqlite-simulation.ts';
 import { db } from '../db/sqlite-simulation.ts';
 
@@ -92,4 +102,63 @@ test('الحذف المحلي للعميل والمصروف والمنتج ال�
   const tombstones = db.getRawState().sync_tombstones || [];
   assert.deepEqual(tombstones.map((row) => `${row.entity}:${row.sync_id}`).sort(), ['customer:c-local', 'expense:e-local', 'quick_product:q-local']);
   assert.equal(db.getCustomerById(1, 2)?.total_debt, 20);
+});
+
+test('ترتيب الاعتمادية يرفع product و customer و sale قبل sale_item و return', () => {
+  const unsorted = [
+    { store_id: 's', entity: 'return', record_id: 'r1', record_data: { _sync_updated_at: oldTime }, device_id: 'd' },
+    { store_id: 's', entity: 'sale_item', record_id: 'si1', record_data: { _sync_updated_at: oldTime }, device_id: 'd' },
+    { store_id: 's', entity: 'sale', record_id: 'sa1', record_data: { _sync_updated_at: oldTime }, device_id: 'd' },
+    { store_id: 's', entity: 'customer', record_id: 'c1', record_data: { _sync_updated_at: oldTime }, device_id: 'd' },
+    { store_id: 's', entity: 'product', record_id: 'p1', record_data: { _sync_updated_at: oldTime }, device_id: 'd' },
+  ] as any;
+  const sorted = sortRowsByDependencyOrder(unsorted);
+  assert.deepEqual(sorted.map((r) => r.entity), ['product', 'customer', 'sale', 'sale_item', 'return']);
+});
+
+test('ضغط الحقول يزيل الفارغ/null غير المطلوب ويحافظ على الأصفار والروابط', () => {
+  const compacted = compactRecordData({
+    name: 'سكر',
+    quantity: 0,
+    notes: '',
+    address: '',
+    sku: undefined,
+    extra: null,
+    _customer_sync_id: null,
+  });
+  assert.equal(compacted.name, 'سكر');
+  assert.equal(compacted.quantity, 0);
+  assert.equal('notes' in compacted, false);
+  assert.equal('sku' in compacted, false);
+  assert.equal('extra' in compacted, false);
+  assert.equal('_customer_sync_id' in compacted, true);
+});
+
+test('exponential backoff يزيد تدريجياً مع سقف 5 دقائق و jitter محدود', () => {
+  assert.equal(computeSyncBackoffMs(0, () => 0), 5_000);
+  assert.equal(computeSyncBackoffMs(1, () => 0), 10_000);
+  assert.equal(computeSyncBackoffMs(3, () => 0), 40_000);
+  assert.ok(computeSyncBackoffMs(20, () => 1) <= 300_000);
+});
+
+test('طابور الأوفلاين يمنع تكرار نفس السجل باستخدام idempotencyKey', () => {
+  saveOfflineSyncQueue([]);
+  enqueueOfflineMutations([
+    { store_id: 's', entity: 'sale', record_id: 'sale-1', record_data: { _sync_updated_at: oldTime }, device_id: 'd' },
+    { store_id: 's', entity: 'sale', record_id: 'sale-1', record_data: { _sync_updated_at: deleteTime }, device_id: 'd' },
+  ] as any);
+  const queue = loadOfflineSyncQueue();
+  assert.equal(queue.length, 1);
+  assert.equal(queue[0].idempotencyKey, 'sale:sale-1');
+  assert.equal(queue[0].updatedAt, deleteTime);
+  saveOfflineSyncQueue([]);
+});
+
+test('مراقبة سعة 1GB تعطي تحذيرات واضحة عند 70% و 85% و 95% بدون حذف بيانات', () => {
+  const gb = 1024 * 1024 * 1024;
+  assert.equal(evaluateStorageQuotaStatus(gb * 0.2, gb).level, 'ok');
+  assert.equal(evaluateStorageQuotaStatus(gb * 0.72, gb).level, 'warning');
+  assert.equal(evaluateStorageQuotaStatus(gb * 0.88, gb).level, 'high');
+  assert.equal(evaluateStorageQuotaStatus(gb * 0.96, gb).level, 'critical');
+  assert.ok(evaluateStorageQuotaStatus(gb * 0.96, gb).warningAr?.includes('95%'));
 });

@@ -88,7 +88,7 @@ export const AndroidCodeInspector: React.FC = () => {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'BaqalatyPro_Android_Reference.zip';
+      a.download = 'GroceryPOS_Android_Native_Project.zip';
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {

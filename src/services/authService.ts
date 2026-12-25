@@ -18,12 +18,26 @@ export type StoreProfile = {
   neighborhood: string;
   status: 'active' | 'suspended';
   subscription_end: string;
+  subscription_start?: string | null;
+  last_renewed_at?: string | null;
+  subscription_duration_days?: number | null;
   subscription_price: number;
   suspension_reason: string | null;
   created_at?: string;
 };
 
-const STORE_FIELDS = 'id,owner_user_id,local_store_id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_price,suspension_reason,created_at';
+const STORE_FIELDS_EXTENDED = 'id,owner_user_id,local_store_id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_start,last_renewed_at,subscription_duration_days,subscription_price,suspension_reason,created_at';
+const STORE_FIELDS_LEGACY = 'id,owner_user_id,local_store_id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_price,suspension_reason,created_at';
+
+export function resolveAuthoritativeSubscriptionStartMs(store: Pick<StoreProfile, 'subscription_start' | 'created_at'>): number | undefined {
+  const candidates = [store.subscription_start, store.created_at];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return undefined;
+}
 
 function tryNormalizePhone(phoneInput?: string | null): string {
   if (!phoneInput) return '';
@@ -140,7 +154,15 @@ function requireSupabase() {
   return supabase;
 }
 
-function localProfile(store: StoreProfile, authUser: SupabaseUser, phone: string, offlinePasswordHash?: string): User {
+export function syncLocalProfileFromCloudStore(
+  store: StoreProfile,
+  authUserId: string,
+  phone: string,
+  options?: { offlinePasswordHash?: string; mustChangePassword?: boolean },
+): User {
+  const existing = db.findUserByPhone(phone);
+  const authoritativeStartMs = resolveAuthoritativeSubscriptionStartMs(store);
+  const authoritativeCreatedAt = store.created_at || existing?.created_at;
   const profile = {
     store_name: store.store_name,
     owner_name: store.owner_name,
@@ -150,33 +172,50 @@ function localProfile(store: StoreProfile, authUser: SupabaseUser, phone: string
     district: store.district || '',
     neighborhood: store.neighborhood || '',
     pin_code: '',
+    subscription_start: authoritativeStartMs ?? existing?.subscription_start,
     subscription_end: new Date(store.subscription_end).getTime(),
+    last_renewed_at: store.last_renewed_at ?? existing?.last_renewed_at ?? null,
+    subscription_duration_days: store.subscription_duration_days ?? existing?.subscription_duration_days ?? null,
     role: 'merchant' as const,
     status: store.status,
     suspension_reason: store.suspension_reason,
     subscription_price: Number(store.subscription_price) || 0,
-    created_at: store.created_at,
+    created_at: authoritativeCreatedAt,
   };
 
-  const existing = db.findUserByPhone(phone);
   let localUser: User;
   if (existing) {
     db.updateUserProfile(existing.id, profile);
-    localUser = { ...existing, ...profile };
+    localUser = db.findUserById(existing.id) || { ...existing, ...profile };
   } else {
-    localUser = db.registerUser({ ...profile }, { skipNamePartsCheck: true, created_at: store.created_at });
-    db.updateUserProfile(localUser.id, { subscription_end: profile.subscription_end, status: profile.status, suspension_reason: profile.suspension_reason, created_at: store.created_at });
+    localUser = db.registerUser(
+      { ...profile },
+      {
+        skipNamePartsCheck: true,
+        subscription_start: authoritativeStartMs,
+        created_at: authoritativeCreatedAt,
+      },
+    );
+    db.updateUserProfile(localUser.id, {
+      subscription_start: profile.subscription_start,
+      subscription_end: profile.subscription_end,
+      last_renewed_at: profile.last_renewed_at,
+      subscription_duration_days: profile.subscription_duration_days,
+      status: profile.status,
+      suspension_reason: profile.suspension_reason,
+      created_at: authoritativeCreatedAt,
+    });
     localUser = db.findUserById(localUser.id) || localUser;
   }
   const prefs = db.getSharedPreferences();
   const normalized = tryNormalizePhone(phone);
-  const hashToStore = offlinePasswordHash || getStoredOfflinePasswordHash(phone) || prefs.offline_password_hash;
-  const mustChange = Boolean(authUser.user_metadata?.must_change_password ?? prefs.must_change_password_phones?.[normalized]);
+  const hashToStore = options?.offlinePasswordHash || getStoredOfflinePasswordHash(phone) || prefs.offline_password_hash;
+  const mustChange = Boolean(options?.mustChangePassword ?? prefs.must_change_password_phones?.[normalized]);
 
   db.saveSharedPreferences({
     user_id: localUser.id,
     store_id: localUser.id,
-    cloud_user_id: authUser.id,
+    cloud_user_id: authUserId,
     cloud_store_id: store.id,
     status: store.status,
     is_suspended_flag: store.status === 'suspended',
@@ -197,11 +236,32 @@ function localProfile(store: StoreProfile, authUser: SupabaseUser, phone: string
   return localUser;
 }
 
+function localProfile(store: StoreProfile, authUser: SupabaseUser, phone: string, offlinePasswordHash?: string): User {
+  return syncLocalProfileFromCloudStore(store, authUser.id, phone, {
+    offlinePasswordHash,
+    mustChangePassword:
+      authUser.user_metadata?.must_change_password !== undefined
+        ? Boolean(authUser.user_metadata.must_change_password)
+        : undefined,
+  });
+}
+
+function isMissingColumnSelectError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const rec = err as Record<string, unknown>;
+  const code = String(rec.code || '');
+  const msg = String(rec.message || '').toLowerCase();
+  return code === '42703' || code === 'PGRST204' || (msg.includes('column') && msg.includes('does not exist'));
+}
+
 async function findOrCreateStore(authUser: SupabaseUser, phone: string): Promise<StoreProfile> {
   const client = requireSupabase();
-  const { data: found, error: findError } = await client.from('stores').select(STORE_FIELDS).eq('owner_user_id', authUser.id).maybeSingle();
-  if (findError) throw findError;
-  if (found) return found as StoreProfile;
+  let findRes = await client.from('stores').select(STORE_FIELDS_EXTENDED).eq('owner_user_id', authUser.id).maybeSingle();
+  if (findRes.error && isMissingColumnSelectError(findRes.error)) {
+    findRes = await client.from('stores').select(STORE_FIELDS_LEGACY).eq('owner_user_id', authUser.id).maybeSingle();
+  }
+  if (findRes.error) throw findRes.error;
+  if (findRes.data) return findRes.data as StoreProfile;
 
   const metadata = authUser.user_metadata || {};
   const local = db.findUserByPhone(phone);
@@ -218,9 +278,12 @@ async function findOrCreateStore(authUser: SupabaseUser, phone: string): Promise
     p_neighborhood: String(metadata.neighborhood || local?.neighborhood || ''),
   });
   if (createError) throw createError;
-  const { data: created, error: reloadError } = await client.from('stores').select(STORE_FIELDS).eq('id', newStoreId).single();
-  if (reloadError) throw reloadError;
-  return created as StoreProfile;
+  let reloadRes = await client.from('stores').select(STORE_FIELDS_EXTENDED).eq('id', newStoreId).single();
+  if (reloadRes.error && isMissingColumnSelectError(reloadRes.error)) {
+    reloadRes = await client.from('stores').select(STORE_FIELDS_LEGACY).eq('id', newStoreId).single();
+  }
+  if (reloadRes.error) throw reloadRes.error;
+  return reloadRes.data as StoreProfile;
 }
 
 export async function grantLocalStoreTemporaryPassword(phoneInput: string, tempPassword: string): Promise<void> {

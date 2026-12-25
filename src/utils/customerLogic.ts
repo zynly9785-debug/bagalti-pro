@@ -510,3 +510,35 @@ export const formatStatementShareText = (params: {
   lines.push(`*إجمالي الرصيد المتبقي:* ${formatCurrency(customer.total_debt)}`);
   return lines.join('\n');
 };
+
+export const formatPaymentReminderShareText = (params: {
+  storeName: string;
+  customer: Customer;
+  dueDate?: string;
+}): string => {
+  const { storeName, customer } = params;
+  const due = params.dueDate || customer.next_due_at;
+  const formattedDue = due ? due.slice(0, 10) : '';
+  const totalDebtText = formatCurrency(customer.total_debt);
+  const lines = [
+    `السلام عليكم ورحمة الله وبركاته`,
+    `أخونا الكريم / ${customer.name}، تحية طيبة وبعد 🌹`,
+    '',
+    `نقدّر كثيراً تعاملكم الطيب وثقتكم الدائمة بـ *${storeName}*، ونسأل الله أن يبارك في رزقكم ويسعد أيامكم.`,
+    '',
+    `نود تذكيركم بكل ودّ واحترام بأن إجمالي المديونية المستحقة في حسابكم هو:`,
+    `💰 *${totalDebtText}*`,
+  ];
+  if (formattedDue) {
+    lines.push(`📅 موعد السداد المسجل: ${formattedDue}`);
+  }
+  lines.push(
+    '',
+    `نرجو منكم التكرم بالمبادرة إلى السداد حسب استطاعتكم في أقرب وقت مناسب، فالتزامكم الكريم يساعدنا على الاستمرار في خدمتكم وتوفير جميع احتياجاتكم بأفضل صورة.`,
+    `وإذا كنتم قد قمتم بالسداد مسبقاً، فنرجو تجاهل هذه الرسالة ولكم منّا جزيل الشكر والتقدير.`,
+    '',
+    `مع خالص الود والتقدير،`,
+    `*${storeName}*`,
+  );
+  return lines.join('\n');
+};

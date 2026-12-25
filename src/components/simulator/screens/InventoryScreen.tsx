@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { ArrowRight, Plus, Edit, Trash2, Search, Package, AlertTriangle, Calendar, Layers } from 'lucide-react';
 import { db } from '../../../db/sqlite-simulation.ts';
 import { Product } from '../../../types/index.ts';
@@ -29,6 +29,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [deleteCandidate, setDeleteCandidate] = useState<Product | null>(null);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(60);
   const lowStockAlertsEnabled = db.getSharedPreferences().low_stock_alerts_enabled !== false;
 
   // Edit form state
@@ -47,14 +48,20 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
     setProducts(list);
   };
 
-  const filteredProducts = products.filter((p) => {
-    const matchesSearch =
-      p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.barcode.includes(searchQuery);
-    const matchesCategory =
-      selectedCategory === 'الكل' || p.category === selectedCategory;
-    return matchesSearch && matchesCategory;
-  });
+  useEffect(() => {
+    setVisibleCount(60);
+  }, [searchQuery, selectedCategory, storeId]);
+
+  const filteredProducts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return products.filter((p) => {
+      const matchesSearch = !q || p.name.toLowerCase().includes(q) || p.barcode.includes(searchQuery.trim());
+      const matchesCategory = selectedCategory === 'الكل' || p.category === selectedCategory;
+      return matchesSearch && matchesCategory;
+    });
+  }, [products, searchQuery, selectedCategory]);
+
+  const visibleProducts = useMemo(() => filteredProducts.slice(0, visibleCount), [filteredProducts, visibleCount]);
 
   const openEditDialog = (p: Product) => {
     if (isRestricted) return;
@@ -159,7 +166,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
             <p className="text-xs font-semibold">لا توجد منتجات مطابقة للبحث</p>
           </div>
         ) : (
-          filteredProducts.map((p) => {
+          visibleProducts.map((p) => {
             const isLowStock = lowStockAlertsEnabled && p.quantity <= p.min_stock;
             const expiryStatus = checkItemExpiryStatus(p.expiry_date, 60);
 
@@ -259,6 +266,15 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
               </div>
             );
           })
+        )}
+        {filteredProducts.length > visibleCount && (
+          <button
+            type="button"
+            onClick={() => setVisibleCount((prev) => prev + 60)}
+            className="w-full rounded-xl border border-[#C9A961]/60 bg-white/80 dark:bg-[#121B17] py-2.5 text-xs font-bold text-[#0B3D2E] dark:text-[#F3D892]"
+          >
+            عرض المزيد ({filteredProducts.length - visibleCount} صنف متبقٍ)
+          </button>
         )}
       </div>
 

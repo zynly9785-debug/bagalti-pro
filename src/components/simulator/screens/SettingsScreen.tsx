@@ -52,8 +52,12 @@ import {
   signOutMerchantSession,
   updateCloudStoreProfile,
 } from '../../../services/authService.ts';
-import { createCloudSnapshot, restoreCloudSnapshot } from '../../../services/syncService.ts';
-import { normalizeBackupRetainCount } from '../../../utils/backupPolicy.ts';
+import {
+  createCloudSnapshot,
+  fetchCloudStorageUsage,
+  restoreCloudSnapshot,
+  type StoreStorageUsageReport,
+} from '../../../services/syncService.ts';
 import {
   NOTIFICATION_RELAY_PREFIX,
   isNotificationRelayPackage,
@@ -75,6 +79,9 @@ import {
 import {
   dailyLocalSync,
   downloadDailySyncFileOffline,
+  mergeSanitizedRestoreState,
+  validateBackupPayload,
+  type DailyBackupFileSummary,
   type DailySyncStatusSnapshot,
 } from '../../../services/dailyLocalSyncService.ts';
 
@@ -159,6 +166,10 @@ export const SettingsScreen: React.FC<Props> = ({
   const [notifError, setNotifError] = useState('');
   const [packages, setPackages] = useState<SubscriptionPackage[]>([]);
   const [dailySyncStatus, setDailySyncStatus] = useState<DailySyncStatusSnapshot | null>(null);
+  const [dailyFiles, setDailyFiles] = useState<DailyBackupFileSummary[]>([]);
+  const [confirmRestoreDate, setConfirmRestoreDate] = useState<string | null>(null);
+  const [restoreBusy, setRestoreBusy] = useState(false);
+  const [storageUsage, setStorageUsage] = useState<StoreStorageUsageReport | null>(null);
 
   const restriction = db.getStoreRestriction(storeId);
   const isRestricted = restriction.restricted;
@@ -169,6 +180,12 @@ export const SettingsScreen: React.FC<Props> = ({
   };
 
   useEffect(() => dailyLocalSync.subscribeStatus(setDailySyncStatus), []);
+
+  useEffect(() => {
+    if (section !== 'backup') return;
+    void dailyLocalSync.listDailyFiles().then(setDailyFiles).catch(() => undefined);
+    void fetchCloudStorageUsage().then(setStorageUsage).catch(() => undefined);
+  }, [section, dailySyncStatus?.operationCountToday]);
 
   useEffect(() => {
     if (initialSection) setSection(initialSection);
@@ -203,7 +220,7 @@ export const SettingsScreen: React.FC<Props> = ({
     setPrinterAddress(p.thermal_printer_address || '');
     setBarcodeSource(p.barcode_source || 'camera');
     setCloudFrequency(p.cloud_backup_frequency || 'manual');
-    setRetainCount(String(normalizeBackupRetainCount(p.backup_retain_count)));
+    setRetainCount(String(p.backup_retain_count || 7));
     setTaxNumber(p.tax_registration_number || '');
     setVatEnabled(!!p.vat_enabled);
     setVatPercent(String(p.vat_percent || 15));
@@ -413,35 +430,66 @@ export const SettingsScreen: React.FC<Props> = ({
     notify('تم تغيير رمز PIN');
   };
 
-  const restore = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const restore = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (isRestricted) {
       notify('الحساب مقيد — مسموح إنشاء النسخ الاحتياطية فقط');
       e.target.value = '';
       return;
     }
     const file = e.target.files?.[0];
-    e.target.value = '';
     if (!file) return;
-    try {
-      if (file.name.toLowerCase().endsWith('.json')) {
-        const text = await file.text();
-        const parsed = JSON.parse(text);
-        const rawState = parsed?.data || parsed?.latestSnapshot?.state || parsed;
-        if (!rawState || typeof rawState !== 'object') throw new Error('Invalid JSON backup');
-        db.restoreFromRawState(rawState);
-      } else {
-        const zip = await JSZip.loadAsync(file);
-        const entry = zip.file('grocery_pos_database.json');
-        if (!entry) throw new Error('الملف لا يحتوي قاعدة بيانات صالحة');
-        const parsed = JSON.parse(await entry.async('text'));
-        const rawState = parsed?.data || parsed?.latestSnapshot?.state || parsed;
-        if (!rawState || typeof rawState !== 'object') throw new Error('Invalid ZIP backup');
-        db.restoreFromRawState(rawState);
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        let parsed: unknown;
+        if (file.name.endsWith('.json')) {
+          parsed = JSON.parse(String(reader.result));
+        } else {
+          const zip = await JSZip.loadAsync(file);
+          const entry = zip.file('grocery_pos_database.json');
+          if (!entry) throw new Error('الملف لا يحتوي قاعدة بيانات صالحة');
+          parsed = JSON.parse(await entry.async('text'));
+        }
+        const validation = validateBackupPayload(parsed);
+        if (!validation.valid || !validation.state) {
+          throw new Error(validation.error || 'ملف النسخة الاحتياطية غير صالح');
+        }
+        const currentSnapshot = JSON.parse(JSON.stringify(db.getRawState()));
+        await dailyLocalSync.savePreRestoreSafetySnapshot(currentSnapshot);
+        const merged = mergeSanitizedRestoreState(currentSnapshot, validation.state);
+        try {
+          db.restoreFromRawState(merged);
+        } catch (applyErr) {
+          db.restoreFromRawState(currentSnapshot);
+          throw applyErr;
+        }
+        load();
+        notify('تمت استعادة قاعدة البيانات بأمان (مع حفظ نسخة أمان قبل الاستعادة)');
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'تعذرت قراءة ملف النسخة الاحتياطية');
+      } finally {
+        e.target.value = '';
       }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleRestoreDailyFile = async (dateKey: string) => {
+    if (isRestricted || restoreBusy) return;
+    setRestoreBusy(true);
+    try {
+      const result = await dailyLocalSync.restoreFromDailyFile(
+        dateKey,
+        db.getRawState(),
+        (nextState) => db.restoreFromRawState(nextState),
+      );
+      setConfirmRestoreDate(null);
       load();
-      notify('تمت استعادة قاعدة البيانات بنجاح');
-    } catch {
-      notify('تعذرت قراءة ملف النسخة الاحتياطية');
+      notify(`تمت استعادة نسخة ${result.restoredDate}.json (${result.counts.products} صنف · ${result.counts.sales} فاتورة) بأمان`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذرت استعادة الملف اليومي');
+    } finally {
+      setRestoreBusy(false);
     }
   };
 
@@ -860,7 +908,7 @@ export const SettingsScreen: React.FC<Props> = ({
 
                 <button
                   type="button"
-                  disabled={bluetoothSettingsBusy || isRestricted}
+                  disabled={bluetoothSettingsBusy}
                   onClick={() => void showBluetoothSettings()}
                   className="w-full rounded-xl border py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-2 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-40 transition"
                 >
@@ -870,7 +918,7 @@ export const SettingsScreen: React.FC<Props> = ({
 
                 <button
                   type="button"
-                  disabled={printerBusy || isRestricted}
+                  disabled={printerBusy}
                   onClick={() => void pairPrinter()}
                   className="w-full rounded-xl bg-emerald-700 hover:bg-emerald-800 py-2.5 px-3 text-xs font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50 transition"
                 >
@@ -1023,7 +1071,97 @@ export const SettingsScreen: React.FC<Props> = ({
                     </button>
                   </div>
                 )}
+                {dailyFiles.length > 0 && (
+                  <div className="pt-2 border-t border-emerald-500/20 space-y-1.5">
+                    <p className="text-[11px] font-bold">النسخ اليومية المحفوظة ({dailyFiles.length})</p>
+                    <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                      {dailyFiles.map((file) => (
+                        <div
+                          key={file.fileName}
+                          className="rounded-xl bg-white/80 dark:bg-slate-900/60 border border-emerald-500/20 p-2 text-[11px] space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <strong dir="ltr" className="font-mono text-[11px]">{file.fileName}</strong>
+                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${file.status === 'closed' ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-800'}`}>
+                              {file.status === 'closed' ? 'مغلق' : 'مفتوح'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] opacity-80">
+                            <span>{(file.sizeBytes / 1024).toFixed(1)} KB · {file.operationCount} عملية</span>
+                            <span>{new Date(file.lastSyncedAt).toLocaleTimeString('ar-YE')}</span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 pt-0.5">
+                            <span className="text-[10px] opacity-75">
+                              {file.productsCount} صنف · {file.customersCount} عميل · {file.salesCount} فاتورة
+                            </span>
+                            {confirmRestoreDate === file.date ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={restoreBusy || isRestricted}
+                                  onClick={() => void handleRestoreDailyFile(file.date)}
+                                  className="rounded-lg bg-emerald-700 px-2 py-1 text-[10px] font-bold text-white disabled:opacity-40"
+                                >
+                                  {restoreBusy ? 'جارٍ...' : 'تأكيد'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRestoreDate(null)}
+                                  className="rounded-lg border px-2 py-1 text-[10px] font-bold"
+                                >
+                                  إلغاء
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isRestricted}
+                                onClick={() => setConfirmRestoreDate(file.date)}
+                                className="rounded-lg border border-emerald-600/40 px-2 py-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 disabled:opacity-40"
+                              >
+                                استعادة
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
+
+              {storageUsage && (
+                <div className={`rounded-xl border p-3 space-y-1.5 text-[11px] ${
+                  storageUsage.level === 'critical'
+                    ? 'border-red-400 bg-red-50 text-red-900 dark:bg-red-950/30 dark:text-red-200'
+                    : storageUsage.level === 'high' || storageUsage.level === 'warning'
+                      ? 'border-amber-400 bg-amber-50 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200'
+                      : 'border-emerald-300/60 bg-emerald-50/40 dark:bg-emerald-950/20'
+                }`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold">استهلاك التخزين (مرجع 1GB)</span>
+                    <strong dir="ltr" className="font-mono">
+                      {(storageUsage.totalBytes / 1024).toFixed(1)} KB ({storageUsage.usagePercent}%)
+                    </strong>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        storageUsage.level === 'critical'
+                          ? 'bg-red-600'
+                          : storageUsage.level === 'high' || storageUsage.level === 'warning'
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-600'
+                      }`}
+                      style={{ width: `${Math.max(2, Math.min(100, storageUsage.usagePercent))}%` }}
+                    />
+                  </div>
+                  <p className="text-[10px] opacity-80">
+                    {storageUsage.source === 'supabase_rpc' ? 'قياس سحابي مباشر من Supabase' : 'تقدير محلي لبيانات المتجر'} · {storageUsage.syncRows} سجل
+                  </p>
+                  {storageUsage.warningAr && <p className="text-[10px] font-bold">{storageUsage.warningAr}</p>}
+                </div>
+              )}
 
               <h2 className="text-sm font-bold pt-1">النسخ الاحتياطي وقاعدة البيانات</h2>
               <div className="grid gap-2 sm:grid-cols-3">
@@ -1104,62 +1242,50 @@ export const SettingsScreen: React.FC<Props> = ({
                 <span>جرد المخزون الشامل</span>
               </button>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className={label}>
-                  سياسة النسخ السحابي التلقائي (Supabase)
-                  <select
-                    disabled={isRestricted}
-                    value={cloudFrequency}
-                    onChange={(e) => {
-                      const v = e.target.value as typeof cloudFrequency;
-                      setCloudFrequency(v);
-                      db.saveSharedPreferences({ cloud_backup_frequency: v });
-                    }}
-                    className={input}
-                  >
-                    <option value="manual">متوقف (يدوي فقط)</option>
-                    <option value="daily">يومياً تلقائياً</option>
-                    <option value="weekly">أسبوعياً</option>
-                    <option value="shift_close">بعد كل إغلاق وردية</option>
-                  </select>
-                  <span className="mt-1 block text-[10px] font-normal text-gray-500">
-                    مستقلة عن النسخ المحلية ولا تتأثر بعدد الاحتفاظ المحلي.
-                  </span>
-                </label>
+              <label className={label}>
+                تكرار النسخ السحابي التلقائي
+                <select
+                  disabled={isRestricted}
+                  value={cloudFrequency}
+                  onChange={(e) => {
+                    const v = e.target.value as typeof cloudFrequency;
+                    setCloudFrequency(v);
+                    db.saveSharedPreferences({ cloud_backup_frequency: v });
+                  }}
+                  className={input}
+                >
+                  <option value="manual">متوقف (يدوي فقط)</option>
+                  <option value="daily">يومياً تلقائياً</option>
+                  <option value="weekly">أسبوعياً</option>
+                  <option value="shift_close">بعد كل إغلاق وردية</option>
+                </select>
+              </label>
 
-                <label className={label}>
-                  عدد النسخ المحلية للاحتفاظ بها (ZIP)
-                  <input
-                    disabled={isRestricted}
-                    type="number"
-                    min="1"
-                    step="1"
-                    value={retainCount}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      setRetainCount(raw);
-                      const trimmed = raw.trim();
-                      if (!trimmed) return;
-                      const parsed = Number(trimmed);
-                      if (Number.isFinite(parsed) && parsed >= 1) {
-                        db.saveSharedPreferences({ backup_retain_count: Math.floor(parsed) });
-                      }
-                    }}
-                    onBlur={() => {
-                      const resolved = normalizeBackupRetainCount(
-                        retainCount,
-                        normalizeBackupRetainCount(db.getSharedPreferences().backup_retain_count),
-                      );
-                      setRetainCount(String(resolved));
-                      db.saveSharedPreferences({ backup_retain_count: resolved });
-                    }}
-                    className={input}
-                  />
-                  <span className="mt-1 block text-[10px] font-normal text-gray-500">
-                    تُحذف النسخ اليدوية الأقدم فقط بعد تأكيد نجاح النسخة الجديدة واكتمال المزامنة السحابية.
-                  </span>
-                </label>
-              </div>
+              <label className={label}>
+                عدد النسخ المحلية للاحتفاظ بها
+                <input
+                  disabled={isRestricted}
+                  type="number"
+                  min="1"
+                  max="3650"
+                  value={retainCount}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setRetainCount(raw);
+                    const parsed = Number.parseInt(raw, 10);
+                    if (raw.trim() !== '' && Number.isFinite(parsed) && parsed >= 1) {
+                      db.saveSharedPreferences({ backup_retain_count: Math.min(3650, parsed) });
+                    }
+                  }}
+                  onBlur={() => {
+                    const parsed = Number.parseInt(retainCount, 10);
+                    const safe = Number.isFinite(parsed) && parsed >= 1 ? Math.min(3650, parsed) : (db.getSharedPreferences().backup_retain_count || 7);
+                    setRetainCount(String(safe));
+                    db.saveSharedPreferences({ backup_retain_count: safe });
+                  }}
+                  className={input}
+                />
+              </label>
 
               <button
                 type="button"

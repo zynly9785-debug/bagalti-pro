@@ -7,10 +7,12 @@ import {
   filterAndSortCustomers,
   formatCreditInvoiceShareText,
   formatPaymentReceiptShareText,
+  formatPaymentReminderShareText,
   getCustomerAccountStatus,
   hasReachedOrExceededCreditLimit,
   normalizePhoneForWhatsApp,
 } from './customerLogic.ts';
+import { formatCurrency } from './pureLogic.ts';
 import type { Customer, CustomerPayment, Sale, SaleItem } from '../types/index.ts';
 
 const mkCustomer = (overrides: Partial<Customer> = {}): Customer => ({
@@ -138,4 +140,14 @@ test('normalizePhoneForWhatsApp & share formatters target customer phone directl
   });
   assert.match(receiptText, /دفعة أولى/);
   assert.match(receiptText, /سند قبض/);
+
+  const reminderText = formatPaymentReminderShareText({
+    storeName: 'بقالة النور',
+    customer: mkCustomer({ name: 'أحمد صالح', total_debt: 3500, next_due_at: '2026-12-25' }),
+  });
+  assert.match(reminderText, /أحمد صالح/);
+  assert.match(reminderText, /بقالة النور/);
+  assert.equal(reminderText.includes(formatCurrency(3500)), true);
+  assert.match(reminderText, /2026-12-25/);
+  assert.match(reminderText, /السلام عليكم/);
 });

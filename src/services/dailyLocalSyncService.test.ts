@@ -5,7 +5,9 @@ import {
   DAILY_SYNC_FOLDER,
   createDailyLocalSyncManager,
   getLocalDateKey,
+  mergeSanitizedRestoreState,
   msUntilNextMidnight,
+  validateBackupPayload,
   type DailyStorageAdapter,
 } from './dailyLocalSyncService.ts';
 
@@ -322,4 +324,66 @@ test('never leaks password or pin_code into synced daily files & computes accura
   assert.equal(rawJson.includes('SUPER_SECRET_PASSWORD_99'), false);
   assert.equal(rawJson.includes('9876'), false);
   assert.equal(rawJson.includes('بقالة الأمل'), true);
+});
+
+test('lists daily files, validates schema, creates pre-restore safety backup, protects credentials, and rolls back atomically on failure', async () => {
+  const storage = new InMemoryDailyStorageAdapter();
+  const clock = new Date(2026, 11, 18, 12, 0, 0);
+  const initialState = makeBaseState({
+    users: [{
+      id: 1, store_name: 'متجر الأصل', owner_name: 'علي أحمد', phone: '770123456',
+      password: 'OLD_PASSWORD', governorate: '', district: '', neighborhood: '',
+      pin_code: '4321', subscription_start: 1700000000000, subscription_end: 1900000000000,
+      role: 'merchant', status: 'active',
+    }],
+    products: [{ id: 1, store_id: 1, name: 'أرز 5 كيلو', barcode: '111', unit_type: 'قطعة', cost_price: 1000, sale_price: 1200, quantity: 10, min_stock: 2, is_active: 1 }],
+  });
+
+  const manager = createDailyLocalSyncManager({ storage, now: () => clock, getState: () => initialState });
+  await manager.initialize(initialState);
+
+  const files = await manager.listDailyFiles();
+  assert.equal(files.length, 1);
+  assert.equal(files[0].fileName, '2026-12-18.json');
+  assert.equal(files[0].productsCount, 1);
+  assert.ok(files[0].sizeBytes > 0);
+
+  // Reject corrupt backup payload
+  assert.equal(validateBackupPayload({ broken: true }).valid, false);
+  assert.equal(validateBackupPayload(null).valid, false);
+
+  // Credential protection: imported plaintext password/pin MUST NOT overwrite local auth fields
+  const forged = makeBaseState({
+    users: [{
+      id: 1, store_name: 'متجر الأصل', owner_name: 'علي أحمد', phone: '770123456',
+      password: 'FORGED_PASSWORD', governorate: '', district: '', neighborhood: '',
+      pin_code: '9999', subscription_start: 9999999999999, subscription_end: 1900000000000,
+      role: 'merchant', status: 'active',
+    }],
+  });
+  const merged = mergeSanitizedRestoreState(initialState, forged);
+  assert.equal(merged.users[0].password, '');
+  assert.equal(merged.users[0].pin_code, '4321');
+  assert.equal(merged.users[0].subscription_start, 1700000000000);
+
+  // Atomic rollback if applyState fails mid-restore
+  let appliedState = initialState;
+  let calls = 0;
+  await assert.rejects(() =>
+    manager.restoreFromDailyFile('2026-12-18', initialState, (next) => {
+      calls += 1;
+      if (calls === 1) throw new Error('simulated disk error');
+      appliedState = next;
+    }),
+  /simulated disk error/);
+  assert.ok(storage.files.has('__pre_restore_safety__.json'));
+  assert.equal(appliedState.products.length, 1);
+
+  // Successful restore succeeds and returns counts
+  const result = await manager.restoreFromDailyFile('2026-12-18', makeBaseState(), (next) => {
+    appliedState = next;
+  });
+  assert.equal(result.restoredDate, '2026-12-18');
+  assert.equal(result.counts.products, 1);
+  assert.equal(appliedState.products[0].name, 'أرز 5 كيلو');
 });

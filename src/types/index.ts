@@ -15,6 +15,8 @@ export interface User {
   pin_code: string;
   subscription_start?: number;
   subscription_end: number;
+  last_renewed_at?: string | null;
+  subscription_duration_days?: number | null;
   created_at?: string;
   role: 'owner' | 'merchant' | 'cashier';
   status: 'active' | 'suspended';
@@ -325,6 +327,8 @@ export interface SharedPreferences {
   sync_device_id?: string;
   store_preferences_sync_id?: string;
   store_preferences_updated_at?: string;
+  last_cloud_sync_at?: string;
+  last_cloud_backup_at?: string;
   status: 'active' | 'suspended';
   is_suspended_flag?: boolean;
   biometric_enabled?: boolean;
@@ -364,8 +368,6 @@ export interface SharedPreferences {
   sync_auto_enabled?: boolean;
   sync_wifi_only?: boolean;
   cloud_backup_frequency?: 'manual' | 'daily' | 'weekly' | 'shift_close';
-  last_cloud_sync_at?: string;
-  last_cloud_backup_at?: string;
   auto_lock_minutes?: 1 | 5 | 15 | 30 | 60;
   thermal_printer?: string;
   thermal_printer_address?: string;
@@ -373,4 +375,10 @@ export interface SharedPreferences {
   tax_registration_number?: string;
   vat_enabled?: boolean;
   vat_percent?: number;
+  last_sync_cursor?: string;
+  last_sync_completed_at?: string;
+  sync_retry_count?: number;
+  sync_next_retry_at?: number;
+  offline_sync_queue_json?: string;
+  last_cloud_storage_bytes?: number;
 }
