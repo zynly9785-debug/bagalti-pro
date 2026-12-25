@@ -381,4 +381,53 @@ export interface SharedPreferences {
   sync_next_retry_at?: number;
   offline_sync_queue_json?: string;
   last_cloud_storage_bytes?: number;
+  google_drive_connected?: boolean;
+  google_drive_email?: string;
+  google_drive_store_key?: string;
+  google_drive_root_folder_id?: string;
+  google_drive_backups_folder_id?: string;
+  google_drive_store_folder_id?: string;
+  google_drive_last_sync_at?: string;
+  google_drive_last_sync_seq?: number;
+  google_drive_last_sync_date?: string;
+  google_drive_last_error?: string;
+  google_drive_initial_snapshot_done?: boolean;
+  google_drive_auto_sync?: boolean;
+  google_drive_conflicts_json?: string;
 }
+
+export type DriveConflictEntity =
+  | 'products'
+  | 'customers'
+  | 'customer_payment_plans'
+  | 'quick_products'
+  | 'store_preferences';
+
+export interface DriveConflictRecord {
+  conflict_id: string;
+  entity: DriveConflictEntity;
+  store_id: number;
+  record_id: string;
+  local_device_id: string;
+  remote_device_id: string;
+  local_updated_at: string;
+  remote_updated_at: string;
+  differing_fields: string[];
+  local_snapshot: Record<string, unknown>;
+  remote_snapshot: Record<string, unknown>;
+  detected_at: string;
+  status: 'pending' | 'resolved_local' | 'resolved_remote';
+  resolved_at?: string;
+}
+
+export interface DriveBackupFileSummary {
+  fileId: string;
+  name: string;
+  dateKey: string;
+  sizeBytes: number;
+  modifiedTime: string;
+  sha256?: string;
+  lastDeviceSeq?: number;
+  operationsCount?: number;
+}
+

@@ -26,6 +26,7 @@ import {
   RefreshCw,
   Bluetooth,
   Search,
+  Cloud,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import { db } from '../../../db/sqlite-simulation.ts';
@@ -85,6 +86,7 @@ import {
 } from '../../../services/dailyLocalSyncService.ts';
 import { executeSafeRestore } from '../../../services/backupIntegrity.ts';
 import { setSyncPausedForRestore } from '../../../services/syncService.ts';
+import { GoogleDriveBackupCard } from '../GoogleDriveBackupCard.tsx';
 
 const sections = [
   ['general', 'بيانات المتجر', Store],
@@ -93,6 +95,7 @@ const sections = [
   ['security', 'الأمان والدخول', Shield],
   ['peripherals', 'الأجهزة الطرفية', Printer],
   ['backup', 'النسخ والبيانات', Database],
+  ['google_drive', 'النسخ الاحتياطي السحابي', Cloud],
   ['inventory_audit', 'جرد المخزون', ClipboardList],
   ['financial', 'المالية والضرائب', Package],
   ['subscription', 'الاشتراك والترخيص', Headphones],
@@ -1307,6 +1310,16 @@ export const SettingsScreen: React.FC<Props> = ({
                 <span>تسجيل الخروج وحذف حسابي</span>
               </button>
             </div>
+          )}
+
+          {section === 'google_drive' && (
+            <GoogleDriveBackupCard
+              cardClass={card}
+              subTextClass={theme.textSecondary}
+              isRestricted={isRestricted}
+              onNotify={notify}
+              onRestored={load}
+            />
           )}
 
           {section === 'inventory_audit' && (

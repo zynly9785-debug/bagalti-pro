@@ -44,6 +44,7 @@ import { OwnerScreen } from './components/simulator/screens/OwnerScreen.tsx';
 import { db } from './db/sqlite-simulation.ts';
 import { startAutoSync } from './services/syncService.ts';
 import { dailyLocalSync } from './services/dailyLocalSyncService.ts';
+import { googleDriveBackup } from './services/googleDriveBackupInstance.ts';
 import { syncCloudStoreNotifications } from './services/notificationsService.ts';
 import { initializeNativePushNotifications } from './services/pushNotificationsService.ts';
 import { APP_VERSION } from './utils/appRules.ts';
@@ -143,6 +144,15 @@ function AppContent() {
   }, [activeStoreId, currentScreen === 'login' || currentScreen === 'register' || currentScreen === 'owner']);
 
   useEffect(() => dailyLocalSync.startLifecycle(() => db.getRawState()), []);
+
+  useEffect(() => {
+    void googleDriveBackup.triggerBackgroundSyncIfNeeded();
+    const onOnline = () => {
+      void googleDriveBackup.triggerBackgroundSyncIfNeeded();
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, []);
 
   useEffect(() => {
     const onWriteError = (event: Event) => {
