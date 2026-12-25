@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>تحميل تطبيق بقالتي برو — الإصدار الرسمي للأندرويد</title>
+    <meta
+      name="description"
+      content="صفحة التحميل الرسمية لتطبيق بقالتي برو (Baqalaty Pro) لإدارة البقالات ونقاط البيع والمخزون وديون العملاء على أندرويد."
+    />
+    <meta property="og:title" content="تحميل تطبيق بقالتي برو — Android APK" />
+    <meta
+      property="og:description"
+      content="نظام كاشير ونقاط بيع متكامل لإدارة البقالة والمخزون وديون العملاء مع دعم العمل بدون إنترنت والنسخ الاحتياطي."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#1E3A2F" />
+    <link rel="icon" type="image/png" href="./icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #faf8f3;
+        --surface: #ffffff;
+        --primary: #1e3a2f;
+        --primary-hover: #162b23;
+        --accent: #c9a961;
+        --text: #1c2420;
+        --muted: #5b6862;
+        --border: rgba(30, 58, 47, 0.12);
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        font-family: "Cairo", system-ui, -apple-system, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.7;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .hero {
+        background: var(--primary);
+        color: #faf8f3;
+        padding: 3.5rem 1.25rem 4rem;
+        text-align: center;
+        border-bottom: 4px solid var(--accent);
+      }
+
+      .container {
+        width: 100%;
+        max-width: 920px;
+        margin: 0 auto;
+        padding: 0 1.25rem;
+      }
+
+      .app-icon {
+        width: 96px;
+        height: 96px;
+        border-radius: 24px;
+        object-fit: cover;
+        border: 2px solid rgba(201, 169, 97, 0.7);
+        box-shadow: 0 14px 32px rgba(0, 0, 0, 0.25);
+        margin-bottom: 1.25rem;
+        background: #ffffff;
+      }
+
+      h1 {
+        font-size: clamp(2rem, 4vw, 2.75rem);
+        font-weight: 800;
+        letter-spacing: -0.01em;
+        margin-bottom: 0.5rem;
+      }
+
+      .subtitle {
+        font-size: 1.05rem;
+        color: rgba(250, 248, 243, 0.88);
+        max-width: 620px;
+        margin: 0 auto 1.75rem;
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.85rem;
+        justify-content: center;
+        align-items: center;
+      }
+
+      .btn-primary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.6rem;
+        background: var(--accent);
+        color: #16231d;
+        font-weight: 800;
+        font-size: 1.05rem;
+        text-decoration: none;
+        padding: 0.9rem 2rem;
+        border-radius: 12px;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22);
+        transition: transform 0.15s ease, background 0.15s ease;
+      }
+
+      .btn-primary:hover {
+        background: #d6b873;
+        transform: translateY(-1px);
+      }
+
+      .btn-secondary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: #faf8f3;
+        text-decoration: none;
+        font-weight: 600;
+        font-size: 0.95rem;
+        padding: 0.85rem 1.4rem;
+        border-radius: 12px;
+        border: 1px solid rgba(250, 248, 243, 0.32);
+        transition: background 0.15s ease;
+      }
+
+      .btn-secondary:hover {
+        background: rgba(255, 255, 255, 0.1);
+      }
+
+      .meta-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1.25rem;
+        justify-content: center;
+        margin-top: 1.5rem;
+        font-size: 0.9rem;
+        color: rgba(250, 248, 243, 0.82);
+      }
+
+      .meta-bar span strong {
+        color: var(--accent);
+      }
+
+      main {
+        flex: 1;
+        padding: 2.75rem 0 3.5rem;
+      }
+
+      .section-title {
+        font-size: 1.35rem;
+        font-weight: 800;
+        color: var(--primary);
+        margin-bottom: 1.15rem;
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: 1rem;
+        margin-bottom: 2.5rem;
+      }
+
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 1.25rem 1.3rem;
+      }
+
+      .card h3 {
+        font-size: 1.02rem;
+        font-weight: 700;
+        color: var(--primary);
+        margin-bottom: 0.35rem;
+      }
+
+      .card p {
+        font-size: 0.92rem;
+        color: var(--muted);
+      }
+
+      .steps {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 1.5rem;
+        margin-bottom: 1.75rem;
+      }
+
+      .steps ol {
+        list-style: none;
+        counter-reset: step;
+        display: grid;
+        gap: 0.9rem;
+      }
+
+      .steps li {
+        counter-increment: step;
+        display: flex;
+        align-items: flex-start;
+        gap: 0.85rem;
+        font-size: 0.96rem;
+      }
+
+      .steps li::before {
+        content: counter(step);
+        flex-shrink: 0;
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        background: var(--primary);
+        color: var(--accent);
+        font-weight: 800;
+        font-size: 0.9rem;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin-top: 0.15rem;
+      }
+
+      .notice {
+        background: #f2ece0;
+        border-right: 4px solid var(--accent);
+        border-radius: 10px;
+        padding: 1rem 1.2rem;
+        font-size: 0.92rem;
+        color: #2f3a34;
+      }
+
+      footer {
+        border-top: 1px solid var(--border);
+        padding: 1.5rem 0;
+        text-align: center;
+        font-size: 0.86rem;
+        color: var(--muted);
+      }
+
+      footer a {
+        color: var(--primary);
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      footer a:hover {
+        text-decoration: underline;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="hero">
+      <div class="container">
+        <img
+          src="./icon.png"
+          alt="شعار بقالتي برو"
+          class="app-icon"
+          width="96"
+          height="96"
+        />
+        <h1>بقالتي برو</h1>
+        <p class="subtitle">
+          نظام متكامل لإدارة البقالات ونقاط البيع والمخزون وديون العملاء على
+          أجهزة أندرويد، مصمم للسرعة والاستقرار والعمل بدون إنترنت.
+        </p>
+        <div class="actions">
+          <a
+            class="btn-primary"
+            href="https://github.com/zynly9785-debug/bagalti-pro/releases/download/apk-v1.0.0/baqalaty.apk"
+            rel="noopener"
+          >
+            تحميل التطبيق (APK)
+          </a>
+          <a
+            class="btn-secondary"
+            href="https://github.com/zynly9785-debug/bagalti-pro/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            جميع الإصدارات الرسمية
+          </a>
+        </div>
+        <div class="meta-bar">
+          <span>الإصدار المرجعي: <strong>1.4.7 (Build 71)</strong></span>
+          <span>المعرّف: <strong>com.baqalatypro.pos</strong></span>
+          <span>النظام: <strong>Android</strong></span>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <div class="container">
+        <h2 class="section-title">أبرز المميزات</h2>
+        <div class="grid">
+          <article class="card">
+            <h3>نقاط البيع والكاشير</h3>
+            <p>
+              إصدار فواتير فوري مع دعم مسح الباركود، البيع النقدي والآجل،
+              والمرتجعات وإغلاق الوردية.
+            </p>
+          </article>
+          <article class="card">
+            <h3>المخزون والتنبيهات</h3>
+            <p>
+              متابعة الكميات والأسعار وتواريخ الصلاحية مع تحديث تلقائي عند كل
+              عملية بيع أو مرتجع.
+            </p>
+          </article>
+          <article class="card">
+            <h3>إدارة العملاء والديون</h3>
+            <p>
+              دفتر حسابات منظم لكل عميل، تسجيل الدفعات، ومراجعة الأرصدة
+              والكشوفات بوضوح.
+            </p>
+          </article>
+          <article class="card">
+            <h3>العمل بدون إنترنت</h3>
+            <p>
+              حفظ محلي موثوق داخل الجهاز مع نسخ احتياطي واستعادة محمية ضد فقدان
+              البيانات أو تلف الملفات.
+            </p>
+          </article>
+          <article class="card">
+            <h3>طباعة حرارية بالبلوتوث</h3>
+            <p>
+              اتصال مباشر بطابعات الفواتير الحرارية لطباعة الإيصالات والتقارير
+              اليومية.
+            </p>
+          </article>
+          <article class="card">
+            <h3>أمان وتحديث مباشر</h3>
+            <p>
+              إصدار رسمي موقّع يسمح بالتحديث فوق النسخة السابقة مع الحفاظ على
+              كافة بيانات المتجر.
+            </p>
+          </article>
+        </div>
+
+        <section class="steps" aria-labelledby="install-title">
+          <h2 id="install-title" class="section-title">خطوات التثبيت</h2>
+          <ol>
+            <li>
+              اضغط على زر <strong>تحميل التطبيق (APK)</strong> وانتظر اكتمال
+              التنزيل على هاتفك.
+            </li>
+            <li>
+              افتح ملف APK، وعند الطلب اسمح للمتصفح أو مدير الملفات بالتثبيت من
+              مصادر غير معروفة.
+            </li>
+            <li>
+              أكمل التثبيت (أو التحديث المباشر فوق النسخة السابقة) ثم افتح
+              <strong>بقالتي برو</strong>.
+            </li>
+          </ol>
+        </section>
+
+        <div class="notice">
+          <strong>ملاحظة:</strong> التثبيت من هذه الصفحة يتم عبر رابط HTTPS رسمي
+          مباشر من مستودع المشروع. يُنصح بالاحتفاظ بنسخة احتياطية قبل أي تحديث
+          كبير.
+        </div>
+      </div>
+    </main>
+
+    <footer>
+      <div class="container">
+        بقالتي برو — <a href="https://github.com/zynly9785-debug/bagalti-pro" target="_blank" rel="noopener noreferrer">المستودع الرسمي على GitHub</a>
+      </div>
+    </footer>
+  </body>
+</html>
