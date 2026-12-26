@@ -400,6 +400,23 @@ export interface SharedPreferences {
   google_drive_last_restore_at?: string;
   google_drive_last_file_count?: number;
   google_drive_last_integrity_result?: string;
+  google_drive_last_uploaded_sha256?: string;
+  google_drive_last_backup_mode?: 'full' | 'incremental' | 'dedup_skipped';
+  google_drive_base_snapshot_id?: string;
+  google_drive_base_snapshot_file?: string;
+  google_drive_base_snapshot_sha256?: string;
+  google_drive_incremental_chain_len?: number;
+  google_drive_total_uploaded_bytes?: number;
+  google_drive_total_raw_bytes?: number;
+  google_drive_total_saved_bytes?: number;
+  google_drive_last_compression_ratio?: number;
+  google_drive_dedup_skipped_count?: number;
+  google_drive_retention_daily_count?: number;
+  google_drive_retention_full_count?: number;
+  google_drive_last_pruned_count?: number;
+  google_drive_last_pruned_at?: string;
+  google_drive_last_worker_synced_seq?: number;
+  google_drive_storage_quota_warning?: boolean;
 }
 
 export type DriveConflictEntity =
@@ -441,6 +458,14 @@ export interface DriveBackupFileSummary {
   dataStartDate?: string;
   completenessStatus?: 'complete' | 'partial';
   isInitialHistoricalSnapshot?: boolean;
+  backupKind?: 'full' | 'incremental' | 'legacy';
+  baseSnapshotFileName?: string;
+  baseSnapshotId?: string;
+  baseSnapshotSha256?: string;
+  chainIndex?: number;
+  compressed?: boolean;
+  rawBytes?: number;
+  savedBytes?: number;
 }
 
 

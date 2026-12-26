@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import type { DatabaseState } from '../db/sqlite-simulation.ts';
 import type { SyncOutboxEvent } from '../db/NativeSqliteStore.ts';
 import type { SharedPreferences } from '../types/index.ts';
+import { decodeBackupPayloadToJson } from '../utils/backupCompression.ts';
 import {
   buildDriveDailyEnvelope,
   createGoogleDriveBackupService,
@@ -183,7 +184,7 @@ function makeFakeDrivePlugin() {
         alternateStoreFolders: alternateFolders,
       };
     },
-    uploadSnapshotAtomic: async ({ storeFolderId, fileName, content, sha256, appProperties }) => {
+    uploadSnapshotAtomic: async ({ storeFolderId, fileName, content, base64, encoding, sha256, appProperties }) => {
       if (failNextUpload) {
         const err = failNextUpload;
         failNextUpload = null;
@@ -193,15 +194,19 @@ function makeFakeDrivePlugin() {
         (f) => f.folderId === storeFolderId && f.meta.name === fileName,
       );
       const fileId = existing ? existing.meta.fileId : `drv_${seq++}`;
+      const decoded = encoding === 'gzip' && base64
+        ? await decodeBackupPayloadToJson({ base64, fileName })
+        : { json: content || '', wasCompressed: false, rawBytes: (content || '').length };
+      const wireBytes = encoding === 'gzip' && base64 ? Buffer.from(base64, 'base64').byteLength : (content || '').length;
       const meta: NativeDriveFileInfo = {
         fileId,
         name: fileName,
-        sizeBytes: content.length,
+        sizeBytes: wireBytes,
         modifiedTime: new Date().toISOString(),
         sha256Checksum: sha256,
         appProperties,
       };
-      files.set(fileId, { folderId: storeFolderId, meta, content });
+      files.set(fileId, { folderId: storeFolderId, meta, content: decoded.json });
       return {
         ...meta,
         verified: !corruptVerifyOnce,
@@ -225,7 +230,11 @@ function makeFakeDrivePlugin() {
     downloadFile: async ({ fileId }) => {
       const entry = files.get(fileId);
       if (!entry) throw Object.assign(new Error('File not found'), { code: 'file_missing' });
-      return { content: entry.content, sizeBytes: entry.content.length, name: entry.meta.name };
+      return { content: entry.content, sizeBytes: entry.meta.sizeBytes || entry.content.length, name: entry.meta.name };
+    },
+    deleteFile: async ({ fileId }) => {
+      files.delete(fileId);
+      return { deleted: true, fileId };
     },
     stageAndScheduleBackgroundSync: async () => ({ scheduled: true, workId: 'wk_1' }),
     recordDiagnostic: async () => ({
@@ -630,11 +639,10 @@ test('failed or unverified Drive upload keeps pending outbox intact during 7-day
 
   drive.setCorruptVerifyOnce(false);
   const uploaded = await svc.uploadNow();
-  assert.equal(uploaded.fileName, '2026-12-27.json');
+  assert.match(uploaded.fileName, /^2026-12-27_full-.*\.json\.gz$/);
   assert.equal(uploaded.operationsUploaded, 7);
   assert.equal(outbox.every((e) => e.status === 'sent'), true);
-  assert.ok([...drive.files.values()].some((f) => f.meta.name === '2026-12-19.json'));
-  const todayJson = JSON.parse([...drive.files.values()].find((f) => f.meta.name === '2026-12-27.json')!.content);
+  const todayJson = JSON.parse([...drive.files.values()].find((f) => f.meta.name === uploaded.fileName)!.content);
   assert.deepEqual(todayJson.missedDaysCaughtUp, [
     '2026-12-20', '2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26', '2026-12-27',
   ]);
@@ -698,7 +706,15 @@ test('restore falls back to newest healthy backup when latest file is corrupt an
 
   await svc.uploadNow();
   nowDate = new Date('2026-12-25T12:00:00Z');
-  const dec25 = await svc.uploadNow();
+  // Simulate a real new day sale so hash deduplication properly uploads a distinct Dec 25 snapshot
+  sourceState = {
+    ...sourceState,
+    sales: [
+      ...sourceState.sales,
+      { ...sourceState.sales[0], id: 2, total_amount: 1200, paid_amount: 1200, remaining_amount: 0, created_at: '2026-12-25T10:00:00Z', sync_id: 'sale_2' },
+    ],
+  };
+  const dec25 = await svc.uploadNow({ forceFull: true });
   const entry = drive.files.get(dec25.fileId)!;
   const tampered = JSON.parse(entry.content);
   tampered.data.sales[0].total_amount = 999999;

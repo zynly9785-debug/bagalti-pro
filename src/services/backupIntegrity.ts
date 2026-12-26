@@ -101,6 +101,8 @@ export interface VerifyBackupOptions {
   requireSha256?: boolean;
   /** Allow legacy backups without an explicit schemaVersion field (defaults to true). */
   allowLegacyWithoutSchemaVersion?: boolean;
+  /** Treat deleted historical catalog products/archived shifts as warnings rather than rejecting a verified backup. */
+  allowOrphanHistoricalRefs?: boolean;
 }
 
 export interface BackupStructureValidationResult {
@@ -149,17 +151,60 @@ function parsePositiveInt(value: unknown): number | null {
   return num;
 }
 
+function normalizeArabicDigits(input: string): string {
+  return input
+    .replace(/[٠-٩]/g, (ch) => String(ch.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (ch) => String(ch.charCodeAt(0) - 0x06F0));
+}
+
+export function isLocalizedTimeOnlyString(value: string): boolean {
+  const norm = normalizeArabicDigits(value).trim();
+  return /^\d{1,2}:\d{2}(:\d{2})?(\s*(AM|PM|ص|م|صباحا|مساءً|مساء))?$/i.test(norm);
+}
+
+export function normalizeBackupDateString(value: unknown): string | null {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  }
+  if (typeof value !== 'string') return null;
+  const raw = normalizeArabicDigits(value).trim();
+  if (!raw) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const parsed = Date.parse(`${raw}T00:00:00Z`);
+    return Number.isFinite(parsed) ? raw : null;
+  }
+  // YYYY/MM/DD or YYYY-MM-DD HH:mm(:ss)
+  const ymdSlash = raw.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})(?:[T\s]+(.+))?$/);
+  if (ymdSlash) {
+    const [, y, m, d, rest] = ymdSlash;
+    const datePart = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+    const candidate = rest ? `${datePart}T${rest.trim().replace(/^(\d):/, '0$1:')}` : `${datePart}T00:00:00Z`;
+    const parsed = Date.parse(candidate);
+    if (Number.isFinite(parsed)) return rest ? new Date(parsed).toISOString() : datePart;
+  }
+  // DD/MM/YYYY or DD-MM-YYYY
+  const dmy = raw.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/);
+  if (dmy) {
+    const [, d, m, y] = dmy;
+    const numD = Number(d);
+    const numM = Number(m);
+    if (numM >= 1 && numM <= 12 && numD >= 1 && numD <= 31) {
+      const datePart = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+      const parsed = Date.parse(`${datePart}T00:00:00Z`);
+      if (Number.isFinite(parsed)) return datePart;
+    }
+  }
+  const isoCandidate = raw.includes('T') ? raw : raw.replace(' ', 'T');
+  const parsed = Date.parse(isoCandidate);
+  if (Number.isFinite(parsed)) {
+    return raw;
+  }
+  return null;
+}
+
 function isValidDateString(value: unknown): boolean {
-  if (typeof value !== 'string') return false;
-  const trimmed = value.trim();
-  if (!trimmed) return false;
-  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
-    ? `${trimmed}T00:00:00Z`
-    : trimmed.includes('T')
-      ? trimmed
-      : trimmed.replace(' ', 'T');
-  const parsed = Date.parse(normalized);
-  return Number.isFinite(parsed);
+  return normalizeBackupDateString(value) !== null;
 }
 
 /** Recursively produces deterministic JSON string with sorted keys so SHA-256 is order-independent. */
@@ -278,6 +323,8 @@ function validateDateField(
   field: string,
   value: unknown,
   required = false,
+  warnings?: string[],
+  allowLocalizedFallback = false,
 ): void {
   if (value === undefined || value === null || value === '') {
     if (required) {
@@ -285,9 +332,16 @@ function validateDateField(
     }
     return;
   }
-  if (!isValidDateString(value)) {
-    errors.push(`تنسيق تاريخ غير صالح في ${entity}[${rowIndex}].${field}.`);
+  if (isValidDateString(value)) return;
+  if (typeof value === 'string' && isLocalizedTimeOnlyString(value) && allowLocalizedFallback) {
+    warnings?.push(`تم قبول وقت محلي قديم في ${entity}[${rowIndex}].${field}.`);
+    return;
   }
+  if (allowLocalizedFallback && warnings) {
+    warnings.push(`تم الاحتفاظ بقيمة تاريخ غير قياسية في ${entity}[${rowIndex}].${field}.`);
+    return;
+  }
+  errors.push(`تنسيق تاريخ غير صالح في ${entity}[${rowIndex}].${field}.`);
 }
 
 function extractMetadata(envelope: Record<string, unknown>, candidate: Record<string, unknown>): BackupMetadata {
@@ -502,7 +556,7 @@ export function validateBackupStructureSync(
 
   // Validate numeric fields & dates
   users.forEach((u, i) => {
-    validateDateField(errors, 'users', i, 'created_at', u.created_at, false);
+    validateDateField(errors, 'users', i, 'created_at', u.created_at, false, warnings, true);
     if (u.subscription_end !== undefined && u.subscription_end !== null) {
       validateNumberField(errors, 'users', i, 'subscription_end', u.subscription_end, { allowNegative: false });
     }
@@ -512,13 +566,13 @@ export function validateBackupStructureSync(
     validateNumberField(errors, 'products', i, 'sale_price', p.sale_price, { allowNegative: false, required: true });
     validateNumberField(errors, 'products', i, 'quantity', p.quantity, { allowNegative: true, required: true });
     validateNumberField(errors, 'products', i, 'min_stock', p.min_stock, { allowNegative: false });
-    validateDateField(errors, 'products', i, 'expiry_date', p.expiry_date, false);
+    validateDateField(errors, 'products', i, 'expiry_date', p.expiry_date, false, warnings, true);
   });
   customers.forEach((c, i) => {
     validateNumberField(errors, 'customers', i, 'total_debt', c.total_debt, { allowNegative: true, required: true });
     validateNumberField(errors, 'customers', i, 'opening_balance', c.opening_balance, { allowNegative: true });
     validateNumberField(errors, 'customers', i, 'credit_limit', c.credit_limit, { allowNegative: false });
-    validateDateField(errors, 'customers', i, 'next_due_at', c.next_due_at, false);
+    validateDateField(errors, 'customers', i, 'next_due_at', c.next_due_at, false, warnings, true);
   });
   sales.forEach((s, i) => {
     validateNumberField(errors, 'sales', i, 'total_amount', s.total_amount, { allowNegative: false, required: true });
@@ -534,30 +588,30 @@ export function validateBackupStructureSync(
   returns.forEach((r, i) => {
     validateNumberField(errors, 'returns', i, 'qty', r.qty, { allowNegative: false, required: true });
     validateNumberField(errors, 'returns', i, 'amount', r.amount, { allowNegative: false, required: true });
-    validateDateField(errors, 'returns', i, 'created_at', r.created_at, false);
+    validateDateField(errors, 'returns', i, 'created_at', r.created_at, false, warnings, true);
   });
   expenses.forEach((e, i) => {
     validateNumberField(errors, 'expenses', i, 'amount', e.amount, { allowNegative: false, required: true });
-    validateDateField(errors, 'expenses', i, 'date', e.date, false);
-    validateDateField(errors, 'expenses', i, 'created_at', e.created_at, false);
+    validateDateField(errors, 'expenses', i, 'date', e.date, false, warnings, true);
+    validateDateField(errors, 'expenses', i, 'created_at', e.created_at, false, warnings, true);
   });
   customerPayments.forEach((p, i) => {
     validateNumberField(errors, 'customer_payments', i, 'amount', p.amount, { allowNegative: false, required: true });
-    validateDateField(errors, 'customer_payments', i, 'created_at', p.created_at, false);
+    validateDateField(errors, 'customer_payments', i, 'created_at', p.created_at, false, warnings, true);
   });
   customerLedger.forEach((l, i) => {
     validateNumberField(errors, 'customer_ledger', i, 'debit', l.debit, { allowNegative: false });
     validateNumberField(errors, 'customer_ledger', i, 'credit', l.credit, { allowNegative: false });
-    validateDateField(errors, 'customer_ledger', i, 'date', l.date, false);
+    validateDateField(errors, 'customer_ledger', i, 'date', l.date, false, warnings, true);
   });
   drawerShifts.forEach((sh, i) => {
     validateNumberField(errors, 'drawer_shifts', i, 'opening_amount', sh.opening_amount, { allowNegative: false });
     validateNumberField(errors, 'drawer_shifts', i, 'closing_amount', sh.closing_amount, { allowNegative: false });
-    validateDateField(errors, 'drawer_shifts', i, 'opening_at', sh.opening_at, false);
-    validateDateField(errors, 'drawer_shifts', i, 'closing_at', sh.closing_at, false);
+    validateDateField(errors, 'drawer_shifts', i, 'opening_at', sh.opening_at, false, warnings, true);
+    validateDateField(errors, 'drawer_shifts', i, 'closing_at', sh.closing_at, false, warnings, true);
   });
   parkedSales.forEach((ps, i) => {
-    validateDateField(errors, 'parked_sales', i, 'created_at', ps.created_at, false);
+    validateDateField(errors, 'parked_sales', i, 'created_at', ps.created_at, false, warnings, true);
   });
   void STORE_SCOPED_COLLECTIONS;
 
@@ -574,9 +628,10 @@ export function validateBackupStructureSync(
     }
     const productId = parsePositiveInt(it.product_id);
     if (productId !== null && !productIds.has(String(productId))) {
-      // Allow manual credit invoice placeholder lines that store product_name without a catalog product
       const hasCustomName = typeof it.product_name === 'string' && it.product_name.trim() !== '';
-      if (!hasCustomName) {
+      if (options.allowOrphanHistoricalRefs || hasCustomName) {
+        warnings.push(`عنصر بيع تاريخي sale_items[${i}] يشير إلى صنف محذوف (product_id=${productId}).`);
+      } else {
         errors.push(`علاقة مكسورة: عنصر البيع sale_items[${i}] يشير إلى صنف غير موجود (product_id=${productId}).`);
       }
     }
@@ -623,13 +678,21 @@ export function validateBackupStructureSync(
 
   quickProducts.forEach((qp, i) => {
     if (qp.product_id === undefined || qp.product_id === null || !productIds.has(String(qp.product_id))) {
-      errors.push(`علاقة مكسورة: الصنف السريع quick_products[${i}] يشير إلى صنف غير موجود (product_id=${String(qp.product_id)}).`);
+      if (options.allowOrphanHistoricalRefs) {
+        warnings.push(`الصنف السريع quick_products[${i}] يشير إلى صنف محذوف (product_id=${String(qp.product_id)}).`);
+      } else {
+        errors.push(`علاقة مكسورة: الصنف السريع quick_products[${i}] يشير إلى صنف غير موجود (product_id=${String(qp.product_id)}).`);
+      }
     }
   });
 
   drawerCloseReports.forEach((rep, i) => {
     if (rep.shift_id !== undefined && rep.shift_id !== null && !shiftIds.has(String(rep.shift_id))) {
-      errors.push(`علاقة مكسورة: تقرير إغلاق الدرج drawer_close_reports[${i}] يشير إلى وردية غير موجودة (shift_id=${String(rep.shift_id)}).`);
+      if (options.allowOrphanHistoricalRefs) {
+        warnings.push(`تقرير إغلاق الدرج drawer_close_reports[${i}] يشير إلى وردية مؤرشفة (shift_id=${String(rep.shift_id)}).`);
+      } else {
+        errors.push(`علاقة مكسورة: تقرير إغلاق الدرج drawer_close_reports[${i}] يشير إلى وردية غير موجودة (shift_id=${String(rep.shift_id)}).`);
+      }
     }
   });
 

@@ -11,6 +11,29 @@ import type {
   SharedPreferences,
 } from '../types/index.ts';
 import {
+  compressAndVerifyJsonBackup,
+  decodeBackupPayloadToJson,
+  isGzipFileName,
+} from '../utils/backupCompression.ts';
+import {
+  buildDriveBackupFileName,
+  computeSafeDriveRetentionPlan,
+  DEFAULT_DRIVE_DAILY_RETAIN_COUNT,
+  DEFAULT_DRIVE_FULL_CHECKPOINT_RETAIN_COUNT,
+  DEFAULT_INCREMENTAL_CHAIN_MAX_LEN,
+  extractDateKeyFromBackupName,
+  inferBackupKindFromName,
+  isSupportedDriveBackupFileName,
+  normalizeDriveRetentionConfig,
+  sanitizeDeviceTag,
+} from '../utils/backupRetention.ts';
+import {
+  buildIncrementalDeltaEnvelope,
+  isIncrementalBackupEnvelope,
+  reconstructStateFromIncremental,
+  type DriveIncrementalBackupEnvelope,
+} from '../utils/backupIncremental.ts';
+import {
   canonicalizeForChecksum,
   computeSha256Hex,
   createIntegrityBackupEnvelope,
@@ -76,6 +99,10 @@ const SAFE_STORE_PREF_KEYS: ReadonlyArray<keyof SharedPreferences> = [
   'tax_registration_number',
   'vat_enabled',
   'vat_percent',
+  'thermal_printer',
+  'thermal_printer_address',
+  'google_drive_retention_daily_count',
+  'google_drive_retention_full_count',
   'store_preferences_sync_id',
   'store_preferences_updated_at',
 ];
@@ -87,6 +114,7 @@ export type DriveErrorKind =
   | 'api_disabled'
   | 'folder_missing'
   | 'file_missing'
+  | 'quota_exceeded'
   | 'rate_limited'
   | 'server_error'
   | 'integrity_failed'
@@ -162,6 +190,17 @@ export interface DriveSyncStateSnapshot {
   lastFileCount: number;
   lastIntegrityResult: string | null;
   duplicateFolderCount: number;
+  lastBackupMode: 'full' | 'incremental' | 'dedup_skipped' | null;
+  totalUploadedBytes: number;
+  totalRawBytes: number;
+  totalSavedBytes: number;
+  lastCompressionRatio: number;
+  dedupSkippedCount: number;
+  incrementalChainLen: number;
+  retentionDailyCount: number;
+  retentionFullCount: number;
+  lastPrunedCount: number;
+  storageQuotaWarning: boolean;
 }
 
 export interface DriveUploadResult {
@@ -177,6 +216,13 @@ export interface DriveUploadResult {
   dataStartDate: string | null;
   completenessStatus: 'complete' | 'partial';
   completenessWarnings: string[];
+  backupMode?: 'full' | 'incremental' | 'dedup_skipped';
+  compressed?: boolean;
+  prettyRawBytes?: number;
+  rawBytes?: number;
+  savedBytes?: number;
+  compressionRatioPercent?: number;
+  prunedCount?: number;
 }
 
 export interface DriveRestoreCandidate {
@@ -229,6 +275,8 @@ export interface DriveBackupServiceDeps {
   hasCloudAccountLinked?: () => boolean;
   isOnline?: () => boolean;
   now?: () => Date;
+  loadCachedBaseState?: (storeKey: string) => DatabaseState | null;
+  saveCachedBaseState?: (storeKey: string, state: DatabaseState) => void;
 }
 
 function getRawErrorCode(err: unknown): string {
@@ -320,7 +368,14 @@ export function toUserArabicDriveError(
       rawMessage,
     );
   }
-  if (code === 'rate_limited' || lower.includes('429') || lower.includes('ratelimit') || lower.includes('quota')) {
+  if (code === 'quota_exceeded' || lower.includes('storagequotaexceeded') || lower.includes('quotaexceeded') || lower.includes('ممتلئة')) {
+    return new DriveUserError(
+      'quota_exceeded',
+      'مساحة Google Drive ممتلئة ولا يمكن رفع نسخ جديدة حالياً. بياناتك المحلية محفوظة بالكامل؛ يرجى تفريغ مساحة أو تفعيل سياسة الاحتفاظ.',
+      rawMessage,
+    );
+  }
+  if (code === 'rate_limited' || lower.includes('429') || lower.includes('ratelimit')) {
     return new DriveUserError(
       'rate_limited',
       'تم إرسال طلبات كثيرة إلى Google Drive. يرجى الانتظار قليلاً ثم المحاولة مجدداً.',
@@ -613,7 +668,7 @@ export async function buildDriveDailyEnvelope(params: {
     ...withoutOuterHash,
     envelopeSha256,
   };
-  const json = JSON.stringify(envelope, null, 2);
+  const json = JSON.stringify(envelope);
   return { envelope, json, sha256: envelope.sha256 };
 }
 
@@ -640,6 +695,7 @@ export async function verifyDriveEnvelopeIntegrity(
     requireMetadata: true,
     requireSha256: true,
     allowLegacyWithoutSchemaVersion: false,
+    allowOrphanHistoricalRefs: true,
   });
   const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const lastDeviceSeq = Number.isFinite(Number(obj.lastDeviceSeq)) ? Number(obj.lastDeviceSeq) : 0;
@@ -690,7 +746,7 @@ export async function verifyDriveEnvelopeIntegrity(
     error: isStoreMismatch
       ? 'هذه النسخة لا تخص متجرك.'
       : !report.valid
-        ? 'النسخة الاحتياطية تالفة ولا يمكن استعادتها.'
+        ? (report.errors[0] || 'النسخة الاحتياطية تالفة ولا يمكن استعادتها.')
         : report.error,
     lastDeviceSeq,
     operationsCount,
@@ -706,13 +762,25 @@ export async function verifyDriveEnvelopeIntegrity(
 }
 
 function mapDriveFileInfo(file: NativeDriveFileInfo, folderId?: string, fallbackStoreKey?: string): DriveBackupFileSummary {
-  const dateKey = file.name.replace(/\.json$/i, '');
+  const dateKey = extractDateKeyFromBackupName(file.name) || file.name.replace(/\.json(\.gz)?$/i, '');
   const props = file.appProperties || {};
+  const backupKind =
+    props.backupKind === 'incremental' || props.backupKind === 'full'
+      ? props.backupKind
+      : inferBackupKindFromName(file.name);
   return {
     fileId: file.fileId,
     name: file.name,
     dateKey,
     sizeBytes: Number(file.sizeBytes || 0),
+    backupKind,
+    baseSnapshotFileName: props.baseSnapshotFileName || undefined,
+    baseSnapshotId: props.baseSnapshotId || undefined,
+    baseSnapshotSha256: props.baseSnapshotSha256 || undefined,
+    chainIndex: props.chainIndex ? Number(props.chainIndex) : undefined,
+    compressed: props.encoding === 'gzip' || isGzipFileName(file.name),
+    rawBytes: props.rawBytes ? Number(props.rawBytes) : undefined,
+    savedBytes: props.savedBytes ? Number(props.savedBytes) : undefined,
     modifiedTime: file.modifiedTime || '',
     sha256: props.sha256,
     lastDeviceSeq: props.lastDeviceSeq ? Number(props.lastDeviceSeq) : undefined,
@@ -785,6 +853,17 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
       lastFileCount: Number(prefs.google_drive_last_file_count || 0),
       lastIntegrityResult: prefs.google_drive_last_integrity_result || null,
       duplicateFolderCount: lastDuplicateFolderCount,
+      lastBackupMode: prefs.google_drive_last_backup_mode || null,
+      totalUploadedBytes: Number(prefs.google_drive_total_uploaded_bytes || 0),
+      totalRawBytes: Number(prefs.google_drive_total_raw_bytes || 0),
+      totalSavedBytes: Number(prefs.google_drive_total_saved_bytes || 0),
+      lastCompressionRatio: Number(prefs.google_drive_last_compression_ratio || 0),
+      dedupSkippedCount: Number(prefs.google_drive_dedup_skipped_count || 0),
+      incrementalChainLen: Number(prefs.google_drive_incremental_chain_len || 0),
+      retentionDailyCount: Number(prefs.google_drive_retention_daily_count || DEFAULT_DRIVE_DAILY_RETAIN_COUNT),
+      retentionFullCount: Number(prefs.google_drive_retention_full_count || DEFAULT_DRIVE_FULL_CHECKPOINT_RETAIN_COUNT),
+      lastPrunedCount: Number(prefs.google_drive_last_pruned_count || 0),
+      storageQuotaWarning: Boolean(prefs.google_drive_storage_quota_warning),
       ...overrides,
     };
   };
@@ -850,11 +929,67 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
     };
   };
 
+  const baseCacheMemory = new Map<string, DatabaseState>();
+  const getBaseCacheKey = (key: string) => `baqalaty_drive_base_state_${key}`;
+  const readCachedBaseState = (storeKey: string): DatabaseState | null => {
+    if (deps.loadCachedBaseState) return deps.loadCachedBaseState(storeKey);
+    const mem = baseCacheMemory.get(storeKey);
+    if (mem) return mem;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem(getBaseCacheKey(storeKey));
+        if (raw) {
+          const parsed = JSON.parse(raw) as DatabaseState;
+          baseCacheMemory.set(storeKey, parsed);
+          return parsed;
+        }
+      }
+    } catch {
+      // Ignore storage cache errors
+    }
+    return null;
+  };
+  const writeCachedBaseState = (storeKey: string, state: DatabaseState) => {
+    if (deps.saveCachedBaseState) {
+      deps.saveCachedBaseState(storeKey, state);
+      return;
+    }
+    const clone = JSON.parse(JSON.stringify(state)) as DatabaseState;
+    baseCacheMemory.set(storeKey, clone);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(getBaseCacheKey(storeKey), JSON.stringify(clone));
+      }
+    } catch {
+      // Non-fatal if localStorage is full; memory cache still works
+    }
+  };
+
+  const reconcileWorkerSyncedOutbox = async (workerSyncedSeq: number) => {
+    const prefs = deps.getPrefs();
+    const localSeq = Number(prefs.google_drive_last_sync_seq || 0);
+    if (!Number.isFinite(workerSyncedSeq) || workerSyncedSeq <= localSeq) return;
+    const storeId = prefs.store_id || 1;
+    const pending = filterStoreOutboxEvents(await deps.getPendingOutboxEvents().catch(() => []), storeId);
+    const ids = pending.filter((e) => e.device_seq <= workerSyncedSeq).map((e) => e.event_id);
+    if (ids.length > 0) {
+      await deps.markOutboxSynced(ids).catch(() => undefined);
+    }
+    await deps.savePrefs({
+      google_drive_last_sync_seq: workerSyncedSeq,
+      google_drive_last_worker_synced_seq: workerSyncedSeq,
+    });
+  };
+
   const scheduleWorkerFallback = async (params: {
     storeFolderId: string;
     fileName: string;
-    content: string;
+    content?: string;
+    base64?: string;
+    encoding?: 'utf8' | 'gzip';
+    contentType?: string;
     sha256: string;
+    syncedSeq?: number;
     pendingCount: number;
     appProperties: Record<string, string>;
   }) => {
@@ -864,15 +999,71 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
         storeFolderId: params.storeFolderId,
         fileName: params.fileName,
         content: params.content,
+        base64: params.base64,
+        encoding: params.encoding,
+        contentType: params.contentType,
         sha256: params.sha256,
+        syncedSeq: params.syncedSeq,
         pendingCount: params.pendingCount,
         appProperties: params.appProperties,
       })
       .catch(() => undefined);
   };
 
+  const runSafeRetentionPruning = async (storeFolderId: string, storeKey: string, newlyUploadedFileId: string) => {
+    if (typeof plugin.deleteFile !== 'function' || syncing === false) return 0;
+    try {
+      const prefs = deps.getPrefs();
+      const { dailyRetainCount, fullCheckpointRetainCount } = normalizeDriveRetentionConfig({
+        dailyRetainCount: prefs.google_drive_retention_daily_count,
+        fullCheckpointRetainCount: prefs.google_drive_retention_full_count,
+      });
+      const listRes = await plugin.listFiles({ storeFolderId });
+      const metas = (listRes.files || [])
+        .filter((f) => isSupportedDriveBackupFileName(f.name))
+        .map((f) => mapDriveFileInfo(f, storeFolderId, storeKey))
+        .map((f) => ({
+          fileId: f.fileId,
+          name: f.name,
+          dateKey: f.dateKey,
+          sizeBytes: f.sizeBytes,
+          modifiedTime: f.modifiedTime,
+          backupKind: f.backupKind || inferBackupKindFromName(f.name),
+          baseSnapshotFileName: f.baseSnapshotFileName || null,
+          baseSnapshotId: f.baseSnapshotId || null,
+          isHealthy: true,
+        }));
+      const plan = computeSafeDriveRetentionPlan({
+        files: metas,
+        newlyUploadedFileId,
+        dailyRetainCount,
+        fullCheckpointRetainCount,
+        isBusy: false,
+      });
+      let pruned = 0;
+      for (const obsolete of plan.pruneFiles) {
+        try {
+          await plugin.deleteFile({ fileId: obsolete.fileId });
+          pruned += 1;
+        } catch {
+          // Non-fatal; never fail a confirmed upload because pruning skipped an old file
+        }
+      }
+      if (pruned > 0) {
+        await deps.savePrefs({
+          google_drive_last_pruned_count: pruned,
+          google_drive_last_pruned_at: nowFn().toISOString(),
+        });
+      }
+      return pruned;
+    } catch {
+      return 0;
+    }
+  };
+
   const performUpload = async (options?: {
     forceInitial?: boolean;
+    forceFull?: boolean;
     dateKeyOverride?: string;
     scheduleOnlyIfOffline?: boolean;
   }): Promise<DriveUploadResult> => {
@@ -891,12 +1082,11 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
     const storeId = prefs.store_id || 1;
     const userId = prefs.user_id || storeId;
     const deviceId = ensureLocalDeviceId(prefs, deps.savePrefs);
+    const deviceTag = sanitizeDeviceTag(deviceId);
     const storeKey = prefs.google_drive_store_key || buildStoreDriveKey(prefs);
     const lastSyncedSeq = Number(prefs.google_drive_last_sync_seq || 0);
+    const storePending = filterStoreOutboxEvents(await deps.getPendingOutboxEvents(), storeId);
     const isInitial = Boolean(options?.forceInitial || !prefs.google_drive_initial_snapshot_done);
-
-    const pendingAll = await deps.getPendingOutboxEvents();
-    const storePending = filterStoreOutboxEvents(pendingAll, storeId);
     const currentSeq = Math.max(
       await deps.getCurrentDeviceSeq().catch(() => 0),
       storePending.length ? storePending[storePending.length - 1].device_seq : 0,
@@ -913,7 +1103,8 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
       ? filterStoreOutboxEvents(await deps.getAllOutboxEvents(), storeId)
       : storePending.filter((evt) => evt.device_seq > lastSyncedSeq || evt.status !== 'sent');
 
-    const { json, sha256, envelope } = await buildDriveDailyEnvelope({
+    // Build full envelope (minified) and measure pretty JSON equivalent for honest savings metrics.
+    const { json: fullMinifiedJson, sha256: fullDataSha256, envelope: fullEnvelope } = await buildDriveDailyEnvelope({
       state: currentState,
       storeId,
       userId,
@@ -931,29 +1122,196 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
       completenessWarnings: completeness.completenessWarnings,
       now,
     });
+    const prettyEquivalentBytes = new TextEncoder().encode(JSON.stringify(fullEnvelope, null, 2)).byteLength;
 
-    const fileName = `${todayKey}.json`;
+    // P0 Mandatory Pre-Upload Validation Gate: NEVER upload a backup that restore would reject!
+    const preUploadCheck = await verifyDriveEnvelopeIntegrity(fullEnvelope, storeId);
+    if (!preUploadCheck.valid) {
+      throw new DriveUserError(
+        'integrity_failed',
+        `تم إيقاف الرفع لحماية بياناتك لأن التحقق المسبق للنسخة رصد خللاً: ${preUploadCheck.errors[0] || 'بيانات غير مكتملة.'}`,
+        preUploadCheck.errors.join(' | '),
+      );
+    }
+
+    // Content-hash Deduplication: hash BOTH data AND safe store preferences + storeKey
+    // so unchanged states are never re-uploaded, while preference/folder edits ALWAYS sync!
+    const dedupFingerprint = await computeSha256Hex(
+      canonicalizeForChecksum({
+        dataSha256: fullDataSha256,
+        storeKey,
+        storePrefs: safeStorePrefs,
+      }),
+    );
+    const prevUploadedHash = (prefs.google_drive_last_uploaded_sha256 || '').trim().toLowerCase();
+    const canDedupSkip =
+      !options?.forceInitial &&
+      !options?.forceFull &&
+      Boolean(prevUploadedHash) &&
+      prevUploadedHash === dedupFingerprint.toLowerCase() &&
+      Boolean(prefs.google_drive_initial_snapshot_done) &&
+      prefs.google_drive_last_file_id;
+    if (canDedupSkip) {
+      const confirmedIds = storePending
+        .filter((evt) => evt.device_seq <= currentSeq)
+        .map((evt) => evt.event_id);
+      if (confirmedIds.length > 0) {
+        await deps.markOutboxSynced(confirmedIds);
+      }
+      const syncedAt = now.toISOString();
+      const prevSaved = Number(prefs.google_drive_total_saved_bytes || 0);
+      const prevSkips = Number(prefs.google_drive_dedup_skipped_count || 0);
+      await deps.savePrefs({
+        google_drive_last_sync_at: syncedAt,
+        google_drive_last_sync_seq: currentSeq,
+        google_drive_last_backup_mode: 'dedup_skipped',
+        google_drive_dedup_skipped_count: prevSkips + 1,
+        google_drive_total_saved_bytes: prevSaved + prettyEquivalentBytes,
+        google_drive_last_error: '',
+        google_drive_storage_quota_warning: false,
+      });
+      lastErrorKind = null;
+      return {
+        dateKey: todayKey,
+        fileId: prefs.google_drive_last_file_id || '',
+        fileName: prefs.google_drive_last_file_name || '',
+        sizeBytes: 0,
+        sha256: fullDataSha256,
+        lastDeviceSeq: currentSeq,
+        operationsUploaded: 0,
+        syncedAt,
+        isInitialHistoricalSnapshot: false,
+        dataStartDate: completeness.dataStartDate,
+        completenessStatus: completeness.completenessStatus,
+        completenessWarnings: completeness.completenessWarnings,
+        backupMode: 'dedup_skipped',
+        compressed: true,
+        prettyRawBytes: prettyEquivalentBytes,
+        rawBytes: 0,
+        savedBytes: prettyEquivalentBytes,
+        compressionRatioPercent: 100,
+        prunedCount: 0,
+      };
+    }
+
+    // Compress full snapshot with GZIP and verify round-trip SHA-256
+    const fullCompressed = await compressAndVerifyJsonBackup(fullMinifiedJson, prettyEquivalentBytes);
+
+    // Evaluate Smart Incremental Delta vs Full Checkpoint
+    let chosenBackupKind: 'full' | 'incremental' = 'full';
+    let chosenPayload = fullCompressed;
+    let chosenFileName = buildDriveBackupFileName({
+      dateKey: todayKey,
+      backupKind: 'full',
+      deviceTag,
+      compressed: fullCompressed.encoding === 'gzip',
+    });
+    let chosenInnerSha256 = fullDataSha256;
+    let chosenChainIndex = 0;
+    let baseMetaForProps: {
+      baseSnapshotId?: string;
+      baseSnapshotFileName?: string;
+      baseSnapshotSha256?: string;
+    } = {};
+
+    const baseFileId = prefs.google_drive_base_snapshot_id || '';
+    const baseFileName = prefs.google_drive_base_snapshot_file || '';
+    const baseSha = prefs.google_drive_base_snapshot_sha256 || '';
+    const currentChainLen = Number(prefs.google_drive_incremental_chain_len || 0);
+    const cachedBaseState = !isInitial && !options?.forceFull && baseFileName && baseSha && currentChainLen < DEFAULT_INCREMENTAL_CHAIN_MAX_LEN
+      ? readCachedBaseState(storeKey)
+      : null;
+
+    if (cachedBaseState && fullEnvelope.data) {
+      try {
+        const deltaResult = await buildIncrementalDeltaEnvelope({
+          baseState: cachedBaseState,
+          currentState: fullEnvelope.data,
+          storeId,
+          userId,
+          deviceId,
+          storeKey,
+          dateKey: todayKey,
+          baseSnapshotId: baseFileId || null,
+          baseSnapshotFileName: baseFileName,
+          baseSnapshotSha256: baseSha,
+          previousBackupSha256: prevUploadedHash || baseSha,
+          chainIndex: currentChainLen + 1,
+          lastDeviceSeq: currentSeq,
+          dayOperations: fullEnvelope.dayOperations,
+          storePreferences: safeStorePrefs,
+          dataStartDate: completeness.dataStartDate || undefined,
+          completenessStatus: completeness.completenessStatus,
+          completenessWarnings: completeness.completenessWarnings,
+          now,
+        });
+        const deltaCompressed = await compressAndVerifyJsonBackup(deltaResult.json, prettyEquivalentBytes);
+        // Only choose incremental if it is meaningfully smaller (< 80% of compressed full snapshot)
+        if (deltaCompressed.stats.compressedBytes < fullCompressed.stats.compressedBytes * 0.8) {
+          // Verify incremental reconstruction right now in memory BEFORE trusting/uploading it!
+          const checkRebuild = await reconstructStateFromIncremental({
+            baseState: cachedBaseState,
+            baseSha256: baseSha,
+            delta: deltaResult.envelope,
+          });
+          if (checkRebuild.ok) {
+            chosenBackupKind = 'incremental';
+            chosenPayload = deltaCompressed;
+            chosenFileName = buildDriveBackupFileName({
+              dateKey: todayKey,
+              backupKind: 'incremental',
+              deviceTag,
+              compressed: deltaCompressed.encoding === 'gzip',
+            });
+            chosenInnerSha256 = deltaResult.sha256;
+            chosenChainIndex = currentChainLen + 1;
+            baseMetaForProps = {
+              baseSnapshotId: baseFileId,
+              baseSnapshotFileName: baseFileName,
+              baseSnapshotSha256: baseSha,
+            };
+          }
+        }
+      } catch {
+        // Safely fall back to full checkpoint on any delta error
+      }
+    }
+
     const appProperties: Record<string, string> = {
       app: 'baqalaty-pro',
       storeKey,
       storeId: String(storeId),
       dateKey: todayKey,
-      sha256,
+      sha256: chosenInnerSha256,
       lastDeviceSeq: String(currentSeq),
-      operationsCount: String(envelope.operationsCount),
+      operationsCount: String(fullEnvelope.operationsCount),
       formatVersion: String(DRIVE_DAILY_FORMAT_VERSION),
+      backupKind: chosenBackupKind,
+      encoding: chosenPayload.encoding,
+      rawBytes: String(chosenPayload.stats.rawBytes),
+      prettyRawBytes: String(prettyEquivalentBytes),
+      savedBytes: String(chosenPayload.stats.savedVsPrettyBytes),
+      chainIndex: String(chosenChainIndex),
+      deviceTag,
       completenessStatus: completeness.completenessStatus,
       isInitial: isInitial ? '1' : '0',
       ...(completeness.dataStartDate ? { dataStartDate: completeness.dataStartDate } : {}),
+      ...(baseMetaForProps.baseSnapshotId ? { baseSnapshotId: baseMetaForProps.baseSnapshotId } : {}),
+      ...(baseMetaForProps.baseSnapshotFileName ? { baseSnapshotFileName: baseMetaForProps.baseSnapshotFileName } : {}),
+      ...(baseMetaForProps.baseSnapshotSha256 ? { baseSnapshotSha256: baseMetaForProps.baseSnapshotSha256 } : {}),
     };
 
     if (!isOnline()) {
       if (options?.scheduleOnlyIfOffline && prefs.google_drive_store_folder_id) {
         await scheduleWorkerFallback({
           storeFolderId: prefs.google_drive_store_folder_id,
-          fileName,
-          content: json,
-          sha256,
+          fileName: chosenFileName,
+          content: chosenPayload.encoding === 'utf8' ? chosenPayload.utf8 : undefined,
+          base64: chosenPayload.encoding === 'gzip' ? chosenPayload.base64 : undefined,
+          encoding: chosenPayload.encoding,
+          contentType: chosenPayload.encoding === 'gzip' ? 'application/gzip' : 'application/json; charset=UTF-8',
+          sha256: chosenInnerSha256,
+          syncedSeq: currentSeq,
           pendingCount: storePending.length,
           appProperties,
         });
@@ -966,16 +1324,20 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
 
     let folders = await ensureConnectedFolders();
 
-    const uploadWithFolderRecovery = async (payload: {
-      fileName: string;
-      content: string;
-      sha256: string;
-      appProperties: Record<string, string>;
-    }) => {
+    const uploadWithFolderRecovery = async () => {
+      const payloadArgs = {
+        fileName: chosenFileName,
+        content: chosenPayload.encoding === 'utf8' ? chosenPayload.utf8 : undefined,
+        base64: chosenPayload.encoding === 'gzip' ? chosenPayload.base64 : undefined,
+        encoding: chosenPayload.encoding,
+        contentType: chosenPayload.encoding === 'gzip' ? 'application/gzip' : 'application/json; charset=UTF-8',
+        sha256: chosenInnerSha256,
+        appProperties,
+      };
       try {
         return await plugin.uploadSnapshotAtomic({
           storeFolderId: folders.storeFolderId,
-          ...payload,
+          ...payloadArgs,
         });
       } catch (err) {
         const mapped = toUserArabicDriveError(err, 'upload');
@@ -983,7 +1345,7 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
           folders = await ensureConnectedFolders({ forceRefresh: true });
           return await plugin.uploadSnapshotAtomic({
             storeFolderId: folders.storeFolderId,
-            ...payload,
+            ...payloadArgs,
           });
         }
         throw mapped;
@@ -991,55 +1353,16 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
     };
 
     try {
-      // Seal previous day's file before updating today's file across a midnight boundary.
-      const prevDate = prefs.google_drive_last_sync_date;
-      if (prevDate && prevDate < todayKey && !options?.dateKeyOverride) {
-        const sealed = await buildDriveDailyEnvelope({
-          state: currentState,
-          storeId,
-          userId,
-          deviceId,
-          storeKey,
-          dateKey: prevDate,
-          dayEvents: eventsToInclude.filter((e) => e.created_at.slice(0, 10) <= prevDate),
-          lastDeviceSeq: currentSeq,
-          isInitialHistoricalSnapshot: false,
-          storePreferences: safeStorePrefs,
-          dataStartDate: completeness.dataStartDate,
-          accountCreatedAt: completeness.accountCreatedAt,
-          completenessStatus: completeness.completenessStatus,
-          completenessWarnings: completeness.completenessWarnings,
-          now,
-        });
-        await uploadWithFolderRecovery({
-          fileName: `${prevDate}.json`,
-          content: sealed.json,
-          sha256: sealed.sha256,
-          appProperties: {
-            ...appProperties,
-            dateKey: prevDate,
-            sha256: sealed.sha256,
-            isInitial: '0',
-            operationsCount: String(sealed.envelope.operationsCount),
-          },
-        });
-      }
+      const uploaded = await uploadWithFolderRecovery();
 
-      const uploaded = await uploadWithFolderRecovery({
-        fileName,
-        content: json,
-        sha256,
-        appProperties,
-      });
-
-      if (!uploaded.verified || uploaded.verifiedSha256.toLowerCase() !== sha256.toLowerCase()) {
+      if (!uploaded.verified || uploaded.verifiedSha256.toLowerCase() !== chosenInnerSha256.toLowerCase()) {
         throw new DriveUserError(
           'integrity_failed',
           'فشل التحقق من سلامة النسخة الاحتياطية أثناء الرفع. بياناتك المحلية محفوظة.',
         );
       }
 
-      // ONLY mark outbox events as synced AFTER Drive confirms atomic upload + SHA-256 verification!
+      // ONLY mark outbox events as synced AFTER Drive confirms atomic upload + verification!
       const confirmedIds = storePending
         .filter((evt) => evt.device_seq <= currentSeq)
         .map((evt) => evt.event_id);
@@ -1047,7 +1370,17 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
         await deps.markOutboxSynced(confirmedIds);
       }
 
+      // Update cached base state whenever we upload a full checkpoint
+      if (chosenBackupKind === 'full') {
+        writeCachedBaseState(storeKey, fullEnvelope.data);
+      }
+
       const syncedAt = now.toISOString();
+      const uploadedBytes = Number(uploaded.sizeBytes || chosenPayload.stats.compressedBytes);
+      const prevUploadedTotal = Number(prefs.google_drive_total_uploaded_bytes || 0);
+      const prevRawTotal = Number(prefs.google_drive_total_raw_bytes || 0);
+      const prevSavedTotal = Number(prefs.google_drive_total_saved_bytes || 0);
+
       lastErrorKind = null;
       await deps.savePrefs({
         google_drive_last_sync_at: syncedAt,
@@ -1055,18 +1388,36 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
         google_drive_last_sync_date: todayKey,
         google_drive_last_sync_seq: currentSeq,
         google_drive_last_file_id: uploaded.fileId,
-        google_drive_last_file_name: uploaded.name || fileName,
+        google_drive_last_file_name: uploaded.name || chosenFileName,
         google_drive_last_integrity_result: 'verified',
         google_drive_last_error: '',
         google_drive_initial_snapshot_done: true,
+        google_drive_last_uploaded_sha256: dedupFingerprint,
+        google_drive_last_backup_mode: chosenBackupKind,
+        google_drive_incremental_chain_len: chosenBackupKind === 'full' ? 0 : chosenChainIndex,
+        google_drive_total_uploaded_bytes: prevUploadedTotal + uploadedBytes,
+        google_drive_total_raw_bytes: prevRawTotal + prettyEquivalentBytes,
+        google_drive_total_saved_bytes: prevSavedTotal + chosenPayload.stats.savedVsPrettyBytes,
+        google_drive_last_compression_ratio: chosenPayload.stats.savedVsPrettyPercent,
+        google_drive_storage_quota_warning: false,
+        ...(chosenBackupKind === 'full'
+          ? {
+              google_drive_base_snapshot_id: uploaded.fileId,
+              google_drive_base_snapshot_file: uploaded.name || chosenFileName,
+              google_drive_base_snapshot_sha256: fullDataSha256,
+            }
+          : {}),
       });
+
+      // Safe retention pruning ONLY after new verified upload completes
+      const prunedCount = await runSafeRetentionPruning(folders.storeFolderId, storeKey, uploaded.fileId);
 
       return {
         dateKey: todayKey,
         fileId: uploaded.fileId,
-        fileName: uploaded.name || fileName,
-        sizeBytes: uploaded.sizeBytes,
-        sha256,
+        fileName: uploaded.name || chosenFileName,
+        sizeBytes: uploadedBytes,
+        sha256: chosenInnerSha256,
         lastDeviceSeq: currentSeq,
         operationsUploaded: confirmedIds.length,
         syncedAt,
@@ -1074,15 +1425,29 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
         dataStartDate: completeness.dataStartDate,
         completenessStatus: completeness.completenessStatus,
         completenessWarnings: completeness.completenessWarnings,
+        backupMode: chosenBackupKind,
+        compressed: chosenPayload.encoding === 'gzip',
+        prettyRawBytes: prettyEquivalentBytes,
+        rawBytes: chosenPayload.stats.rawBytes,
+        savedBytes: chosenPayload.stats.savedVsPrettyBytes,
+        compressionRatioPercent: chosenPayload.stats.savedVsPrettyPercent,
+        prunedCount,
       };
     } catch (err) {
       const mapped = toUserArabicDriveError(err, 'upload');
+      if (mapped.kind === 'quota_exceeded') {
+        await deps.savePrefs({ google_drive_storage_quota_warning: true });
+      }
       if (mapped.kind === 'offline' || mapped.kind === 'server_error' || mapped.kind === 'rate_limited') {
         await scheduleWorkerFallback({
           storeFolderId: folders.storeFolderId,
-          fileName,
-          content: json,
-          sha256,
+          fileName: chosenFileName,
+          content: chosenPayload.encoding === 'utf8' ? chosenPayload.utf8 : undefined,
+          base64: chosenPayload.encoding === 'gzip' ? chosenPayload.base64 : undefined,
+          encoding: chosenPayload.encoding,
+          contentType: chosenPayload.encoding === 'gzip' ? 'application/gzip' : 'application/json; charset=UTF-8',
+          sha256: chosenInnerSha256,
+          syncedSeq: currentSeq,
           pendingCount: storePending.length,
           appProperties,
         });
@@ -1093,6 +1458,7 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
 
   const uploadNow = async (options?: {
     forceInitial?: boolean;
+    forceFull?: boolean;
     scheduleOnlyIfOffline?: boolean;
   }): Promise<DriveUploadResult> => {
     if (activeUpload) return activeUpload;
@@ -1198,6 +1564,12 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
       google_drive_backups_folder_id: '',
       google_drive_store_folder_id: '',
       google_drive_last_error: '',
+      google_drive_last_uploaded_sha256: '',
+      google_drive_base_snapshot_id: '',
+      google_drive_base_snapshot_file: '',
+      google_drive_base_snapshot_sha256: '',
+      google_drive_incremental_chain_len: 0,
+      google_drive_storage_quota_warning: false,
     });
     return emitStatus();
   };
@@ -1205,7 +1577,7 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
   const listFilesFromFolder = async (folderId: string, fallbackStoreKey: string): Promise<DriveBackupFileSummary[]> => {
     const res = await plugin.listFiles({ storeFolderId: folderId });
     return (res.files || [])
-      .filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/i.test(f.name))
+      .filter((f) => isSupportedDriveBackupFileName(f.name))
       .map((f) => mapDriveFileInfo(f, folderId, fallbackStoreKey));
   };
 
@@ -1284,29 +1656,52 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
     if (files.length === 0) {
       throw new DriveUserError('no_backups', 'لم يتم العثور على نسخ احتياطية لهذا المتجر.');
     }
-
     const prefs = deps.getPrefs();
     const expectedStoreId = prefs.store_id || 1;
+    const useDeepVerify = files.length <= 25;
     const catalog: DriveRestoreCatalogItem[] = [];
 
     for (const file of files) {
+      if (!useDeepVerify && file.storeId !== undefined) {
+        const storeMismatch = file.storeId !== expectedStoreId;
+        const kindLabel = file.backupKind === 'incremental' ? 'متدرجة' : file.backupKind === 'full' ? 'كاملة' : 'قياسية';
+        catalog.push({
+          file,
+          status: storeMismatch ? 'store_mismatch' : 'valid',
+          statusLabelAr: storeMismatch
+            ? 'متجر مختلف'
+            : file.completenessStatus === 'partial'
+              ? `سليمة (${kindLabel} جزئية)`
+              : `سليمة (${kindLabel})`,
+          errorAr: storeMismatch ? 'هذه النسخة لا تخص متجرك.' : null,
+          updatedAt: file.modifiedTime || null,
+          dataStartDate: file.dataStartDate ?? null,
+          storeId: file.storeId ?? null,
+          storeKey: file.storeKey ?? null,
+          lastDeviceSeq: file.lastDeviceSeq ?? 0,
+          operationsCount: file.operationsCount ?? 0,
+          completenessStatus: file.completenessStatus ?? 'complete',
+          completenessWarnings: [],
+          hasStorePreferences: true,
+          isInitialHistoricalSnapshot: Boolean(file.isInitialHistoricalSnapshot),
+          candidate: null,
+        });
+        continue;
+      }
+
       try {
         const downloaded = await plugin.downloadFile({ fileId: file.fileId });
-        const parsed = JSON.parse(downloaded.content);
+        const decoded = await decodeBackupPayloadToJson({ content: downloaded.content, fileName: file.name });
+        let parsed = JSON.parse(decoded.json) as Record<string, unknown>;
+        if (isIncrementalBackupEnvelope(parsed)) {
+          parsed = await resolveAndReconstructIfIncremental(parsed, expectedStoreId);
+        }
         const report = await verifyDriveEnvelopeIntegrity(parsed, expectedStoreId);
         const resolvedStoreId = report.metadata.store_id ?? file.storeId ?? null;
         const resolvedStoreKey = report.storeKey ?? file.storeKey ?? null;
-
         if (report.isStoreMismatch) {
           catalog.push({
-            file: {
-              ...file,
-              storeId: resolvedStoreId ?? undefined,
-              storeKey: resolvedStoreKey ?? undefined,
-              dataStartDate: report.dataStartDate ?? file.dataStartDate,
-              completenessStatus: report.completenessStatus,
-              isInitialHistoricalSnapshot: report.isInitialHistoricalSnapshot,
-            },
+            file: { ...file, storeId: resolvedStoreId ?? undefined, storeKey: resolvedStoreKey ?? undefined },
             status: 'store_mismatch',
             statusLabelAr: 'متجر مختلف',
             errorAr: 'هذه النسخة لا تخص متجرك.',
@@ -1324,20 +1719,12 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
           });
           continue;
         }
-
         if (!report.valid || !report.state || !report.counts) {
           catalog.push({
-            file: {
-              ...file,
-              storeId: resolvedStoreId ?? undefined,
-              storeKey: resolvedStoreKey ?? undefined,
-              dataStartDate: report.dataStartDate ?? file.dataStartDate,
-              completenessStatus: report.completenessStatus,
-              isInitialHistoricalSnapshot: report.isInitialHistoricalSnapshot,
-            },
+            file,
             status: 'corrupt',
             statusLabelAr: 'تالفة',
-            errorAr: 'النسخة الاحتياطية تالفة ولا يمكن استعادتها.',
+            errorAr: report.errors[0] || 'النسخة الاحتياطية تالفة ولا يمكن استعادتها.',
             updatedAt: report.updatedAt,
             dataStartDate: report.dataStartDate,
             storeId: resolvedStoreId,
@@ -1352,7 +1739,6 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
           });
           continue;
         }
-
         const enrichedFile: DriveBackupFileSummary = {
           ...file,
           storeId: resolvedStoreId ?? undefined,
@@ -1361,7 +1747,6 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
           completenessStatus: report.completenessStatus,
           isInitialHistoricalSnapshot: report.isInitialHistoricalSnapshot,
         };
-
         catalog.push({
           file: enrichedFile,
           status: 'valid',
@@ -1400,7 +1785,7 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
           file,
           status: 'corrupt',
           statusLabelAr: 'تالفة',
-          errorAr: 'النسخة الاحتياطية تالفة ولا يمكن استعادتها.',
+          errorAr: mapped.message,
           updatedAt: file.modifiedTime || null,
           dataStartDate: file.dataStartDate ?? null,
           storeId: file.storeId ?? null,
@@ -1415,7 +1800,6 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
         });
       }
     }
-
     return catalog;
   };
 
@@ -1479,7 +1863,11 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
     let parsed: Record<string, unknown>;
     try {
       const downloaded = await plugin.downloadFile({ fileId: candidate.file.fileId });
-      parsed = JSON.parse(downloaded.content) as Record<string, unknown>;
+      const decoded = await decodeBackupPayloadToJson({ content: downloaded.content, fileName: candidate.file.name });
+      parsed = JSON.parse(decoded.json) as Record<string, unknown>;
+      if (isIncrementalBackupEnvelope(parsed)) {
+        parsed = await resolveAndReconstructIfIncremental(parsed, expectedStoreId);
+      }
     } catch (err) {
       throw await recordFailure(err, 'restore');
     }
@@ -1638,6 +2026,9 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
       const cleanNativeError = native.lastBackgroundError
         ? toUserArabicDriveError(native.lastBackgroundError, 'general').message
         : null;
+      if (native.lastWorkerSyncedSeq && native.lastWorkerSyncedSeq > Number(deps.getPrefs().google_drive_last_sync_seq || 0)) {
+        await reconcileWorkerSyncedOutbox(native.lastWorkerSyncedSeq);
+      }
       return emitStatus({
         available: native.available,
         connected: native.connected,
@@ -1658,6 +2049,12 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
       return;
     }
     if (!isOnline()) return;
+    if (typeof plugin.getStatus === 'function') {
+      const native = await plugin.getStatus().catch(() => null);
+      if (native?.lastWorkerSyncedSeq && native.lastWorkerSyncedSeq > Number(prefs.google_drive_last_sync_seq || 0)) {
+        await reconcileWorkerSyncedOutbox(native.lastWorkerSyncedSeq);
+      }
+    }
     const todayKey = getLocalDateKey(nowFn());
     const pending = filterStoreOutboxEvents(await deps.getPendingOutboxEvents().catch(() => []), prefs.store_id || 1);
     const needsRollover = Boolean(prefs.google_drive_last_sync_date && prefs.google_drive_last_sync_date < todayKey);
@@ -1676,7 +2073,11 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
     let parsed: Record<string, unknown>;
     try {
       const downloaded = await plugin.downloadFile({ fileId: file.fileId });
-      parsed = JSON.parse(downloaded.content) as Record<string, unknown>;
+      const decoded = await decodeBackupPayloadToJson({ content: downloaded.content, fileName: file.name });
+      parsed = JSON.parse(decoded.json) as Record<string, unknown>;
+      if (isIncrementalBackupEnvelope(parsed)) {
+        parsed = await resolveAndReconstructIfIncremental(parsed, expectedStoreId);
+      }
     } catch (err) {
       throw await recordFailure(err, 'restore');
     }
@@ -1685,7 +2086,7 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
       throw new DriveUserError('store_mismatch', 'هذه النسخة لا تخص متجرك.');
     }
     if (!report.valid || !report.state || !report.counts) {
-      throw new DriveUserError('integrity_failed', 'النسخة الاحتياطية تالفة ولا يمكن استعادتها.');
+      throw new DriveUserError('integrity_failed', `تعذر التحقق من النسخة: ${report.errors[0] || 'بيانات غير صالحة.'}`);
     }
     return {
       file: {
@@ -1714,15 +2115,120 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
    * Supports full Drive v2 envelopes, IntegrityBackupEnvelope, and DailySyncFileDocument.
    * Restores all database records and safe store preferences atomically as if the app was never deleted.
    */
+  const resolveAndReconstructIfIncremental = async (
+    rawParsed: Record<string, unknown>,
+    expectedStoreId: number,
+  ): Promise<Record<string, unknown>> => {
+    if (!isIncrementalBackupEnvelope(rawParsed)) {
+      return rawParsed;
+    }
+    const delta = rawParsed as unknown as DriveIncrementalBackupEnvelope;
+    let baseState: DatabaseState | null = null;
+    let baseSha = '';
+
+    // 1) Try local base cache if hash matches (fast offline/online path)
+    const cached = readCachedBaseState(delta.storeKey);
+    if (cached) {
+      const cachedSha = await computeSha256Hex(canonicalizeForChecksum(cached));
+      if (cachedSha.toLowerCase() === delta.baseSnapshotSha256.toLowerCase()) {
+        baseState = cached;
+        baseSha = cachedSha;
+      }
+    }
+
+    // 2) Otherwise automatically locate & download base full snapshot from Google Drive!
+    if (!baseState) {
+      if (!isOnline() || !isAvailable() || !deps.getPrefs().google_drive_connected) {
+        throw await recordFailure(
+          new DriveUserError(
+            'integrity_failed',
+            `هذه نسخة متدرجة وتحتاج النسخة الأساسية "${delta.baseSnapshotFileName}" لإعادة البناء. اربط حساب Google Drive بالإنترنت ليتم إحضارها تلقائياً.`,
+          ),
+          'restore',
+        );
+      }
+      const files = await listDailyFiles();
+      const baseFile = files.find(
+        (f) =>
+          (delta.baseSnapshotId && f.fileId === delta.baseSnapshotId) ||
+          f.name.toLowerCase() === delta.baseSnapshotFileName.toLowerCase(),
+      );
+      if (!baseFile) {
+        throw await recordFailure(
+          new DriveUserError(
+            'file_missing',
+            `النسخة الأساسية المطلوبة "${delta.baseSnapshotFileName}" غير موجودة في Google Drive. لم يتم استبدال أي بيانات محلية.`,
+          ),
+          'restore',
+        );
+      }
+      const downloadedBase = await plugin.downloadFile({ fileId: baseFile.fileId });
+      const decodedBase = await decodeBackupPayloadToJson({ content: downloadedBase.content, fileName: baseFile.name });
+      const baseEnvelope = JSON.parse(decodedBase.json) as Record<string, unknown>;
+      const baseVerify = await verifyDriveEnvelopeIntegrity(baseEnvelope, expectedStoreId);
+      if (!baseVerify.valid || !baseVerify.state) {
+        throw await recordFailure(
+          new DriveUserError(
+            'integrity_failed',
+            `تعذر التحقق من سلامة النسخة الأساسية "${delta.baseSnapshotFileName}": ${baseVerify.errors[0] || 'بيانات غير صالحة.'}`,
+          ),
+          'restore',
+        );
+      }
+      baseState = baseVerify.state;
+      baseSha = await computeSha256Hex(canonicalizeForChecksum(baseState));
+    }
+
+    const rebuilt = await reconstructStateFromIncremental({
+      baseState,
+      baseSha256: baseSha,
+      delta,
+    });
+    if (!rebuilt.ok) {
+      throw await recordFailure(new DriveUserError('integrity_failed', rebuilt.errorAr, rebuilt.reasonCode), 'restore');
+    }
+
+    // Wrap reconstructed state into a clean verified DriveDailyBackupEnvelope for executeSafeRestore
+    const full = await buildDriveDailyEnvelope({
+      state: rebuilt.state,
+      storeId: delta.store_id,
+      userId: delta.user_id,
+      deviceId: delta.device_id,
+      storeKey: delta.storeKey,
+      dateKey: delta.dateKey,
+      dayEvents: delta.dayOperations.map((op) => ({
+        ...op,
+        payload_json: '{}',
+        status: 'sent' as const,
+        attempts: 0,
+        last_error: null,
+        operation: (op.operation === 'delete' ? 'delete' : op.operation === 'create' ? 'create' : 'update') as 'create' | 'update' | 'delete',
+      })),
+      lastDeviceSeq: delta.lastDeviceSeq,
+      isInitialHistoricalSnapshot: false,
+      storePreferences: delta.storePreferences,
+      dataStartDate: delta.dataStartDate,
+      completenessStatus: delta.completenessStatus,
+      completenessWarnings: delta.completenessWarnings,
+      now: new Date(delta.updatedAt || nowFn().toISOString()),
+    });
+    return full.envelope as unknown as Record<string, unknown>;
+  };
+
   const restoreFromPickedFile = async (picked: {
     fileName: string;
     content: string;
+    base64?: string;
     sizeBytes?: number;
   }) => {
     let parsed: Record<string, unknown>;
     try {
-      const cleaned = picked.content.replace(/^\uFEFF/, '');
-      const raw = JSON.parse(cleaned);
+      const decoded = await decodeBackupPayloadToJson({
+        content: picked.content,
+        base64: picked.base64,
+        fileName: picked.fileName,
+      });
+      const raw = JSON.parse(decoded.json);
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
         throw new Error('not_object');
       }
@@ -1755,6 +2261,9 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
     // On a fresh/reinstalled empty device, validate strictly against the backup's own store_id
     // so mixed-store tampering is still blocked while allowing seamless device migration.
     const expectedStoreId = isCurrentStoreEmpty && backupStoreId !== null ? backupStoreId : currentStoreId;
+    if (isIncrementalBackupEnvelope(parsed)) {
+      parsed = await resolveAndReconstructIfIncremental(parsed, expectedStoreId);
+    }
     const isDriveV2Envelope = typeof parsed.envelopeSha256 === 'string' && parsed.envelopeSha256.trim().length > 0;
 
     let report: BackupIntegrityReport;
@@ -1770,8 +2279,9 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
         throw await recordFailure(new DriveUserError('store_mismatch', 'هذه النسخة لا تخص متجرك.'), 'restore');
       }
       if (!driveReport.valid || !driveReport.state || !driveReport.counts) {
+        const detail = driveReport.errors[0] || 'النسخة الاحتياطية تالفة ولا يمكن استعادتها.';
         throw await recordFailure(
-          new DriveUserError('integrity_failed', 'النسخة الاحتياطية تالفة ولا يمكن استعادتها.'),
+          new DriveUserError('integrity_failed', `تعذر استعادة النسخة: ${detail}`, driveReport.errors.join(' | ')),
           'restore',
         );
       }
@@ -1795,8 +2305,9 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
         throw await recordFailure(new DriveUserError('store_mismatch', 'هذه النسخة لا تخص متجرك.'), 'restore');
       }
       if (!genericReport.valid || !genericReport.state || !genericReport.counts) {
+        const detail = genericReport.errors[0] || 'النسخة الاحتياطية تالفة ولا يمكن استعادتها.';
         throw await recordFailure(
-          new DriveUserError('integrity_failed', 'النسخة الاحتياطية تالفة ولا يمكن استعادتها.'),
+          new DriveUserError('integrity_failed', `تعذر استعادة النسخة: ${detail}`, genericReport.errors.join(' | ')),
           'restore',
         );
       }
@@ -1813,8 +2324,8 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
       rawPayload: parsed,
       expectedStoreId,
       verifyOptions: isDriveV2Envelope
-        ? { requireMetadata: true, requireSha256: true, allowLegacyWithoutSchemaVersion: false }
-        : { requireMetadata: false, requireSha256: false, allowLegacyWithoutSchemaVersion: true },
+        ? { requireMetadata: true, requireSha256: true, allowLegacyWithoutSchemaVersion: false, allowOrphanHistoricalRefs: true }
+        : { requireMetadata: false, requireSha256: false, allowLegacyWithoutSchemaVersion: true, allowOrphanHistoricalRefs: true },
       getCurrentState: () => deps.getState(),
       mergeState: (currentSnapshot, remoteState) => mergeSanitizedRestoreState(currentSnapshot, remoteState),
       saveSafetySnapshot: (snapshot) => deps.saveLocalSafetySnapshot(snapshot),
@@ -1858,6 +2369,9 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
       })
       .catch(() => undefined);
 
+    if (report.state && resolvedStoreKey) {
+      writeCachedBaseState(resolvedStoreKey, report.state);
+    }
     await emitStatus();
     return {
       fileName: picked.fileName,
@@ -1919,5 +2433,11 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
     listConflicts,
     resolveConflict,
     triggerBackgroundSyncIfNeeded,
+    pruneObsoleteDriveBackups: async () => {
+      const prefs = deps.getPrefs();
+      if (!prefs.google_drive_store_folder_id || !prefs.google_drive_connected) return 0;
+      const storeKey = prefs.google_drive_store_key || buildStoreDriveKey(prefs);
+      return runSafeRetentionPruning(prefs.google_drive_store_folder_id, storeKey, prefs.google_drive_last_file_id || '');
+    },
   };
 }

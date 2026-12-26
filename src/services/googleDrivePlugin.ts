@@ -54,6 +54,8 @@ export interface NativeDriveConnectionStatus {
   lastFileCount?: number;
   lastPendingCount?: number;
   lastIntegrityResult?: string | null;
+  lastWorkerSyncedSeq?: number;
+  lastWorkerUploadedFileName?: string | null;
   needsInteractiveAuth: boolean;
 }
 
@@ -73,6 +75,8 @@ export interface NativePickedBackupFile {
   fileName: string;
   sizeBytes: number;
   content: string;
+  wasCompressed?: boolean;
+  rawSizeBytes?: number;
   uri?: string;
 }
 
@@ -91,23 +95,31 @@ export interface GoogleDriveBackupPluginInterface {
   uploadSnapshotAtomic(options: {
     storeFolderId: string;
     fileName: string;
-    content: string;
+    content?: string;
+    base64?: string;
+    encoding?: 'utf8' | 'gzip';
+    contentType?: string;
     sha256: string;
     appProperties?: Record<string, string>;
-  }): Promise<NativeDriveFileInfo & { verified: boolean; verifiedSha256: string }>;
+  }): Promise<NativeDriveFileInfo & { verified: boolean; verifiedSha256: string; compressed?: boolean }>;
+  deleteFile?(options: { fileId: string }): Promise<{ deleted: boolean; fileId: string }>;
   listFiles(options: { storeFolderId: string }): Promise<{
     files: NativeDriveFileInfo[];
     totalCount?: number;
     folderValid?: boolean;
     nextPageChecked?: boolean;
   }>;
-  downloadFile(options: { fileId: string }): Promise<{ content: string; sizeBytes: number; name: string }>;
+  downloadFile(options: { fileId: string }): Promise<{ content: string; sizeBytes: number; rawSizeBytes?: number; wasCompressed?: boolean; name: string }>;
   pickBackupFileFromDrive?(): Promise<NativePickedBackupFile>;
   stageAndScheduleBackgroundSync(options: {
     storeFolderId: string;
     fileName: string;
-    content: string;
+    content?: string;
+    base64?: string;
+    encoding?: 'utf8' | 'gzip';
+    contentType?: string;
     sha256: string;
+    syncedSeq?: number;
     pendingCount?: number;
     appProperties?: Record<string, string>;
   }): Promise<{ scheduled: boolean; workId: string }>;

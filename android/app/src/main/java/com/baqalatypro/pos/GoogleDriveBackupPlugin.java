@@ -11,6 +11,7 @@ import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.OpenableColumns;
+import android.util.Base64;
 import android.util.Log;
 
 import androidx.activity.result.ActivityResult;
@@ -20,9 +21,11 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.work.BackoffPolicy;
 import androidx.work.Constraints;
+import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.ExistingWorkPolicy;
 import androidx.work.NetworkType;
 import androidx.work.OneTimeWorkRequest;
+import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 
 import com.getcapacitor.JSArray;
@@ -42,6 +45,7 @@ import com.google.android.gms.tasks.Tasks;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -64,6 +68,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.zip.GZIPInputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -82,7 +87,10 @@ public class GoogleDriveBackupPlugin extends Plugin {
     private static final String UNIQUE_WORK_NAME = "baqalaty_google_drive_sync";
     private static final String FOLDER_MIME = "application/vnd.google-apps.folder";
     private static final int MAX_PAGINATION_PAGES = 50;
-    private static final Pattern DAILY_BACKUP_NAME = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}\\.json$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DAILY_BACKUP_NAME = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}(?:_[a-z0-9-]+)?\\.json(\\.gz)?$", Pattern.CASE_INSENSITIVE);
+    static final int MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024; // 64 MB decompression guard
+    static final String DEFAULT_ROOT_FOLDER_NAME = "بقالتي برو";
+    static final String DEFAULT_BACKUPS_FOLDER_NAME = "النسخ الاحتياطية";
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private ActivityResultLauncher<IntentSenderRequest> authResolutionLauncher;
@@ -136,6 +144,8 @@ public class GoogleDriveBackupPlugin extends Plugin {
                 return "خدمة النسخ الاحتياطي عبر Google Drive غير متاحة مؤقتاً. حاول مجدداً لاحقاً.";
             case "folder_missing":
                 return "مجلد النسخ الاحتياطية غير متاح أو تم نقله. جارٍ إعادة تحديد المجلد الصحيح.";
+            case "quota_exceeded":
+                return "مساحة Google Drive ممتلئة ولا يمكن رفع نسخ جديدة حالياً. بياناتك المحلية محفوظة بالكامل؛ يرجى تفريغ مساحة أو تفعيل سياسة الاحتفاظ.";
             case "rate_limited":
                 return "تم إرسال طلبات كثيرة إلى Google Drive. يرجى الانتظار قليلاً ثم المحاولة مجدداً.";
             case "network_error":
@@ -165,7 +175,10 @@ public class GoogleDriveBackupPlugin extends Plugin {
             if (lower.contains("accessnotconfigured") || lower.contains("has not been used in project") || lower.contains("disabled")) {
                 return "api_disabled";
             }
-            if (lower.contains("ratelimit") || lower.contains("userratelimitexceeded") || lower.contains("quotaexceeded")) {
+            if (lower.contains("storagequotaexceeded") || lower.contains("quotaexceeded")) {
+                return "quota_exceeded";
+            }
+            if (lower.contains("ratelimit") || lower.contains("userratelimitexceeded")) {
                 return "rate_limited";
             }
             return "permission_denied";
@@ -323,6 +336,10 @@ public class GoogleDriveBackupPlugin extends Plugin {
                     if (authResult.hasResolution()) {
                         PendingIntent pi = authResult.getPendingIntent();
                         if (pi != null && authResolutionLauncher != null) {
+                            prefs().edit()
+                                    .putString("pendingEmail", email)
+                                    .putString("pendingStoreKey", pendingStoreKey == null ? "" : pendingStoreKey)
+                                    .apply();
                             IntentSenderRequest sender = new IntentSenderRequest.Builder(pi.getIntentSender()).build();
                             authResolutionLauncher.launch(sender);
                         } else {
@@ -348,20 +365,36 @@ public class GoogleDriveBackupPlugin extends Plugin {
     private void handleAuthResolutionResult(ActivityResult result) {
         PluginCall call = pendingConnectCall;
         pendingConnectCall = null;
-        if (call == null) return;
+        String resolvedEmail = pendingAccountEmail;
+        String resolvedStoreKey = pendingStoreKey;
+        if (resolvedEmail == null || resolvedEmail.trim().isEmpty()) {
+            resolvedEmail = prefs().getString("pendingEmail", null);
+        }
+        if (resolvedStoreKey == null || resolvedStoreKey.trim().isEmpty()) {
+            resolvedStoreKey = prefs().getString("pendingStoreKey", "");
+        }
         if (result == null || result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
-            call.reject("تم رفض أو إلغاء صلاحية الوصول إلى Google Drive.", "cancelled");
+            prefs().edit().remove("pendingEmail").remove("pendingStoreKey").apply();
+            if (call != null) {
+                call.reject("تم رفض أو إلغاء صلاحية الوصول إلى Google Drive.", "cancelled");
+            }
             return;
         }
         try {
             AuthorizationResult authResult = Identity.getAuthorizationClient(getContext())
                     .getAuthorizationResultFromIntent(result.getData());
             if (authResult.getAccessToken() == null) {
-                call.reject("لم يتم منح صلاحية الوصول إلى Google Drive.", "permission_denied");
+                if (call != null) {
+                    call.reject("لم يتم منح صلاحية الوصول إلى Google Drive.", "permission_denied");
+                }
                 return;
             }
-            saveConnectedState(pendingAccountEmail, pendingStoreKey);
-            call.resolve(buildStatusObject());
+            if (resolvedEmail != null && !resolvedEmail.trim().isEmpty()) {
+                saveConnectedState(resolvedEmail, resolvedStoreKey);
+            }
+            if (call != null) {
+                call.resolve(buildStatusObject());
+            }
         } catch (Exception e) {
             Log.w(TAG, "Auth resolution error: " + e.getClass().getSimpleName());
             call.reject("تعذر إكمال تفويض حساب Google Drive. حاول مجدداً.", "auth_failed");
@@ -377,14 +410,23 @@ public class GoogleDriveBackupPlugin extends Plugin {
         if (storeKey != null && !storeKey.isEmpty()) {
             ed.putString("storeKey", storeKey);
         }
+        ed.remove("pendingEmail").remove("pendingStoreKey");
         ed.apply();
+        ensurePeriodicSyncScheduled(getContext());
         Log.i(TAG, "Google Drive connected for storeKey=" + (storeKey == null ? "" : storeKey));
     }
 
     @PluginMethod
     public void disconnect(PluginCall call) {
         prefs().edit().clear().apply();
-        WorkManager.getInstance(getContext()).cancelUniqueWork(UNIQUE_WORK_NAME);
+        WorkManager wm = WorkManager.getInstance(getContext());
+        wm.cancelUniqueWork(UNIQUE_WORK_NAME);
+        wm.cancelUniqueWork(GoogleDriveSyncWorker.PERIODIC_WORK_NAME);
+        // Clean any staged local upload file so no store data lingers after disconnect
+        //noinspection ResultOfMethodCallIgnored
+        new File(getContext().getFilesDir(), GoogleDriveSyncWorker.STAGED_CONTENT_FILE).delete();
+        //noinspection ResultOfMethodCallIgnored
+        new File(getContext().getFilesDir(), GoogleDriveSyncWorker.STAGED_META_FILE).delete();
         JSObject res = new JSObject();
         res.put("disconnected", true);
         call.resolve(res);
@@ -566,10 +608,14 @@ public class GoogleDriveBackupPlugin extends Plugin {
         String storeFolderId = call.getString("storeFolderId");
         String fileName = call.getString("fileName");
         String content = call.getString("content");
+        String base64 = call.getString("base64");
+        String encoding = call.getString("encoding", "utf8");
+        String contentType = call.getString("contentType", "gzip".equalsIgnoreCase(encoding) ? "application/gzip" : "application/json; charset=UTF-8");
         String innerSha256 = call.getString("sha256", "");
         JSObject propsObj = call.getObject("appProperties", new JSObject());
 
-        if (storeFolderId == null || fileName == null || content == null) {
+        boolean hasGzipPayload = "gzip".equalsIgnoreCase(encoding) && base64 != null && !base64.trim().isEmpty();
+        if (storeFolderId == null || fileName == null || (!hasGzipPayload && content == null)) {
             call.reject("بيانات رفع النسخة الاحتياطية غير مكتملة.", "invalid_request");
             return;
         }
@@ -587,7 +633,11 @@ public class GoogleDriveBackupPlugin extends Plugin {
                 if (!isFolderAlive(token, storeFolderId)) {
                     throw new DriveHttpException("folder_missing", 404, "storeFolderId_not_alive");
                 }
-                JSONObject uploaded = performAtomicUpload(token, storeFolderId, fileName, content, innerSha256, appProps);
+                byte[] payloadBytes = hasGzipPayload
+                        ? Base64.decode(base64, Base64.DEFAULT)
+                        : content.getBytes(StandardCharsets.UTF_8);
+                boolean isGzip = hasGzipPayload || isGzipBytes(payloadBytes);
+                JSONObject uploaded = performAtomicUploadBytes(token, storeFolderId, fileName, payloadBytes, contentType, isGzip, innerSha256, appProps);
                 String uploadedFileId = uploaded.optString("fileId", "");
                 String uploadedName = uploaded.optString("name", fileName);
                 String nowIso = GoogleDriveSyncWorker.utcIsoNow();
@@ -605,6 +655,36 @@ public class GoogleDriveBackupPlugin extends Plugin {
                         + " folderId=" + storeFolderId + " name=" + uploadedName);
                 JSObject res = JSObject.fromJSONObject(uploaded);
                 call.resolve(res);
+            } catch (Exception e) {
+                rejectClean(call, e, "network_error");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void deleteFile(PluginCall call) {
+        String fileId = call.getString("fileId");
+        if (fileId == null || fileId.trim().isEmpty()) {
+            call.reject("معرّف الملف غير محدد.", "invalid_request");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                String token = acquireSilentToken();
+                httpRequest("DELETE", DRIVE_API_BASE + "/files/" + Uri.encode(fileId.trim()), token, null, null);
+                JSObject res = new JSObject();
+                res.put("deleted", true);
+                res.put("fileId", fileId.trim());
+                call.resolve(res);
+            } catch (DriveHttpException e) {
+                if (e.httpStatus == 404) {
+                    JSObject res = new JSObject();
+                    res.put("deleted", true);
+                    res.put("fileId", fileId.trim());
+                    call.resolve(res);
+                    return;
+                }
+                rejectClean(call, e, "network_error");
             } catch (Exception e) {
                 rejectClean(call, e, "network_error");
             }
@@ -681,7 +761,13 @@ public class GoogleDriveBackupPlugin extends Plugin {
                     throw new DriveHttpException("file_missing", 404, "file_is_trashed");
                 }
                 String contentUrl = DRIVE_API_BASE + "/files/" + Uri.encode(fileId) + "?alt=media";
-                String content = httpRequest("GET", contentUrl, token, null, null);
+                byte[] rawBytes = httpRequestBytes("GET", contentUrl, token, null, null, MAX_DECOMPRESSED_BYTES);
+                boolean wasCompressed = isGzipBytes(rawBytes);
+                byte[] jsonBytes = wasCompressed ? gunzipBytesBounded(rawBytes, MAX_DECOMPRESSED_BYTES) : rawBytes;
+                String content = new String(jsonBytes, StandardCharsets.UTF_8);
+                if (content.startsWith("\uFEFF")) {
+                    content = content.substring(1);
+                }
                 prefs().edit()
                         .putString("lastFileId", fileId)
                         .putString("lastFileName", meta.optString("name", ""))
@@ -689,7 +775,9 @@ public class GoogleDriveBackupPlugin extends Plugin {
                         .apply();
                 JSObject res = new JSObject();
                 res.put("name", meta.optString("name", ""));
-                res.put("sizeBytes", content.getBytes(StandardCharsets.UTF_8).length);
+                res.put("sizeBytes", rawBytes.length);
+                res.put("rawSizeBytes", jsonBytes.length);
+                res.put("wasCompressed", wasCompressed);
                 res.put("content", content);
                 call.resolve(res);
             } catch (Exception e) {
@@ -711,6 +799,8 @@ public class GoogleDriveBackupPlugin extends Plugin {
             driveIntent.addCategory(Intent.CATEGORY_OPENABLE);
             driveIntent.setType("*/*");
             driveIntent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                    "application/gzip",
+                    "application/x-gzip",
                     "application/json",
                     "text/json",
                     "text/plain",
@@ -779,18 +869,22 @@ public class GoogleDriveBackupPlugin extends Plugin {
                         out.write(buf, 0, n);
                     }
                 }
-                byte[] data = out.toByteArray();
-                String content = new String(data, StandardCharsets.UTF_8);
+                byte[] rawData = out.toByteArray();
+                boolean wasCompressed = isGzipBytes(rawData);
+                byte[] jsonBytes = wasCompressed ? gunzipBytesBounded(rawData, MAX_DECOMPRESSED_BYTES) : rawData;
+                String content = new String(jsonBytes, StandardCharsets.UTF_8);
                 if (content.startsWith("\uFEFF")) {
                     content = content.substring(1);
                 }
                 prefs().edit()
                         .putString("lastFileName", fileName)
                         .apply();
-                Log.i(TAG, "Picked backup file from Drive name=" + fileName + " bytes=" + data.length);
+                Log.i(TAG, "Picked backup file from Drive name=" + fileName + " bytes=" + rawData.length + " gzip=" + wasCompressed);
                 JSObject res = new JSObject();
                 res.put("fileName", fileName);
-                res.put("sizeBytes", data.length);
+                res.put("sizeBytes", rawData.length);
+                res.put("rawSizeBytes", jsonBytes.length);
+                res.put("wasCompressed", wasCompressed);
                 res.put("content", content);
                 res.put("uri", uri.toString());
                 call.resolve(res);
@@ -824,25 +918,37 @@ public class GoogleDriveBackupPlugin extends Plugin {
         String storeFolderId = call.getString("storeFolderId");
         String fileName = call.getString("fileName");
         String content = call.getString("content");
+        String base64 = call.getString("base64");
+        String encoding = call.getString("encoding", "utf8");
+        String contentType = call.getString("contentType", "gzip".equalsIgnoreCase(encoding) ? "application/gzip" : "application/json; charset=UTF-8");
         String sha256 = call.getString("sha256", "");
         int pendingCount = call.getInt("pendingCount", 0);
+        int syncedSeq = call.getInt("syncedSeq", 0);
         JSObject appProperties = call.getObject("appProperties", new JSObject());
 
-        if (storeFolderId == null || fileName == null || content == null) {
+        boolean hasGzipPayload = "gzip".equalsIgnoreCase(encoding) && base64 != null && !base64.trim().isEmpty();
+        if (storeFolderId == null || fileName == null || (!hasGzipPayload && content == null)) {
             call.reject("بيانات جدولة المزامنة الخلفية غير مكتملة.", "invalid_request");
             return;
         }
 
         try {
+            byte[] stagedBytes = hasGzipPayload
+                    ? Base64.decode(base64, Base64.DEFAULT)
+                    : content.getBytes(StandardCharsets.UTF_8);
             File contentFile = new File(getContext().getFilesDir(), GoogleDriveSyncWorker.STAGED_CONTENT_FILE);
             try (FileOutputStream out = new FileOutputStream(contentFile, false)) {
-                out.write(content.getBytes(StandardCharsets.UTF_8));
+                out.write(stagedBytes);
             }
             JSONObject meta = new JSONObject();
             meta.put("storeFolderId", storeFolderId);
             meta.put("fileName", fileName);
+            meta.put("encoding", hasGzipPayload ? "gzip" : "utf8");
+            meta.put("contentType", contentType);
             meta.put("sha256", sha256);
             meta.put("pendingCount", pendingCount);
+            meta.put("syncedSeq", syncedSeq);
+            meta.put("storeKey", prefs().getString("storeKey", "store_local_1"));
             meta.put("appProperties", new JSONObject(appProperties.toString()));
             File metaFile = new File(getContext().getFilesDir(), GoogleDriveSyncWorker.STAGED_META_FILE);
             try (FileOutputStream out = new FileOutputStream(metaFile, false)) {
@@ -863,6 +969,7 @@ public class GoogleDriveBackupPlugin extends Plugin {
                     ExistingWorkPolicy.REPLACE,
                     work
             );
+            ensurePeriodicSyncScheduled(getContext());
 
             prefs().edit().putInt("lastPendingCount", pendingCount).apply();
             Log.i(TAG, "Scheduled background Drive sync folderId=" + storeFolderId + " fileName=" + fileName);
@@ -919,6 +1026,8 @@ public class GoogleDriveBackupPlugin extends Plugin {
         obj.put("lastFileCount", p.getInt("lastFileCount", 0));
         obj.put("lastPendingCount", p.getInt("lastPendingCount", 0));
         obj.put("lastIntegrityResult", p.getString("lastIntegrityResult", null));
+        obj.put("lastWorkerSyncedSeq", p.getInt("lastWorkerSyncedSeq", 0));
+        obj.put("lastWorkerUploadedFileName", p.getString("lastWorkerUploadedFileName", null));
         obj.put("needsInteractiveAuth", p.getBoolean("needsInteractiveAuth", false));
         return obj;
     }
@@ -1076,6 +1185,71 @@ public class GoogleDriveBackupPlugin extends Plugin {
      * 4) Lists existing final copies with full nextPageToken pagination.
      * 5) Promotes temp file to YYYY-MM-DD.json, removing superseded duplicates only after verification.
      */
+    static boolean isGzipBytes(byte[] data) {
+        return data != null && data.length >= 2 && (data[0] & 0xFF) == 0x1F && (data[1] & 0xFF) == 0x8B;
+    }
+
+    static byte[] gunzipBytesBounded(byte[] gzData, int maxBytes) throws Exception {
+        try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(gzData));
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int n;
+            while ((n = gis.read(buf)) != -1) {
+                total += n;
+                if (total > maxBytes) {
+                    throw new DriveHttpException("integrity_failed", 0, "decompressed_size_exceeded");
+                }
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private static void ensurePeriodicSyncScheduled(Context context) {
+        try {
+            Constraints constraints = new Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build();
+            PeriodicWorkRequest periodic = new PeriodicWorkRequest.Builder(
+                    GoogleDriveSyncWorker.class,
+                    6,
+                    TimeUnit.HOURS
+            )
+                    .setConstraints(constraints)
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                    .build();
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                    GoogleDriveSyncWorker.PERIODIC_WORK_NAME,
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    periodic
+            );
+        } catch (Exception ignored) {
+            // Scheduling must not block foreground operations
+        }
+    }
+
+    static String recoverStoreFolderInBackground(String token, String storeKey, SharedPreferences prefs) {
+        try {
+            List<FolderCandidate> roots = findFolderCandidates(token, DEFAULT_ROOT_FOLDER_NAME, null);
+            String rootId = roots.isEmpty() ? createFolder(token, DEFAULT_ROOT_FOLDER_NAME, null) : roots.get(0).id;
+            List<FolderCandidate> backups = findFolderCandidates(token, DEFAULT_BACKUPS_FOLDER_NAME, rootId);
+            String backupsId = backups.isEmpty() ? createFolder(token, DEFAULT_BACKUPS_FOLDER_NAME, rootId) : backups.get(0).id;
+            List<FolderCandidate> stores = findFolderCandidates(token, storeKey, backupsId);
+            String storeId = stores.isEmpty()
+                    ? createFolder(token, storeKey, backupsId)
+                    : pickBestStoreFolder(token, stores).folderId;
+            prefs.edit()
+                    .putString("rootFolderId", rootId)
+                    .putString("backupsFolderId", backupsId)
+                    .putString("storeFolderId", storeId)
+                    .apply();
+            return storeId;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     static JSONObject performAtomicUpload(
             String token,
             String storeFolderId,
@@ -1085,6 +1259,23 @@ public class GoogleDriveBackupPlugin extends Plugin {
             Map<String, String> appProps
     ) throws Exception {
         byte[] payloadBytes = content.getBytes(StandardCharsets.UTF_8);
+        return performAtomicUploadBytes(token, storeFolderId, finalFileName, payloadBytes, "application/json; charset=UTF-8", false, innerSha256, appProps);
+    }
+
+    static JSONObject performAtomicUploadBytes(
+            String token,
+            String storeFolderId,
+            String finalFileName,
+            byte[] payloadBytes,
+            String payloadContentType,
+            boolean isGzip,
+            String innerSha256,
+            Map<String, String> appProps
+    ) throws Exception {
+        if (isGzip) {
+            // Pre-upload sanity check: ensure gzip stream decompresses cleanly before wasting Drive bandwidth.
+            gunzipBytesBounded(payloadBytes, MAX_DECOMPRESSED_BYTES);
+        }
         String expectedRawSha256 = sha256Hex(payloadBytes);
         String tempName = finalFileName + ".tmp." + System.currentTimeMillis();
 
@@ -1097,12 +1288,12 @@ public class GoogleDriveBackupPlugin extends Plugin {
             tempMeta.put("appProperties", new JSONObject(appProps));
         }
 
-        // Step 1: Multipart upload of temp file
+        // Step 1: Multipart upload of temp file (binary-safe for gzip)
         String boundary = "baqalaty_" + UUID.randomUUID().toString().replace("-", "");
         ByteArrayOutputStream body = new ByteArrayOutputStream();
         body.write(("--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n").getBytes(StandardCharsets.UTF_8));
         body.write(tempMeta.toString().getBytes(StandardCharsets.UTF_8));
-        body.write(("\r\n--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        body.write(("\r\n--" + boundary + "\r\nContent-Type: " + payloadContentType + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
         body.write(payloadBytes);
         body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
 
@@ -1116,16 +1307,23 @@ public class GoogleDriveBackupPlugin extends Plugin {
         ));
         String tempFileId = created.getString("id");
 
-        // Step 2: Read back and verify raw SHA-256 + byte length BEFORE promoting!
-        String readBack = httpRequest("GET", DRIVE_API_BASE + "/files/" + Uri.encode(tempFileId) + "?alt=media", token, null, null);
-        byte[] readBackBytes = readBack.getBytes(StandardCharsets.UTF_8);
+        // Step 2: Read back raw bytes and verify SHA-256 + byte length (+ gzip decompress sanity) BEFORE promoting!
+        byte[] readBackBytes = httpRequestBytes("GET", DRIVE_API_BASE + "/files/" + Uri.encode(tempFileId) + "?alt=media", token, null, null, MAX_DECOMPRESSED_BYTES);
         String actualRawSha256 = sha256Hex(readBackBytes);
-        if (!actualRawSha256.equalsIgnoreCase(expectedRawSha256) || readBackBytes.length != payloadBytes.length) {
+        boolean gzipOk = true;
+        if (isGzip) {
+            try {
+                gunzipBytesBounded(readBackBytes, MAX_DECOMPRESSED_BYTES);
+            } catch (Exception ex) {
+                gzipOk = false;
+            }
+        }
+        if (!gzipOk || !actualRawSha256.equalsIgnoreCase(expectedRawSha256) || readBackBytes.length != payloadBytes.length) {
             try {
                 httpRequest("DELETE", DRIVE_API_BASE + "/files/" + Uri.encode(tempFileId), token, null, null);
             } catch (Exception ignored) {
             }
-            throw new DriveHttpException("integrity_failed", 0, "temp_sha256_mismatch");
+            throw new DriveHttpException("integrity_failed", 0, gzipOk ? "temp_sha256_mismatch" : "temp_gzip_corrupt");
         }
 
         // Step 3: Check existing final file(s) with the same name using pagination
@@ -1149,7 +1347,7 @@ public class GoogleDriveBackupPlugin extends Plugin {
                 renamePayload.toString().getBytes(StandardCharsets.UTF_8)
         ));
 
-        // Step 5: Remove superseded older copy of the SAME day file only after new verified copy is promoted.
+        // Step 5: Remove superseded older copy of the SAME file name only after new verified copy is promoted.
         for (int i = 0; i < existingFiles.length(); i++) {
             String oldId = existingFiles.getJSONObject(i).optString("id");
             if (!oldId.isEmpty() && !oldId.equals(tempFileId)) {
@@ -1167,6 +1365,7 @@ public class GoogleDriveBackupPlugin extends Plugin {
         result.put("modifiedTime", promoted.optString("modifiedTime", ""));
         result.put("md5Checksum", promoted.optString("md5Checksum", ""));
         result.put("sha256Checksum", promoted.optString("sha256Checksum", actualRawSha256));
+        result.put("compressed", isGzip);
         result.put("verified", true);
         result.put("verifiedSha256", innerSha256 == null || innerSha256.isEmpty() ? actualRawSha256 : innerSha256);
         return result;
@@ -1211,6 +1410,54 @@ public class GoogleDriveBackupPlugin extends Plugin {
             throw new DriveHttpException(errCode, code, "drive_http_" + code);
         }
         return responseText;
+    }
+
+    private static byte[] httpRequestBytes(String method, String urlStr, String token, String contentType, byte[] body, int maxBytes) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setConnectTimeout(20000);
+        conn.setReadTimeout(45000);
+        if ("PATCH".equals(method)) {
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("X-HTTP-Method-Override", "PATCH");
+        } else {
+            conn.setRequestMethod(method);
+        }
+        conn.setRequestProperty("Authorization", "Bearer " + token);
+        if (contentType != null) {
+            conn.setRequestProperty("Content-Type", contentType);
+        }
+        if (body != null) {
+            conn.setDoOutput(true);
+            try (OutputStream out = conn.getOutputStream()) {
+                out.write(body);
+            }
+        }
+        int code = conn.getResponseCode();
+        InputStream stream = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        if (stream != null) {
+            try (InputStream in = stream) {
+                byte[] buf = new byte[16384];
+                int total = 0;
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    total += n;
+                    if (maxBytes > 0 && total > maxBytes) {
+                        conn.disconnect();
+                        throw new DriveHttpException("integrity_failed", 0, "download_size_exceeded");
+                    }
+                    out.write(buf, 0, n);
+                }
+            }
+        }
+        conn.disconnect();
+        byte[] data = out.toByteArray();
+        if (code < 200 || code >= 300) {
+            String errText = new String(data, StandardCharsets.UTF_8);
+            String errCode = classifyHttpError(code, errText);
+            throw new DriveHttpException(errCode, code, "drive_http_" + code);
+        }
+        return data;
     }
 
     private static String escapeDriveQuery(String input) {

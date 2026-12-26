@@ -1324,6 +1324,11 @@ export const SettingsScreen: React.FC<Props> = ({
                 if (typeof restoredPrefs.dark_mode === 'boolean') {
                   setDarkMode(restoredPrefs.dark_mode);
                 }
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('bagalati:store-restored', {
+                    detail: { storeId: restoredPrefs.store_id },
+                  }));
+                }
               }}
             />
           )}
@@ -1613,6 +1618,19 @@ export const SettingsScreen: React.FC<Props> = ({
                 type="button"
                 onClick={() => {
                   db.resetToDefaults();
+                  db.saveSharedPreferences({
+                    google_drive_connected: false,
+                    google_drive_email: '',
+                    google_drive_store_folder_id: '',
+                    google_drive_root_folder_id: '',
+                    google_drive_backups_folder_id: '',
+                    google_drive_initial_snapshot_done: false,
+                    google_drive_last_uploaded_sha256: '',
+                    google_drive_base_snapshot_id: '',
+                    google_drive_base_snapshot_file: '',
+                    google_drive_base_snapshot_sha256: '',
+                    google_drive_incremental_chain_len: 0,
+                  });
                   load();
                   setShowClearConfirm(false);
                   notify('تم مسح بيانات المتجر المحلية');

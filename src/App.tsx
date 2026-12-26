@@ -150,8 +150,41 @@ function AppContent() {
     const onOnline = () => {
       void googleDriveBackup.triggerBackgroundSyncIfNeeded();
     };
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribeMutations = db.subscribeMutations(() => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void googleDriveBackup.triggerBackgroundSyncIfNeeded();
+      }, 20_000);
+    });
+    const onStoreRestored = (event: Event) => {
+      const nextStoreId = (event as CustomEvent<{ storeId?: number }>).detail?.storeId;
+      if (typeof nextStoreId === 'number' && Number.isInteger(nextStoreId) && nextStoreId > 0) {
+        setActiveStoreId(nextStoreId);
+      } else {
+        const prefs = db.getSharedPreferences();
+        if (prefs.store_id) setActiveStoreId(prefs.store_id);
+      }
+    };
+    let appStateHandle: { remove: () => Promise<void> } | null = null;
+    if (Capacitor.isNativePlatform()) {
+      CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) {
+          void googleDriveBackup.triggerBackgroundSyncIfNeeded();
+        }
+      }).then((h) => {
+        appStateHandle = h;
+      }).catch(() => undefined);
+    }
     window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
+    window.addEventListener('bagalati:store-restored', onStoreRestored);
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      unsubscribeMutations();
+      appStateHandle?.remove().catch(() => undefined);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('bagalati:store-restored', onStoreRestored);
+    };
   }, []);
 
   useEffect(() => {

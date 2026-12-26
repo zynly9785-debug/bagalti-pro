@@ -26,6 +26,7 @@ import type {
   DriveConflictRecord,
 } from '../../types/index.ts';
 import { WEB_UNAVAILABLE_MESSAGE } from '../../services/googleDrivePlugin.ts';
+import { bytesToBase64, isGzipBytes } from '../../utils/backupCompression.ts';
 
 interface Props {
   cardClass: string;
@@ -84,6 +85,17 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
     lastFileCount: 0,
     lastIntegrityResult: null,
     duplicateFolderCount: 0,
+    lastBackupMode: null,
+    totalUploadedBytes: 0,
+    totalRawBytes: 0,
+    totalSavedBytes: 0,
+    lastCompressionRatio: 0,
+    dedupSkippedCount: 0,
+    incrementalChainLen: 0,
+    retentionDailyCount: 30,
+    retentionFullCount: 4,
+    lastPrunedCount: 0,
+    storageQuotaWarning: false,
   });
   const [busy, setBusy] = useState(false);
   const [loadingCatalog, setLoadingCatalog] = useState(false);
@@ -172,10 +184,18 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
     try {
       const res = await googleDriveBackup.uploadNow({ forceInitial });
       await loadExtras(true, false);
+      if (res.backupMode === 'dedup_skipped') {
+        onNotify('لم تتغير بيانات متجرك منذ آخر رفع ناجح — تم تخطي التكرار لتوفير مساحة Google Drive.');
+        return;
+      }
+      const modeLabel = res.backupMode === 'incremental' ? 'متدرجة مضغوطة' : 'كاملة مضغوطة';
+      const savedNote = res.compressionRatioPercent && res.compressionRatioPercent > 0
+        ? ` · وُفِّرت ${res.compressionRatioPercent}% من المساحة`
+        : '';
       const partialNote = res.completenessStatus === 'partial'
         ? ' (ملاحظة: بعض البيانات التاريخية السحابية لم يُؤكَّد سحبها بعد)'
         : '';
-      onNotify(`تم رفع النسخة الاحتياطية بنجاح (${res.fileName})${partialNote}.`);
+      onNotify(`تم رفع النسخة الاحتياطية (${modeLabel}) بنجاح (${res.fileName})${savedNote}${partialNote}.`);
     } catch (err) {
       onNotify(toUserArabicDriveError(err, 'upload').message);
     } finally {
@@ -251,10 +271,12 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
     if (!file) return;
     setBusy(true);
     try {
-      const content = await file.text();
+      const rawBuffer = new Uint8Array(await file.arrayBuffer());
+      const compressed = isGzipBytes(rawBuffer);
       const res = await googleDriveBackup.restoreFromPickedFile({
         fileName: file.name,
-        content,
+        content: compressed ? '' : new TextDecoder('utf-8').decode(rawBuffer),
+        base64: compressed ? bytesToBase64(rawBuffer) : undefined,
         sizeBytes: file.size,
       });
       await notifyPickedRestoreSuccess(res);
@@ -430,7 +452,7 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".json,application/json"
+          accept=".json,.gz,application/json,application/gzip,application/x-gzip"
           className="hidden"
           onChange={(e) => void handleFileInputChange(e)}
         />
@@ -533,6 +555,27 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
             </>
           )}
         </div>
+
+        {status.storageQuotaWarning && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-[11px] text-amber-900 flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+            <span>مساحة Google Drive ممتلئة تقريباً. بياناتك المحلية محفوظة بالكامل ولن يُحذف أي سجل. فرّغ مساحة أو راجع سياسة الاحتفاظ.</span>
+          </div>
+        )}
+
+        {status.connected && (
+          <div className="rounded-xl bg-[#1E3A2F]/5 border border-[#1E3A2F]/15 p-2.5 text-[10px] space-y-1">
+            <div className="font-bold text-[11px] text-[#1E3A2F]">ملخص المساحة والتوفير الذكي</div>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+              <div>حجم النسخ المرفوعة: <strong>{formatFileSize(status.totalUploadedBytes)}</strong></div>
+              <div>المساحة الموفّرة: <strong className="text-emerald-700">{formatFileSize(status.totalSavedBytes)}</strong></div>
+              <div>نسبة التوفير (آخر رفع): <strong>{status.lastCompressionRatio}%</strong></div>
+              <div>عمليات التكرار المتخطاة: <strong>{status.dedupSkippedCount}</strong></div>
+              <div>نوع آخر نسخة: <strong>{status.lastBackupMode === 'incremental' ? 'متدرجة' : status.lastBackupMode === 'dedup_skipped' ? 'بلا تغيير' : status.lastBackupMode === 'full' ? 'كاملة' : '—'}</strong></div>
+              <div>سياسة الاحتفاظ: <strong>{status.retentionDailyCount} يوم / {status.retentionFullCount} كاملة</strong></div>
+            </div>
+          </div>
+        )}
 
         {showDiagnostics && (
           <div className="rounded-xl bg-black/5 p-2.5 text-[10px] space-y-1">

@@ -418,7 +418,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
       customer_id: selectedCustomer?.id || null,
       customer_name: selectedCustomer?.name || customerQuery.trim() || undefined,
       discount: discountAmount,
-      created_at: new Date().toLocaleTimeString('ar-YE', { hour: '2-digit', minute: '2-digit' }),
+      created_at: new Date().toISOString(),
     };
 
     db.parkSale(parked);
@@ -1150,7 +1150,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
                       <div>
                         <p className="font-bold text-gray-800">{ps.customer_name || 'زبون عام (بدون اسم)'}</p>
                         <p className="text-[10px] text-gray-400 font-mono">
-                          {ps.created_at} | {itemsCount} قطع | {formatCurrency(total)}
+                          {Number.isFinite(Date.parse(ps.created_at)) ? new Date(ps.created_at).toLocaleTimeString('ar-YE', { hour: '2-digit', minute: '2-digit' }) : ps.created_at} | {itemsCount} قطع | {formatCurrency(total)}
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5">
