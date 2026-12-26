@@ -212,7 +212,7 @@ function attachSyncIds(state: DatabaseState, storeId: number): boolean {
   }
   const quick = state.quick_products || [];
   for (const row of quick) {
-    if (!row.sync_id) {
+    if (row.store_id === storeId && !row.sync_id) {
       row.sync_id = getUuid();
       changed = true;
     }
@@ -471,22 +471,81 @@ export function mergeRemote(state: DatabaseState, remoteRows: SyncRow[], localSt
 
   const quickLocal = state.quick_products || [];
   applyRemoteTombstones(quickLocal, byEntity.get('quick_product') || []);
-  const quickIndex = new Map<string | undefined, number>();
+  const quickByCompositeKey = new Map<string, number>();
+  const quickBySyncId = new Map<string, number>();
+  const productSyncToLocalId = new Map<string, number>(productMap);
+  for (const prod of state.products) {
+    if (prod.store_id === localStoreId && prod.sync_id) {
+      productSyncToLocalId.set(prod.sync_id, prod.id);
+    }
+  }
+  const existingProductIds = new Set(
+    state.products.filter((p) => p.store_id === localStoreId).map((p) => p.id),
+  );
   quickLocal.forEach((row, i) => {
-    if (row.store_id === localStoreId) quickIndex.set(row.sync_id, i);
+    if (row.store_id !== localStoreId) return;
+    const pid = Number(row.product_id);
+    if (Number.isInteger(pid) && pid > 0) {
+      quickByCompositeKey.set(`${localStoreId}:${pid}`, i);
+    }
+    if (row.sync_id) quickBySyncId.set(row.sync_id, i);
   });
   for (const remoteRow of byEntity.get('quick_product') || []) {
     if (remoteRow.deleted_at) continue;
-    const data = remoteRow.record_data;
+    const data = remoteRow.record_data || {};
     const syncId = remoteRow.record_id;
-    const productId = productMap.get(String(data._product_sync_id || '')) ?? numericId(data.product_id, 0);
-    const merged = { store_id: localStoreId, product_id: productId, sync_id: syncId };
-    const oldIndex = quickIndex.get(syncId);
+    const remoteProductSyncId = typeof data._product_sync_id === 'string' && data._product_sync_id.trim()
+      ? data._product_sync_id.trim()
+      : '';
+    let productId: number | undefined;
+    if (remoteProductSyncId && productSyncToLocalId.has(remoteProductSyncId)) {
+      productId = productSyncToLocalId.get(remoteProductSyncId);
+    } else if (!remoteProductSyncId) {
+      const fallback = numericId(data.product_id, 0);
+      if (Number.isInteger(fallback) && fallback > 0) {
+        productId = fallback;
+      }
+    } else {
+      const fallback = numericId(data.product_id, 0);
+      if (Number.isInteger(fallback) && fallback > 0 && existingProductIds.has(fallback)) {
+        productId = fallback;
+      }
+    }
+    if (!productId || !Number.isInteger(productId) || productId <= 0) continue;
+
+    const compositeKey = `${localStoreId}:${productId}`;
+    const remoteTs = syncTime(data, remoteRow.updated_at);
+    const merged: { store_id: number; product_id: number; sync_id: string; _sync_updated_at?: string } = {
+      store_id: localStoreId,
+      product_id: productId,
+      sync_id: syncId,
+      _sync_updated_at: remoteTs,
+    };
+    const compositeIdx = quickByCompositeKey.get(compositeKey);
+    const syncIdx = quickBySyncId.get(syncId);
+    const oldIndex = compositeIdx !== undefined ? compositeIdx : syncIdx;
     if (oldIndex === undefined) {
       quickLocal.push(merged);
-      quickIndex.set(syncId, quickLocal.length - 1);
+      const newIdx = quickLocal.length - 1;
+      quickByCompositeKey.set(compositeKey, newIdx);
+      quickBySyncId.set(syncId, newIdx);
     } else {
-      quickLocal[oldIndex] = merged;
+      const existing = quickLocal[oldIndex] as Record<string, unknown>;
+      const existingTs = syncTime(existing);
+      const existingSyncId = typeof existing.sync_id === 'string' ? existing.sync_id : '';
+      // Always keep a single row per (store_id, product_id); prefer the newer record (tie-break deterministically).
+      const shouldReplace =
+        remoteTs > existingTs ||
+        (remoteTs === existingTs && (!existingSyncId || syncId.localeCompare(existingSyncId) < 0));
+      if (shouldReplace) {
+        const oldPid = Number(existing.product_id);
+        if (Number.isInteger(oldPid) && oldPid > 0 && oldPid !== productId) {
+          quickByCompositeKey.delete(`${localStoreId}:${oldPid}`);
+        }
+        quickLocal[oldIndex] = merged;
+        quickByCompositeKey.set(compositeKey, oldIndex);
+        quickBySyncId.set(syncId, oldIndex);
+      }
     }
   }
   state.quick_products = quickLocal;

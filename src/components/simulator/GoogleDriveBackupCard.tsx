@@ -27,6 +27,14 @@ import type {
 } from '../../types/index.ts';
 import { WEB_UNAVAILABLE_MESSAGE } from '../../services/googleDrivePlugin.ts';
 import { bytesToBase64, isGzipBytes } from '../../utils/backupCompression.ts';
+import { db } from '../../db/sqlite-simulation.ts';
+import { dailyLocalSync } from '../../services/dailyLocalSyncService.ts';
+import {
+  auditDatabaseState,
+  executeSafeRepairWithBackup,
+  REPAIR_ARCHIVE_STORAGE_KEY,
+  type DatabaseIntegrityAuditReport,
+} from '../../services/databaseIntegrityRepair.ts';
 
 interface Props {
   cardClass: string;
@@ -108,6 +116,7 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
   const [restoreCandidate, setRestoreCandidate] = useState<DriveRestoreCandidate | null>(null);
   const [showFiles, setShowFiles] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [integrityReport, setIntegrityReport] = useState<DatabaseIntegrityAuditReport | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const loadExtras = async (connected: boolean, surfaceError = false) => {
@@ -197,7 +206,62 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
         : '';
       onNotify(`تم رفع النسخة الاحتياطية (${modeLabel}) بنجاح (${res.fileName})${savedNote}${partialNote}.`);
     } catch (err) {
-      onNotify(toUserArabicDriveError(err, 'upload').message);
+      const mapped = toUserArabicDriveError(err, 'upload');
+      if (mapped.kind === 'integrity_failed') {
+        const storeId = db.getSharedPreferences().store_id ?? undefined;
+        setIntegrityReport(auditDatabaseState(db.getRawState(), storeId));
+      }
+      onNotify(mapped.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRunIntegrityAudit = () => {
+    const storeId = db.getSharedPreferences().store_id ?? undefined;
+    const report = auditDatabaseState(db.getRawState(), storeId);
+    setIntegrityReport(report);
+    onNotify(report.summaryAr);
+  };
+
+  const handleExecuteSafeRepair = async () => {
+    if (busy || isRestricted) return;
+    setBusy(true);
+    try {
+      const storeId = db.getSharedPreferences().store_id ?? undefined;
+      const result = await executeSafeRepairWithBackup({
+        getState: () => db.getRawState(),
+        expectedStoreId: storeId,
+        applyAtomicState: (nextState) => db.replaceStateAtomic(nextState),
+        rollbackAtomicState: (prevState) => db.replaceStateAtomic(prevState),
+        savePreRepairBackup: async ({ key, json, sha256, createdAt }) => {
+          try {
+            await dailyLocalSync.savePreRestoreSafetySnapshot(JSON.parse(json).state);
+          } catch {
+            // Fall through to guaranteed localStorage copy below.
+          }
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(key, JSON.stringify({ sha256, createdAt, json }));
+          }
+        },
+        saveArchiveRecords: async (entries) => {
+          if (typeof localStorage === 'undefined') return;
+          try {
+            const prev = JSON.parse(localStorage.getItem(REPAIR_ARCHIVE_STORAGE_KEY) || '[]');
+            const next = [...(Array.isArray(prev) ? prev : []), ...entries].slice(-200);
+            localStorage.setItem(REPAIR_ARCHIVE_STORAGE_KEY, JSON.stringify(next));
+          } catch {
+            // Archive write failure must never erase already verified data.
+          }
+        },
+      });
+      setIntegrityReport(auditDatabaseState(db.getRawState(), storeId));
+      if (result.applied) {
+        onRestored();
+      }
+      onNotify(result.messageAr);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'تعذر تنفيذ الإصلاح الآمن للتكرارات.');
     } finally {
       setBusy(false);
     }
@@ -536,7 +600,11 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => setShowDiagnostics((v) => !v)}
+                onClick={() => {
+                  const next = !showDiagnostics;
+                  setShowDiagnostics(next);
+                  if (next) handleRunIntegrityAudit();
+                }}
                 className="w-full rounded-xl border border-black/10 py-1.5 text-[10px] font-semibold flex items-center justify-center gap-1.5 opacity-80"
               >
                 <Info className="w-3.5 h-3.5" />
@@ -555,6 +623,57 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
             </>
           )}
         </div>
+
+        {(status.lastErrorKind === 'integrity_failed' || (integrityReport && !integrityReport.valid)) && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-[11px] text-amber-950 space-y-2">
+            <div className="flex items-start gap-2 font-bold">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+              <span>فحص سلامة المعرّفات والتكرارات</span>
+            </div>
+            <p className="leading-relaxed">
+              {integrityReport?.summaryAr || 'تم إيقاف الرفع لحماية بياناتك بسبب رصد معرّفات مكررة أو خلل هيكلي. يمكنك فحص التفاصيل وإصلاح التكرارات المتطابقة بأمان مع حفظ نسخة احتياطية محلية أولاً.'}
+            </p>
+            {integrityReport && integrityReport.safeRepairableGroups.length > 0 && (
+              <div className="text-[10px] bg-white/70 rounded-lg p-2 space-y-1">
+                {integrityReport.safeRepairableGroups.slice(0, 6).map((g) => (
+                  <div key={`${String(g.collection)}:${g.key}`}>
+                    • الجدول <strong>{String(g.collection)}</strong> — معرّف مكرر <strong>({g.key})</strong> ({g.count} نسخ)
+                  </div>
+                ))}
+              </div>
+            )}
+            {integrityReport && integrityReport.unresolvedConflicts.length > 0 && (
+              <div className="text-[10px] bg-red-50 border border-red-200 text-red-900 rounded-lg p-2 space-y-1">
+                <div className="font-bold">تعارضات تحتاج مراجعة يدوية (لن تُحذف تلقائياً):</div>
+                {integrityReport.unresolvedConflicts.slice(0, 4).map((g) => (
+                  <div key={`conflict:${String(g.collection)}:${g.key}`}>
+                    • <strong>{String(g.collection)}</strong> — ({g.key}) ({g.count} سجلات مختلفة)
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleRunIntegrityAudit}
+                className="flex-1 rounded-lg border border-amber-400 bg-white px-2.5 py-2 text-[11px] font-bold"
+              >
+                فحص قاعدة البيانات
+              </button>
+              {integrityReport && integrityReport.safeRepairableGroups.length > 0 && !isRestricted && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleExecuteSafeRepair()}
+                  className="flex-1 rounded-lg bg-[#1E3A2F] text-white px-2.5 py-2 text-[11px] font-bold disabled:opacity-45"
+                >
+                  إصلاح آمن مع نسخة احتياطية
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {status.storageQuotaWarning && (
           <div className="rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-[11px] text-amber-900 flex items-start gap-2">

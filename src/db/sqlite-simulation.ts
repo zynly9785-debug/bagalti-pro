@@ -413,14 +413,19 @@ export class SQLiteDatabaseHelper {
       if (previous && nextRows === (previousStateRef?.[collection] as unknown)) {
         continue;
       }
+      const rowDiffKey = (r: Record<string, unknown>): string => {
+        if (collection === 'quick_products') {
+          return `${String(r.store_id ?? '')}:${String(r.product_id ?? '')}`;
+        }
+        return String(r.sync_id || r.id || '');
+      };
       const oldById = new Map<string, Record<string, unknown>>();
       for (let i = 0; i < oldRows.length; i += 1) {
-        const old = oldRows[i];
-        oldById.set(String(old.sync_id || old.id || ''), old);
+        oldById.set(rowDiffKey(oldRows[i]), oldRows[i]);
       }
       for (let i = 0; i < nextRows.length; i += 1) {
         const row = nextRows[i];
-        const key = String(row.sync_id || row.id || '');
+        const key = rowDiffKey(row);
         const oldRow = oldById.get(key);
         if (!oldRow) {
           row._sync_updated_at = row._sync_updated_at || timestamp;
@@ -872,26 +877,57 @@ export class SQLiteDatabaseHelper {
   }
 
   public getQuickProducts(store_id: number): Product[] {
-    let ids: number[];
+    let rawIds: number[];
     if (Capacitor.isNativePlatform() && this.nativeStore.isOpen) {
-      ids = (this.state.quick_products || []).filter((entry) => entry.store_id === store_id).map((entry) => entry.product_id);
+      rawIds = (this.state.quick_products || []).filter((entry) => entry.store_id === store_id).map((entry) => entry.product_id);
     } else {
-      try { ids = JSON.parse(localStorage.getItem(`bagalti_quick_${store_id}`) || '[]'); } catch { ids = []; }
+      try {
+        const parsed = JSON.parse(localStorage.getItem(`bagalti_quick_${store_id}`) || '[]');
+        rawIds = Array.isArray(parsed) ? parsed : [];
+      } catch {
+        rawIds = [];
+      }
     }
+    const ids = Array.from(new Set(rawIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)));
     return ids.map((id) => this.state.products.find((product) => product.id === id && product.store_id === store_id && product.is_active === 1)).filter((product): product is Product => !!product);
   }
   public toggleQuickProduct(store_id: number, productId: number) {
-    const ids = (Capacitor.isNativePlatform() && this.nativeStore.isOpen)
-      ? (this.state.quick_products || []).filter((entry) => entry.store_id === store_id).map((entry) => entry.product_id)
-      : JSON.parse(localStorage.getItem(`bagalti_quick_${store_id}`) || '[]') as number[];
-    const next = ids.includes(productId) ? ids.filter(id => id !== productId) : [...ids, productId];
+    if (!Number.isInteger(productId) || productId <= 0) {
+      return this.getQuickProducts(store_id);
+    }
+    let rawIds: number[];
+    if (Capacitor.isNativePlatform() && this.nativeStore.isOpen) {
+      rawIds = (this.state.quick_products || []).filter((entry) => entry.store_id === store_id).map((entry) => entry.product_id);
+    } else {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(`bagalti_quick_${store_id}`) || '[]');
+        rawIds = Array.isArray(parsed) ? parsed : [];
+      } catch {
+        rawIds = [];
+      }
+    }
+    const ids = Array.from(new Set(rawIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)));
+    const removing = ids.includes(productId);
+    const next = removing ? ids.filter((id) => id !== productId) : [...ids, productId];
+    const storeQuickEntries = (this.state.quick_products || []).filter((entry) => entry.store_id === store_id);
     const otherStores = (this.state.quick_products || []).filter((entry) => entry.store_id !== store_id);
-    const oldEntry = (this.state.quick_products || []).find((entry) => entry.store_id === store_id && entry.product_id === productId);
-    const newState = { ...this.state, quick_products: [...otherStores, ...next.map((id) => {
-      const existing = (this.state.quick_products || []).find((entry) => entry.store_id === store_id && entry.product_id === id);
-      return { store_id, product_id: id, ...(existing?.sync_id ? { sync_id: existing.sync_id } : {}) };
-    })] };
-    if (ids.includes(productId)) this.tombstone(newState, store_id, 'quick_product', oldEntry?.sync_id);
+    const matchingOldEntries = storeQuickEntries.filter((entry) => entry.product_id === productId);
+    const newState = {
+      ...this.state,
+      quick_products: [
+        ...otherStores,
+        ...next.map((id) => {
+          const existing = storeQuickEntries.find((entry) => entry.product_id === id);
+          const syncId = existing?.sync_id || (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : undefined);
+          return { store_id, product_id: id, ...(syncId ? { sync_id: syncId } : {}) };
+        }),
+      ],
+    };
+    if (removing) {
+      for (const oldEntry of matchingOldEntries) {
+        this.tombstone(newState, store_id, 'quick_product', oldEntry.sync_id);
+      }
+    }
     this.persist(newState);
     if (!(Capacitor.isNativePlatform() && this.nativeStore.isOpen)) localStorage.setItem(`bagalti_quick_${store_id}`, JSON.stringify(next));
     return this.getQuickProducts(store_id);

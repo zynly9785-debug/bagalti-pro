@@ -304,8 +304,11 @@ export function sanitizeStateForLocalFile(state: DatabaseState): {
 
 function getRecordKey(row: Record<string, unknown>, fallbackIndex: number): string {
   if (row.id !== undefined && row.id !== null) return String(row.id);
-  if (row.sync_id) return String(row.sync_id);
+  if (row.entity !== undefined && row.store_id !== undefined && row.sync_id) {
+    return `${row.store_id}:${row.entity}:${row.sync_id}`;
+  }
   if (row.product_id !== undefined && row.store_id !== undefined) return `${row.store_id}:${row.product_id}`;
+  if (row.sync_id) return String(row.sync_id);
   return `idx_${fallbackIndex}`;
 }
 

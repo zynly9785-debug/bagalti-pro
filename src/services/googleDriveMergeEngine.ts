@@ -70,6 +70,19 @@ function asArray(state: Partial<DatabaseState>, key: keyof DatabaseState): Recor
 }
 
 function stableRecordIdentity(collection: keyof DatabaseState, record: Record<string, unknown>): string {
+  const storeId = record.store_id ?? 'global';
+  // Composite primary-key tables MUST always be keyed by their real PK before sync_id
+  // so two devices with different sync_ids can never insert duplicate composite rows.
+  if (collection === 'quick_products') {
+    const pid = record.product_id ?? record.id ?? JSON.stringify(record);
+    return `quick_products:${storeId}:${pid}`;
+  }
+  if (collection === 'sync_tombstones') {
+    const ent = typeof record.entity === 'string' ? record.entity.trim() : '';
+    const tSyncId = typeof record.sync_id === 'string' ? record.sync_id.trim() : '';
+    return `sync_tombstones:${storeId}:${ent}:${tSyncId}`;
+  }
+
   // Prefer globally unique sync_id / event_id when present so multi-device imports never collide on local autoincrement IDs.
   const syncId = typeof record.sync_id === 'string' && record.sync_id.trim() ? record.sync_id.trim() : null;
   if (syncId) return `${String(collection)}:sync:${syncId}`;
@@ -77,11 +90,7 @@ function stableRecordIdentity(collection: keyof DatabaseState, record: Record<st
   const eventId = typeof record.event_id === 'string' && record.event_id.trim() ? record.event_id.trim() : null;
   if (eventId) return `${String(collection)}:evt:${eventId}`;
 
-  const storeId = record.store_id ?? 'global';
   const id = record.id ?? record.product_id ?? record.phone ?? JSON.stringify(record);
-  if (collection === 'quick_products') {
-    return `quick_products:${storeId}:${record.product_id ?? id}`;
-  }
   return `${String(collection)}:${storeId}:${id}`;
 }
 
@@ -291,8 +300,13 @@ export function mergeDriveSnapshotsSafely(
     if (remoteRows.length === 0) continue;
 
     const byKey = new Map<string, Record<string, unknown>>();
+    const byIntegerId = new Map<number, Record<string, unknown>>();
     for (const row of localRows) {
       byKey.set(stableRecordIdentity(collection, row), row);
+      const nId = Number(row.id);
+      if (collection !== 'quick_products' && Number.isInteger(nId) && nId > 0) {
+        byIntegerId.set(nId, row);
+      }
     }
 
     let added = 0;
@@ -306,8 +320,40 @@ export function mergeDriveSnapshotsSafely(
       const key = stableRecordIdentity(collection, remote);
       const existing = byKey.get(key);
       if (!existing) {
-        localRows.push({ ...remote });
-        byKey.set(key, remote);
+        const remoteIntId = Number(remote.id);
+        if (collection !== 'quick_products' && Number.isInteger(remoteIntId) && remoteIntId > 0 && byIntegerId.has(remoteIntId)) {
+          // Different sync_id colliding on the same primary integer id — preserve local record & log conflict (NEVER create duplicate PK!).
+          const localConflictRow = byIntegerId.get(remoteIntId)!;
+          const differingFields = findDifferingFields(localConflictRow, remote);
+          const conflictId = `${collection}:id_collision:${remoteIntId}:${key}`;
+          if (!conflicts.some((c) => c.conflict_id === conflictId)) {
+            const conflict: DriveConflictRecord = {
+              conflict_id: conflictId,
+              entity: collection,
+              store_id: options.storeId,
+              record_id: String(remoteIntId),
+              local_device_id: options.localDeviceId,
+              remote_device_id: options.remoteDeviceId,
+              local_updated_at: recordTimestamp(localConflictRow),
+              remote_updated_at: recordTimestamp(remote),
+              differing_fields: differingFields.length > 0 ? differingFields : ['sync_id'],
+              local_snapshot: { ...localConflictRow },
+              remote_snapshot: { ...remote },
+              detected_at: nowIso,
+              status: 'pending',
+            };
+            conflicts.push(conflict);
+            newConflicts.push(conflict);
+          }
+          skipped += 1;
+          continue;
+        }
+        const clonedRemote = { ...remote };
+        localRows.push(clonedRemote);
+        byKey.set(key, clonedRemote);
+        if (collection !== 'quick_products' && Number.isInteger(remoteIntId) && remoteIntId > 0) {
+          byIntegerId.set(remoteIntId, clonedRemote);
+        }
         added += 1;
         continue;
       }
@@ -362,6 +408,13 @@ export function mergeDriveSnapshotsSafely(
     const remoteRows = asArray(remoteState, collection);
     if (remoteRows.length === 0) continue;
     const seen = new Set(localRows.map((r) => stableRecordIdentity(collection, r)));
+    const seenIds = new Set(
+      collection === 'sync_tombstones'
+        ? []
+        : localRows
+            .map((r) => (r.id === undefined || r.id === null ? '' : String(r.id).trim()))
+            .filter(Boolean),
+    );
     let added = 0;
     let skipped = 0;
     for (const remote of remoteRows) {
@@ -370,12 +423,17 @@ export function mergeDriveSnapshotsSafely(
         continue;
       }
       const key = stableRecordIdentity(collection, remote);
-      if (seen.has(key)) {
+      const rawId = collection === 'sync_tombstones' || remote.id === undefined || remote.id === null
+        ? ''
+        : String(remote.id).trim();
+      if (seen.has(key) || (rawId && seenIds.has(rawId))) {
         skipped += 1;
         continue;
       }
-      localRows.push({ ...remote });
+      const cloned = { ...remote };
+      localRows.push(cloned);
       seen.add(key);
+      if (rawId) seenIds.add(rawId);
       added += 1;
     }
     (merged as unknown as Record<string, unknown>)[collection] = localRows;

@@ -86,6 +86,9 @@ export function getRecordStableKey(collection: keyof DatabaseState, row: Record<
     const productId = String(row.product_id ?? '');
     if (storeId || productId) return `qp:${storeId}:${productId}`;
   }
+  if (collection === 'sync_tombstones') {
+    return `tomb:${String(row.store_id ?? '')}:${String(row.entity ?? '')}:${String(row.sync_id ?? '')}`;
+  }
   if (row.sync_id !== undefined && row.sync_id !== null && String(row.sync_id).trim() !== '') {
     return `sid:${String(row.sync_id)}`;
   }
@@ -94,9 +97,6 @@ export function getRecordStableKey(collection: keyof DatabaseState, row: Record<
   }
   if (row.id !== undefined && row.id !== null && String(row.id).trim() !== '') {
     return `id:${String(row.id)}`;
-  }
-  if (collection === 'sync_tombstones') {
-    return `tomb:${String(row.store_id ?? '')}:${String(row.entity ?? '')}:${String(row.sync_id ?? '')}`;
   }
   return `idx:${fallbackIndex}`;
 }
