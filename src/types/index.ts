@@ -221,6 +221,12 @@ export interface Sale {
   shift_id?: number;
   is_archived?: boolean;
   archived_at?: string;
+  /** True when created via explicit free-invoice flows (may intentionally have no catalog sale_items). */
+  is_free_invoice?: boolean;
+  /** Optional collision-safe display tag (e.g. DUP-<device>-<id>) when two devices generated the same local ID. */
+  display_ref?: string;
+  origin_device_id?: string;
+  origin_local_id?: number;
 }
 
 export interface ParkedSale {
@@ -424,7 +430,15 @@ export type DriveConflictEntity =
   | 'customers'
   | 'customer_payment_plans'
   | 'quick_products'
-  | 'store_preferences';
+  | 'store_preferences'
+  | 'sales'
+  | 'sale_items'
+  | 'returns'
+  | 'expenses'
+  | 'customer_payments'
+  | 'customer_ledger'
+  | 'drawer_shifts'
+  | 'drawer_close_reports';
 
 export interface DriveConflictRecord {
   conflict_id: string;
@@ -468,4 +482,57 @@ export interface DriveBackupFileSummary {
   savedBytes?: number;
 }
 
+export interface OrphanOperationRecord {
+  id: string;
+  entity: string;
+  record_id: string;
+  reason: string;
+  severity: 'warning' | 'info';
+  detected_at: string;
+  snapshot: Record<string, unknown>;
+}
 
+export type AccountingAuditCode =
+  | 'A-1'
+  | 'A-2'
+  | 'A-3'
+  | 'A-4'
+  | 'A-5'
+  | 'A-6'
+  | 'A-7'
+  | 'A-8'
+  | 'A-9'
+  | 'A-10'
+  | 'A-11'
+  | 'NUM-LARGE'
+  | 'QTY-NONPOSITIVE'
+  | 'DATE-LEGACY'
+  | 'ORPHAN-REF'
+  | 'DUP-RECORD';
+
+export interface AccountingAuditWarning {
+  code: AccountingAuditCode;
+  entity: string;
+  record_id?: string;
+  messageAr: string;
+  severity: 'warning' | 'info';
+}
+
+export interface ReportSnapshot {
+  capturedAt: string;
+  storeId: number;
+  salesCount: number;
+  totalSalesAmount: number;
+  totalSalesPaid: number;
+  totalSalesRemaining: number;
+  estimatedGrossProfit: number;
+  totalReturnsAmount: number;
+  totalExpensesAmount: number;
+  totalPaymentsAmount: number;
+  totalCustomerDebt: number;
+  totalInventoryQty: number;
+  totalInventoryCostValue: number;
+  totalInventorySaleValue: number;
+  drawerShiftsCount: number;
+  openShiftsCount: number;
+}

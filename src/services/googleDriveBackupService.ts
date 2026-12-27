@@ -676,6 +676,7 @@ export async function buildDriveDailyEnvelope(params: {
 export async function verifyDriveEnvelopeIntegrity(
   raw: unknown,
   expectedStoreId: number,
+  options?: { allowDuplicateQuickProducts?: boolean },
 ): Promise<
   BackupIntegrityReport & {
     lastDeviceSeq: number;
@@ -696,6 +697,8 @@ export async function verifyDriveEnvelopeIntegrity(
     requireSha256: true,
     allowLegacyWithoutSchemaVersion: false,
     allowOrphanHistoricalRefs: true,
+    includeAccountingAudit: true,
+    allowDuplicateQuickProducts: Boolean(options?.allowDuplicateQuickProducts),
   });
   const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const lastDeviceSeq = Number.isFinite(Number(obj.lastDeviceSeq)) ? Number(obj.lastDeviceSeq) : 0;
@@ -2274,7 +2277,7 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
     let resolvedStoreKey: string | null = null;
 
     if (isDriveV2Envelope) {
-      const driveReport = await verifyDriveEnvelopeIntegrity(parsed, expectedStoreId);
+      const driveReport = await verifyDriveEnvelopeIntegrity(parsed, expectedStoreId, { allowDuplicateQuickProducts: true });
       if (driveReport.isStoreMismatch) {
         throw await recordFailure(new DriveUserError('store_mismatch', 'هذه النسخة لا تخص متجرك.'), 'restore');
       }
@@ -2297,6 +2300,8 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
         requireMetadata: false,
         requireSha256: false,
         allowLegacyWithoutSchemaVersion: true,
+        allowOrphanHistoricalRefs: true,
+        allowDuplicateQuickProducts: true,
       });
       const isStoreMismatch = genericReport.errors.some(
         (e) => e.includes('متجراً آخر') || e.includes('متجراً مختلفاً') || e.includes('لا يطابق المتجر الحالي'),
@@ -2324,8 +2329,8 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
       rawPayload: parsed,
       expectedStoreId,
       verifyOptions: isDriveV2Envelope
-        ? { requireMetadata: true, requireSha256: true, allowLegacyWithoutSchemaVersion: false, allowOrphanHistoricalRefs: true }
-        : { requireMetadata: false, requireSha256: false, allowLegacyWithoutSchemaVersion: true, allowOrphanHistoricalRefs: true },
+        ? { requireMetadata: true, requireSha256: true, allowLegacyWithoutSchemaVersion: false, allowOrphanHistoricalRefs: true, allowDuplicateQuickProducts: true }
+        : { requireMetadata: false, requireSha256: false, allowLegacyWithoutSchemaVersion: true, allowOrphanHistoricalRefs: true, allowDuplicateQuickProducts: true },
       getCurrentState: () => deps.getState(),
       mergeState: (currentSnapshot, remoteState) => mergeSanitizedRestoreState(currentSnapshot, remoteState),
       saveSafetySnapshot: (snapshot) => deps.saveLocalSafetySnapshot(snapshot),

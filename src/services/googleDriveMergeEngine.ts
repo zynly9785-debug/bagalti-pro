@@ -136,6 +136,11 @@ function cloneState(state: DatabaseState): DatabaseState {
   return JSON.parse(JSON.stringify(state)) as DatabaseState;
 }
 
+function shortDeviceTag(deviceId: string): string {
+  const cleaned = (deviceId || 'dev').replace(/[^a-zA-Z0-9_-]/g, '');
+  return cleaned.length > 12 ? cleaned.slice(0, 12) : (cleaned || 'dev');
+}
+
 function mergeFinancialAppends(
   collection: keyof DatabaseState,
   localRows: Record<string, unknown>[],
@@ -146,7 +151,8 @@ function mergeFinancialAppends(
   conflicts: DriveConflictRecord[],
   newConflicts: DriveConflictRecord[],
   localDeviceId: string,
-): { rows: Record<string, unknown>[]; added: number; skipped: number } {
+  saleIdRemap?: Map<number, number>,
+): { rows: Record<string, unknown>[]; added: number; skipped: number; remappedSaleIds: Map<number, number> } {
   const out = localRows.map((r) => ({ ...r }));
   const byKey = new Map<string, Record<string, unknown>>();
   for (const row of out) {
@@ -155,6 +161,7 @@ function mergeFinancialAppends(
 
   let added = 0;
   let skipped = 0;
+  const remappedSaleIds = new Map<number, number>();
   const usedIds = new Set<number>(
     out.map((r) => Number(r.id)).filter((n) => Number.isInteger(n) && n > 0),
   );
@@ -181,7 +188,7 @@ function mergeFinancialAppends(
         if (!conflicts.some((c) => c.conflict_id === conflictId)) {
           const conflict: DriveConflictRecord = {
             conflict_id: conflictId,
-            entity: 'store_preferences',
+            entity: collection as DriveConflictEntity,
             store_id: storeId,
             record_id: key,
             local_device_id: localDeviceId,
@@ -203,13 +210,45 @@ function mergeFinancialAppends(
     }
 
     const cloned = { ...remote };
+    // Remap child sale_items.sale_id when its parent remote sale collided and was safely assigned a new id.
+    if (collection === 'sale_items' && saleIdRemap && saleIdRemap.size > 0) {
+      const parentSaleId = Number(cloned.sale_id);
+      if (Number.isInteger(parentSaleId) && saleIdRemap.has(parentSaleId)) {
+        cloned.sale_id = saleIdRemap.get(parentSaleId);
+      }
+    }
     const numericId = Number(cloned.id);
     if (Number.isInteger(numericId) && numericId > 0 && usedIds.has(numericId)) {
-      // Different sync_id/event_id colliding on local integer id across two devices → remap id only if no child break.
+      // Different sync_id/event_id colliding on local integer id across two devices → keep BOTH, remap & log conflict!
       const newId = nextIntegerId(out);
       cloned.id = newId;
       cloned.origin_device_id = cloned.origin_device_id || remoteDeviceId;
       cloned.origin_local_id = numericId;
+      if (collection === 'sales') {
+        cloned.display_ref = `DUP-${shortDeviceTag(remoteDeviceId)}-${numericId}`;
+        remappedSaleIds.set(numericId, newId);
+        const existingLocalSale = out.find((r) => Number(r.id) === numericId);
+        const conflictId = `sales:id_collision:${remoteDeviceId}:${numericId}:${key}`;
+        if (existingLocalSale && !conflicts.some((c) => c.conflict_id === conflictId)) {
+          const conflict: DriveConflictRecord = {
+            conflict_id: conflictId,
+            entity: 'sales',
+            store_id: storeId,
+            record_id: String(numericId),
+            local_device_id: localDeviceId,
+            remote_device_id: remoteDeviceId,
+            local_updated_at: recordTimestamp(existingLocalSale),
+            remote_updated_at: recordTimestamp(remote),
+            differing_fields: ['id', 'sync_id'],
+            local_snapshot: { ...existingLocalSale },
+            remote_snapshot: { ...cloned },
+            detected_at: nowIso,
+            status: 'pending',
+          };
+          conflicts.push(conflict);
+          newConflicts.push(conflict);
+        }
+      }
       usedIds.add(newId);
     } else if (Number.isInteger(numericId) && numericId > 0) {
       usedIds.add(numericId);
@@ -219,7 +258,7 @@ function mergeFinancialAppends(
     added += 1;
   }
 
-  return { rows: out, added, skipped };
+  return { rows: out, added, skipped, remappedSaleIds };
 }
 
 /**
@@ -272,6 +311,7 @@ export function mergeDriveSnapshotsSafely(
   const skippedDuplicates: Record<string, number> = {};
 
   // 1) Merge immutable append-only financial collections (no silent overwrite, no double counting).
+  let remappedSaleIds = new Map<number, number>();
   for (const collection of APPEND_ONLY_FINANCIAL_COLLECTIONS) {
     const localRows = asArray(merged, collection);
     const remoteRows = asArray(remoteState, collection);
@@ -287,7 +327,11 @@ export function mergeDriveSnapshotsSafely(
       conflicts,
       newConflicts,
       options.localDeviceId,
+      collection === 'sale_items' ? remappedSaleIds : undefined,
     );
+    if (collection === 'sales') {
+      remappedSaleIds = result.remappedSaleIds;
+    }
     (merged as unknown as Record<string, unknown>)[collection] = result.rows;
     addedCounts[collection] = result.added;
     skippedDuplicates[collection] = result.skipped;
@@ -475,7 +519,8 @@ export function applyConflictResolution(
 ): { nextState: DatabaseState; resolvedConflict: DriveConflictRecord } {
   const nextState = cloneState(state);
   const entity = conflict.entity;
-  if (choice === 'remote' && entity !== 'store_preferences') {
+  const isImmutableFinancial = (APPEND_ONLY_FINANCIAL_COLLECTIONS as ReadonlyArray<string>).includes(entity);
+  if (choice === 'remote' && entity !== 'store_preferences' && !isImmutableFinancial) {
     const rows = asArray(nextState, entity);
     const idx = rows.findIndex((r) => stableRecordIdentity(entity, r) === conflict.record_id);
     if (idx >= 0) {

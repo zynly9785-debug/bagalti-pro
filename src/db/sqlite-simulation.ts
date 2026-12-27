@@ -1251,6 +1251,7 @@ export class SQLiteDatabaseHelper {
       remaining_amount: remaining,
       payment_type: params.paymentType || 'آجل',
       notes: description,
+      is_free_invoice: true,
       idempotency_key: params.idempotencyKey,
       created_at: formattedDate,
       operator_name: activeShift?.operator_name,
@@ -1276,6 +1277,7 @@ export class SQLiteDatabaseHelper {
     notes?: string;
     date?: string;
     idempotencyKey?: string;
+    isFreeInvoice?: boolean;
   }): { sale: Sale; items: SaleItem[]; customer: Customer; customerCreated?: Customer } {
     if (params.idempotencyKey) {
       const existing = this.state.sales.find((s) => s.store_id === storeId && s.idempotency_key === params.idempotencyKey);
@@ -1352,6 +1354,7 @@ export class SQLiteDatabaseHelper {
       remaining_amount: remaining,
       payment_type: remaining > 0 ? 'آجل' : 'نقداً',
       notes: trimmedNotes,
+      ...(params.isFreeInvoice ? { is_free_invoice: true } : {}),
       idempotency_key: params.idempotencyKey,
       created_at: formattedDate,
       operator_name: activeShift?.operator_name,
@@ -1475,6 +1478,7 @@ export class SQLiteDatabaseHelper {
         paidAmount: 0,
         notes: details,
         idempotencyKey: params.idempotencyKey,
+        isFreeInvoice: true,
       });
     }
 
@@ -1501,6 +1505,7 @@ export class SQLiteDatabaseHelper {
       remaining_amount: 0,
       payment_type: 'نقداً',
       notes: details,
+      is_free_invoice: true,
       idempotency_key: params.idempotencyKey,
       created_at: formattedDate,
       operator_name: activeShift?.operator_name,

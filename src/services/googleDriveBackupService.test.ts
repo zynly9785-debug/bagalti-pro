@@ -769,7 +769,11 @@ test('multi-device merge is append-only for financial rows, idempotent on replay
   assert.equal(merged.mergedBalances.totalSalesAmount, 8000);
   assert.equal(merged.skippedDuplicates.sales, 1);
   assert.equal(merged.mergedState.products[0].sale_price, 5000);
-  assert.equal(merged.newConflicts.length, 1);
+  const productConflict = merged.newConflicts.find((c) => c.entity === 'products');
+  const saleCollisionConflict = merged.newConflicts.find((c) => c.entity === 'sales');
+  assert.ok(productConflict, 'Expected products conflict to be preserved');
+  assert.ok(saleCollisionConflict, 'Expected cross-device sales id collision conflict to be logged');
+  assert.equal(merged.newConflicts.length, 2);
 
   const replay = mergeDriveSnapshotsSafely(merged.mergedState, remote, {
     storeId: 1,
@@ -782,7 +786,7 @@ test('multi-device merge is append-only for financial rows, idempotent on replay
 
   const resolved = applyConflictResolution(
     merged.mergedState,
-    merged.newConflicts[0],
+    productConflict,
     'remote',
     '2026-12-25T16:10:00.000Z',
   );

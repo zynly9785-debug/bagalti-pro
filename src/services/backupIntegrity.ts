@@ -4,6 +4,12 @@
  */
 
 import type { DatabaseState } from '../db/sqlite-simulation.ts';
+import type { AccountingAuditWarning, OrphanOperationRecord } from '../types/index.ts';
+import {
+  LARGE_FINANCIAL_WARNING_ABS,
+  MAX_VALID_FINANCIAL_ABS,
+  runAccountingAuditChecks,
+} from './accountingAudit.ts';
 
 export const SUPPORTED_BACKUP_SCHEMA_VERSIONS = [1, 2] as const;
 export const CURRENT_BACKUP_SCHEMA_VERSION = 2 as const;
@@ -101,8 +107,12 @@ export interface VerifyBackupOptions {
   requireSha256?: boolean;
   /** Allow legacy backups without an explicit schemaVersion field (defaults to true). */
   allowLegacyWithoutSchemaVersion?: boolean;
-  /** Treat deleted historical catalog products/archived shifts as warnings rather than rejecting a verified backup. */
+  /** Treat deleted historical catalog products/archived shifts and legacy orphan refs/dates as warnings rather than rejecting a verified backup. */
   allowOrphanHistoricalRefs?: boolean;
+  /** Run non-destructive accounting consistency checks (A-1..A-11) and return structured warnings. */
+  includeAccountingAudit?: boolean;
+  /** Keep first quick_products row and warn instead of rejecting (used when restoring historical backups, never to bypass pre-upload gate). */
+  allowDuplicateQuickProducts?: boolean;
 }
 
 export interface BackupStructureValidationResult {
@@ -116,6 +126,8 @@ export interface BackupStructureValidationResult {
   state?: DatabaseState;
   counts?: BackupCountsSummary;
   balances?: BackupBalancesSummary;
+  orphanOperations?: OrphanOperationRecord[];
+  accountingWarnings?: AccountingAuditWarning[];
 }
 
 export interface BackupIntegrityReport extends BackupStructureValidationResult {
@@ -157,9 +169,94 @@ function normalizeArabicDigits(input: string): string {
     .replace(/[۰-۹]/g, (ch) => String(ch.charCodeAt(0) - 0x06F0));
 }
 
+function stripBidiMarks(input: string): string {
+  return input.replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '');
+}
+
+function parseClockTimePart(rawTime: string): { hh: number; mm: number; ss: number } | null {
+  const cleaned = stripBidiMarks(normalizeArabicDigits(rawTime)).trim();
+  const match = cleaned.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(?:\s*(AM|PM|ص|م|صباحاً|صباحا|مساءً|مساء))?$/i);
+  if (!match) return null;
+  let hh = Number(match[1]);
+  const mm = Number(match[2]);
+  const ss = Number(match[3] || 0);
+  const mer = (match[4] || '').toLowerCase();
+  if (mm < 0 || mm > 59 || ss < 0 || ss > 59) return null;
+  if (mer === 'pm' || mer === 'م' || mer === 'مساءً' || mer === 'مساء') {
+    if (hh >= 1 && hh <= 11) hh += 12;
+  } else if (mer === 'am' || mer === 'ص' || mer === 'صباحاً' || mer === 'صباحا') {
+    if (hh === 12) hh = 0;
+  }
+  if (hh < 0 || hh > 23) return null;
+  return { hh, mm, ss };
+}
+
 export function isLocalizedTimeOnlyString(value: string): boolean {
-  const norm = normalizeArabicDigits(value).trim();
-  return /^\d{1,2}:\d{2}(:\d{2})?(\s*(AM|PM|ص|م|صباحا|مساءً|مساء))?$/i.test(norm);
+  return parseClockTimePart(value) !== null;
+}
+
+/**
+ * Coerces legacy localized timestamps (ar-YE, Arabic-Indic digits, ص/م, time-only) into ISO 8601 UTC strings.
+ * Returns null if the string cannot be interpreted safely as a time/date.
+ */
+export function coerceLegacyTimeString(value: unknown, fallbackDate = '1970-01-01'): string | null {
+  if (typeof value !== 'string') return null;
+  const cleaned = stripBidiMarks(normalizeArabicDigits(value))
+    .replace(/،/g, ' ')
+    .replace(/,/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return null;
+
+  const timeOnly = parseClockTimePart(cleaned);
+  if (timeOnly) {
+    const baseDate = /^\d{4}-\d{2}-\d{2}$/.test(fallbackDate) ? fallbackDate : '1970-01-01';
+    const hh = String(timeOnly.hh).padStart(2, '0');
+    const mm = String(timeOnly.mm).padStart(2, '0');
+    const ss = String(timeOnly.ss).padStart(2, '0');
+    const d = new Date(`${baseDate}T${hh}:${mm}:${ss}.000Z`);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  }
+
+  // DD/MM/YYYY [time]
+  const dmyTime = cleaned.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})(?:[T\s]+(.+))?$/);
+  if (dmyTime) {
+    const [, dStr, mStr, yStr, rest] = dmyTime;
+    const dNum = Number(dStr);
+    const mNum = Number(mStr);
+    if (mNum >= 1 && mNum <= 12 && dNum >= 1 && dNum <= 31) {
+      const datePart = `${yStr}-${mStr.padStart(2, '0')}-${dStr.padStart(2, '0')}`;
+      if (!rest) {
+        const parsed = Date.parse(`${datePart}T00:00:00Z`);
+        return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+      }
+      const clock = parseClockTimePart(rest);
+      if (clock) {
+        const hh = String(clock.hh).padStart(2, '0');
+        const mm = String(clock.mm).padStart(2, '0');
+        const ss = String(clock.ss).padStart(2, '0');
+        const parsed = Date.parse(`${datePart}T${hh}:${mm}:${ss}.000Z`);
+        return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+      }
+    }
+  }
+
+  // YYYY/MM/DD [localized time with ص/م/AM/PM]
+  const ymdTime = cleaned.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})(?:[T\s]+(.+))?$/);
+  if (ymdTime && ymdTime[4]) {
+    const [, yStr, mStr, dStr, rest] = ymdTime;
+    const clock = parseClockTimePart(rest);
+    if (clock) {
+      const datePart = `${yStr}-${mStr.padStart(2, '0')}-${dStr.padStart(2, '0')}`;
+      const hh = String(clock.hh).padStart(2, '0');
+      const mm = String(clock.mm).padStart(2, '0');
+      const ss = String(clock.ss).padStart(2, '0');
+      const parsed = Date.parse(`${datePart}T${hh}:${mm}:${ss}.000Z`);
+      return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+    }
+  }
+
+  return null;
 }
 
 export function normalizeBackupDateString(value: unknown): string | null {
@@ -168,7 +265,7 @@ export function normalizeBackupDateString(value: unknown): string | null {
     return Number.isNaN(d.getTime()) ? null : d.toISOString();
   }
   if (typeof value !== 'string') return null;
-  const raw = normalizeArabicDigits(value).trim();
+  const raw = stripBidiMarks(normalizeArabicDigits(value)).trim();
   if (!raw) return null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
     const parsed = Date.parse(`${raw}T00:00:00Z`);
@@ -179,6 +276,16 @@ export function normalizeBackupDateString(value: unknown): string | null {
   if (ymdSlash) {
     const [, y, m, d, rest] = ymdSlash;
     const datePart = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+    if (rest) {
+      const coercedClock = parseClockTimePart(rest);
+      if (coercedClock) {
+        const hh = String(coercedClock.hh).padStart(2, '0');
+        const mm = String(coercedClock.mm).padStart(2, '0');
+        const ss = String(coercedClock.ss).padStart(2, '0');
+        const parsedClock = Date.parse(`${datePart}T${hh}:${mm}:${ss}.000Z`);
+        if (Number.isFinite(parsedClock)) return new Date(parsedClock).toISOString();
+      }
+    }
     const candidate = rest ? `${datePart}T${rest.trim().replace(/^(\d):/, '0$1:')}` : `${datePart}T00:00:00Z`;
     const parsed = Date.parse(candidate);
     if (Number.isFinite(parsed)) return rest ? new Date(parsed).toISOString() : datePart;
@@ -195,6 +302,8 @@ export function normalizeBackupDateString(value: unknown): string | null {
       if (Number.isFinite(parsed)) return datePart;
     }
   }
+  const coerced = coerceLegacyTimeString(raw);
+  if (coerced && !isLocalizedTimeOnlyString(raw)) return coerced;
   const isoCandidate = raw.includes('T') ? raw : raw.replace(' ', 'T');
   const parsed = Date.parse(isoCandidate);
   if (Number.isFinite(parsed)) {
@@ -299,7 +408,7 @@ function validateNumberField(
   rowIndex: number,
   field: string,
   value: unknown,
-  options?: { allowNegative?: boolean; required?: boolean },
+  options?: { allowNegative?: boolean; required?: boolean; warnings?: string[]; warnOnNegative?: boolean; skipAmountCap?: boolean },
 ): void {
   if (value === undefined || value === null) {
     if (options?.required) {
@@ -311,8 +420,21 @@ function validateNumberField(
     errors.push(`قيمة رقمية غير صالحة في ${entity}[${rowIndex}].${field}.`);
     return;
   }
+  if (!options?.skipAmountCap) {
+    if (Math.abs(value) >= MAX_VALID_FINANCIAL_ABS) {
+      errors.push(`قيمة رقمية متضخمة غير منطقية (>= 1,000,000,000) في ${entity}[${rowIndex}].${field}.`);
+      return;
+    }
+    if (Math.abs(value) >= LARGE_FINANCIAL_WARNING_ABS) {
+      options?.warnings?.push(`تحذير رقمي: قيمة كبيرة (${value}) في ${entity}[${rowIndex}].${field} — تم قبولها للمراجعة.`);
+    }
+  }
   if (!options?.allowNegative && value < 0) {
-    errors.push(`قيمة سالبة غير مسموح بها في ${entity}[${rowIndex}].${field}.`);
+    if (options?.warnOnNegative && options?.warnings) {
+      options.warnings.push(`قيمة سالبة تاريخية (${value}) في ${entity}[${rowIndex}].${field} — حُفظت في سجل المراجعة دون حذف.`);
+    } else {
+      errors.push(`قيمة سالبة غير مسموح بها في ${entity}[${rowIndex}].${field}.`);
+    }
   }
 }
 
@@ -334,7 +456,7 @@ function validateDateField(
   }
   if (isValidDateString(value)) return;
   if (typeof value === 'string' && isLocalizedTimeOnlyString(value) && allowLocalizedFallback) {
-    warnings?.push(`تم قبول وقت محلي قديم في ${entity}[${rowIndex}].${field}.`);
+    warnings?.push(`تم قبول وتحويل وقت محلي قديم في ${entity}[${rowIndex}].${field}.`);
     return;
   }
   if (allowLocalizedFallback && warnings) {
@@ -481,7 +603,11 @@ export function validateBackupStructureSync(
       if (!id) {
         errors.push(`معرّف مفقود أو غير صالح في ${collection}[${i}].`);
       } else if (seen.has(id)) {
-        errors.push(`معرّف مكرر (${id}) في الجدول ${collection}.`);
+        if (options.allowDuplicateQuickProducts && collection === 'quick_products') {
+          warnings.push(`اختصار صنف سريع مكرر (${id}) في quick_products — تم الاحتفاظ بالأول وتسجيل التكرار للمراجعة.`);
+        } else {
+          errors.push(`معرّف مكرر (${id}) في الجدول ${collection}.`);
+        }
       } else {
         seen.add(id);
       }
@@ -558,50 +684,51 @@ export function validateBackupStructureSync(
   users.forEach((u, i) => {
     validateDateField(errors, 'users', i, 'created_at', u.created_at, false, warnings, true);
     if (u.subscription_end !== undefined && u.subscription_end !== null) {
-      validateNumberField(errors, 'users', i, 'subscription_end', u.subscription_end, { allowNegative: false });
+      validateNumberField(errors, 'users', i, 'subscription_end', u.subscription_end, { allowNegative: false, skipAmountCap: true });
     }
   });
   products.forEach((p, i) => {
-    validateNumberField(errors, 'products', i, 'cost_price', p.cost_price, { allowNegative: false, required: true });
-    validateNumberField(errors, 'products', i, 'sale_price', p.sale_price, { allowNegative: false, required: true });
-    validateNumberField(errors, 'products', i, 'quantity', p.quantity, { allowNegative: true, required: true });
+    validateNumberField(errors, 'products', i, 'cost_price', p.cost_price, { allowNegative: false, required: true, warnings });
+    validateNumberField(errors, 'products', i, 'sale_price', p.sale_price, { allowNegative: false, required: true, warnings });
+    validateNumberField(errors, 'products', i, 'quantity', p.quantity, { allowNegative: true, required: true, warnings });
     validateNumberField(errors, 'products', i, 'min_stock', p.min_stock, { allowNegative: false });
     validateDateField(errors, 'products', i, 'expiry_date', p.expiry_date, false, warnings, true);
   });
   customers.forEach((c, i) => {
-    validateNumberField(errors, 'customers', i, 'total_debt', c.total_debt, { allowNegative: true, required: true });
+    validateNumberField(errors, 'customers', i, 'total_debt', c.total_debt, { allowNegative: true, required: true, warnings });
     validateNumberField(errors, 'customers', i, 'opening_balance', c.opening_balance, { allowNegative: true });
     validateNumberField(errors, 'customers', i, 'credit_limit', c.credit_limit, { allowNegative: false });
     validateDateField(errors, 'customers', i, 'next_due_at', c.next_due_at, false, warnings, true);
   });
+  const tolerant = Boolean(options.allowOrphanHistoricalRefs);
   sales.forEach((s, i) => {
-    validateNumberField(errors, 'sales', i, 'total_amount', s.total_amount, { allowNegative: false, required: true });
-    validateNumberField(errors, 'sales', i, 'paid_amount', s.paid_amount, { allowNegative: false, required: true });
-    validateNumberField(errors, 'sales', i, 'remaining_amount', s.remaining_amount, { allowNegative: false, required: true });
-    validateNumberField(errors, 'sales', i, 'discount_amount', s.discount_amount, { allowNegative: false });
-    validateDateField(errors, 'sales', i, 'created_at', s.created_at, true);
+    validateNumberField(errors, 'sales', i, 'total_amount', s.total_amount, { allowNegative: false, required: true, warnings });
+    validateNumberField(errors, 'sales', i, 'paid_amount', s.paid_amount, { allowNegative: false, required: true, warnings });
+    validateNumberField(errors, 'sales', i, 'remaining_amount', s.remaining_amount, { allowNegative: false, required: true, warnings });
+    validateNumberField(errors, 'sales', i, 'discount_amount', s.discount_amount, { allowNegative: false, warnings });
+    validateDateField(errors, 'sales', i, 'created_at', s.created_at, true, warnings, tolerant);
   });
   saleItems.forEach((it, i) => {
-    validateNumberField(errors, 'sale_items', i, 'qty', it.qty, { allowNegative: false, required: true });
-    validateNumberField(errors, 'sale_items', i, 'price', it.price, { allowNegative: false, required: true });
+    validateNumberField(errors, 'sale_items', i, 'qty', it.qty, { allowNegative: false, required: true, warnings, warnOnNegative: tolerant });
+    validateNumberField(errors, 'sale_items', i, 'price', it.price, { allowNegative: false, required: true, warnings });
   });
   returns.forEach((r, i) => {
     validateNumberField(errors, 'returns', i, 'qty', r.qty, { allowNegative: false, required: true });
-    validateNumberField(errors, 'returns', i, 'amount', r.amount, { allowNegative: false, required: true });
+    validateNumberField(errors, 'returns', i, 'amount', r.amount, { allowNegative: false, required: true, warnings });
     validateDateField(errors, 'returns', i, 'created_at', r.created_at, false, warnings, true);
   });
   expenses.forEach((e, i) => {
-    validateNumberField(errors, 'expenses', i, 'amount', e.amount, { allowNegative: false, required: true });
+    validateNumberField(errors, 'expenses', i, 'amount', e.amount, { allowNegative: false, required: true, warnings });
     validateDateField(errors, 'expenses', i, 'date', e.date, false, warnings, true);
     validateDateField(errors, 'expenses', i, 'created_at', e.created_at, false, warnings, true);
   });
   customerPayments.forEach((p, i) => {
-    validateNumberField(errors, 'customer_payments', i, 'amount', p.amount, { allowNegative: false, required: true });
+    validateNumberField(errors, 'customer_payments', i, 'amount', p.amount, { allowNegative: false, required: true, warnings });
     validateDateField(errors, 'customer_payments', i, 'created_at', p.created_at, false, warnings, true);
   });
   customerLedger.forEach((l, i) => {
-    validateNumberField(errors, 'customer_ledger', i, 'debit', l.debit, { allowNegative: false });
-    validateNumberField(errors, 'customer_ledger', i, 'credit', l.credit, { allowNegative: false });
+    validateNumberField(errors, 'customer_ledger', i, 'debit', l.debit, { allowNegative: false, warnings });
+    validateNumberField(errors, 'customer_ledger', i, 'credit', l.credit, { allowNegative: false, warnings });
     validateDateField(errors, 'customer_ledger', i, 'date', l.date, false, warnings, true);
   });
   drawerShifts.forEach((sh, i) => {
@@ -621,10 +748,41 @@ export function validateBackupStructureSync(
   const customerIds = idSets.customers;
   const shiftIds = idSets.drawer_shifts;
 
+  const orphanOperations: OrphanOperationRecord[] = [];
+  const auditDetectedAt = new Date().toISOString();
+  const handleBrokenRef = (
+    entity: string,
+    index: number,
+    row: Record<string, unknown>,
+    reasonMsg: string,
+    reasonCode: string,
+  ) => {
+    if (options.allowOrphanHistoricalRefs) {
+      warnings.push(reasonMsg);
+      orphanOperations.push({
+        id: `orphan:${entity}:${reasonCode}:${String(row.id ?? index)}`,
+        entity,
+        record_id: String(row.id ?? index),
+        reason: reasonCode,
+        severity: 'warning',
+        detected_at: auditDetectedAt,
+        snapshot: { ...row },
+      });
+    } else {
+      errors.push(reasonMsg);
+    }
+  };
+
   saleItems.forEach((it, i) => {
     const saleId = it.sale_id;
     if (saleId === undefined || saleId === null || !saleIds.has(String(saleId))) {
-      errors.push(`علاقة مكسورة: عنصر البيع sale_items[${i}] يشير إلى فاتورة غير موجودة (sale_id=${String(saleId)}).`);
+      handleBrokenRef(
+        'sale_items',
+        i,
+        it,
+        `علاقة مكسورة: عنصر البيع sale_items[${i}] يشير إلى فاتورة غير موجودة (sale_id=${String(saleId)}).`,
+        `missing_sale_${String(saleId)}`,
+      );
     }
     const productId = parsePositiveInt(it.product_id);
     if (productId !== null && !productIds.has(String(productId))) {
@@ -639,40 +797,82 @@ export function validateBackupStructureSync(
 
   sales.forEach((s, i) => {
     if (s.customer_id !== undefined && s.customer_id !== null && !customerIds.has(String(s.customer_id))) {
-      errors.push(`علاقة مكسورة: الفاتورة sales[${i}] تشير إلى عميل غير موجود (customer_id=${String(s.customer_id)}).`);
+      handleBrokenRef(
+        'sales',
+        i,
+        s,
+        `علاقة مكسورة: الفاتورة sales[${i}] تشير إلى عميل غير موجود (customer_id=${String(s.customer_id)}).`,
+        `missing_customer_${String(s.customer_id)}`,
+      );
     }
   });
 
   returns.forEach((r, i) => {
     if (r.sale_id !== undefined && r.sale_id !== null && !saleIds.has(String(r.sale_id))) {
-      errors.push(`علاقة مكسورة: المرتجع returns[${i}] يشير إلى فاتورة غير موجودة (sale_id=${String(r.sale_id)}).`);
+      handleBrokenRef(
+        'returns',
+        i,
+        r,
+        `علاقة مكسورة: المرتجع returns[${i}] يشير إلى فاتورة غير موجودة (sale_id=${String(r.sale_id)}).`,
+        `missing_sale_${String(r.sale_id)}`,
+      );
     }
     if (r.customer_id !== undefined && r.customer_id !== null && !customerIds.has(String(r.customer_id))) {
-      errors.push(`علاقة مكسورة: المرتجع returns[${i}] يشير إلى عميل غير موجود (customer_id=${String(r.customer_id)}).`);
+      handleBrokenRef(
+        'returns',
+        i,
+        r,
+        `علاقة مكسورة: المرتجع returns[${i}] يشير إلى عميل غير موجود (customer_id=${String(r.customer_id)}).`,
+        `missing_customer_${String(r.customer_id)}`,
+      );
     }
   });
 
   customerPayments.forEach((p, i) => {
     if (p.customer_id === undefined || p.customer_id === null || !customerIds.has(String(p.customer_id))) {
-      errors.push(`علاقة مكسورة: سند القبض customer_payments[${i}] يشير إلى عميل غير موجود (customer_id=${String(p.customer_id)}).`);
+      handleBrokenRef(
+        'customer_payments',
+        i,
+        p,
+        `علاقة مكسورة: سند القبض customer_payments[${i}] يشير إلى عميل غير موجود (customer_id=${String(p.customer_id)}).`,
+        `missing_customer_${String(p.customer_id)}`,
+      );
     }
   });
 
   customerLedger.forEach((l, i) => {
     if (l.customer_id === undefined || l.customer_id === null || !customerIds.has(String(l.customer_id))) {
-      errors.push(`علاقة مكسورة: القيد المحاسبي customer_ledger[${i}] يشير إلى عميل غير موجود (customer_id=${String(l.customer_id)}).`);
+      handleBrokenRef(
+        'customer_ledger',
+        i,
+        l,
+        `علاقة مكسورة: القيد المحاسبي customer_ledger[${i}] يشير إلى عميل غير موجود (customer_id=${String(l.customer_id)}).`,
+        `missing_customer_${String(l.customer_id)}`,
+      );
     }
   });
 
   customerPlans.forEach((pl, i) => {
     if (pl.customer_id === undefined || pl.customer_id === null || !customerIds.has(String(pl.customer_id))) {
-      errors.push(`علاقة مكسورة: خطة السداد customer_payment_plans[${i}] تشير إلى عميل غير موجود (customer_id=${String(pl.customer_id)}).`);
+      handleBrokenRef(
+        'customer_payment_plans',
+        i,
+        pl,
+        `علاقة مكسورة: خطة السداد customer_payment_plans[${i}] تشير إلى عميل غير موجود (customer_id=${String(pl.customer_id)}).`,
+        `missing_customer_${String(pl.customer_id)}`,
+      );
     }
   });
 
   customerComms.forEach((cm, i) => {
     if (cm.customer_id === undefined || cm.customer_id === null || !customerIds.has(String(cm.customer_id))) {
-      errors.push(`علاقة مكسورة: سجل التواصل customer_communications[${i}] يشير إلى عميل غير موجود (customer_id=${String(cm.customer_id)}).`);
+      handleBrokenRef(
+        'customer_communications',
+        i,
+        cm,
+        `علاقة مكسورة: سجل التواصل customer_communications[${i}] يشير إلى عميل غير موجود (customer_id=${String(cm.customer_id)}).`,
+        `missing_customer_${String(cm.customer_id)}`,
+      );
     }
   });
 
@@ -709,6 +909,21 @@ export function validateBackupStructureSync(
   }
 
   const typedState = candidate as unknown as DatabaseState;
+  let accountingWarnings: AccountingAuditWarning[] = [];
+  if (options.includeAccountingAudit || options.allowOrphanHistoricalRefs) {
+    const auditResult = runAccountingAuditChecks(typedState, { nowIso: auditDetectedAt });
+    accountingWarnings = auditResult.warnings;
+    for (const w of auditResult.warnings) {
+      warnings.push(`[${w.code}] ${w.messageAr}`);
+    }
+    const existingOrphanIds = new Set(orphanOperations.map((o) => o.id));
+    for (const op of auditResult.orphanOperations) {
+      if (!existingOrphanIds.has(op.id)) {
+        orphanOperations.push(op);
+        existingOrphanIds.add(op.id);
+      }
+    }
+  }
   return {
     valid: true,
     errors: [],
@@ -719,6 +934,8 @@ export function validateBackupStructureSync(
     state: typedState,
     counts: computeBackupCounts(typedState),
     balances: computeBackupBalances(typedState),
+    orphanOperations,
+    accountingWarnings,
   };
 }
 
@@ -840,11 +1057,15 @@ export function verifyPostRestoreState(
   restoredState: DatabaseState,
   expected: Pick<BackupIntegrityReport, 'counts' | 'balances'>,
   expectedStoreId?: number,
-): { valid: boolean; errors: string[] } {
+  options?: { allowOrphanHistoricalRefs?: boolean; allowDuplicateQuickProducts?: boolean },
+): { valid: boolean; errors: string[]; warnings: string[]; orphanOperations: OrphanOperationRecord[]; accountingWarnings: AccountingAuditWarning[] } {
   const errors: string[] = [];
   const check = validateBackupStructureSync(restoredState, {
     expectedStoreId,
     allowLegacyWithoutSchemaVersion: true,
+    allowOrphanHistoricalRefs: options?.allowOrphanHistoricalRefs ?? false,
+    allowDuplicateQuickProducts: options?.allowDuplicateQuickProducts ?? false,
+    includeAccountingAudit: true,
   });
   if (!check.valid) {
     errors.push(...check.errors.map((err) => `فشل فحص العلاقات بعد الاستعادة: ${err}`));
@@ -868,7 +1089,13 @@ export function verifyPostRestoreState(
     }
   }
 
-  return { valid: errors.length === 0, errors };
+  return {
+    valid: errors.length === 0,
+    errors,
+    warnings: check.warnings,
+    orphanOperations: check.orphanOperations || [],
+    accountingWarnings: check.accountingWarnings || [],
+  };
 }
 
 export interface SafeRestoreGateParams {
@@ -928,7 +1155,10 @@ export async function executeSafeRestore(params: SafeRestoreGateParams): Promise
     await params.applyAtomicRestore(merged);
 
     // Step 6: Verify counts, relationships, and balances post-restore.
-    const postCheck = verifyPostRestoreState(params.getCurrentState(), report, params.expectedStoreId);
+    const postCheck = verifyPostRestoreState(params.getCurrentState(), report, params.expectedStoreId, {
+      allowOrphanHistoricalRefs: params.verifyOptions?.allowOrphanHistoricalRefs,
+      allowDuplicateQuickProducts: params.verifyOptions?.allowDuplicateQuickProducts,
+    });
     if (!postCheck.valid) {
       throw new Error(postCheck.errors[0] || 'فشل التحقق من سلامة البيانات بعد الاستعادة.');
     }
