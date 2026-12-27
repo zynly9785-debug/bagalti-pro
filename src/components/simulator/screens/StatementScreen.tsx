@@ -119,17 +119,17 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
   return (
     <div className={`flex-1 flex flex-col ${theme.screenBg} ${theme.textPrimary} overflow-hidden`}>
       {/* Header */}
-      <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between shadow-md border-b border-[#C9A961]/30">
+      <div className="bg-[#0B3D2E] text-white px-3 py-3 flex items-center justify-between gap-2 shadow-md border-b border-[#C9A961]/30 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={() => onNavigate('customers')}
             aria-label="العودة إلى شاشة العملاء"
-            className="p-1.5 hover:bg-white/10 rounded-xl"
+            className="min-h-[42px] min-w-[42px] flex items-center justify-center bg-white/10 hover:bg-white/20 active:scale-95 rounded-xl transition shrink-0"
           >
-            <ArrowRight className="w-4 h-4" />
+            <ArrowRight className="w-5 h-5" />
           </button>
-          <h2 className="font-bold text-sm truncate">كشف الحساب الشامل</h2>
+          <h2 className="font-extrabold text-[15px] truncate">كشف الحساب الشامل</h2>
         </div>
 
         <div className="flex gap-1.5 shrink-0">
@@ -152,16 +152,16 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
               a.click();
               URL.revokeObjectURL(url);
             }}
-            className="bg-white/15 hover:bg-white/25 text-white text-[10px] font-bold px-2.5 py-1.5 rounded-lg"
+            className="min-h-[40px] bg-white/15 hover:bg-white/25 active:scale-95 text-white text-xs font-bold px-3 py-1.5 rounded-xl transition"
           >
             Excel
           </button>
           <button
             type="button"
             onClick={() => setIsShareModalOpen(true)}
-            className="bg-[#1F9D55] hover:bg-[#198748] text-white text-[10px] font-bold px-2.5 py-1.5 rounded-lg flex items-center gap-1"
+            className="min-h-[40px] bg-[#1F9D55] hover:bg-[#198748] active:scale-95 text-white text-xs font-bold px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition"
           >
-            <Share2 className="w-3 h-3" />
+            <Share2 className="w-3.5 h-3.5 shrink-0" />
             <span>مشاركة</span>
           </button>
         </div>
@@ -187,7 +187,7 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
             }`}
           >
             <span className={`text-[10px] block ${theme.textSecondary}`}>إجمالي المديونية:</span>
-            <span className={`text-sm font-extrabold font-mono ${isDarkMode ? 'text-red-300' : 'text-red-700'}`}>
+            <span className={`text-base font-extrabold font-mono tabular-nums ${isDarkMode ? 'text-red-300' : 'text-red-700'}`}>
               {formatCurrency(liveDebt)}
             </span>
           </div>
@@ -205,7 +205,7 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
       )}
 
       {/* Summary Cards */}
-      <div className="px-3 pt-2.5 grid grid-cols-3 gap-2">
+      <div className="px-3 pt-2.5 grid grid-cols-3 gap-2 shrink-0">
         <div className={`${theme.cardBg} border ${theme.borderColor} rounded-xl p-2 text-center`}>
           <p className={`text-[10px] ${theme.textSecondary}`}>إجمالي الفواتير</p>
           <p className="font-bold text-xs font-mono mt-0.5">{formatCurrency(summary.totalInvoices)}</p>
@@ -227,9 +227,9 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="بحث في الفواتير، السندات، الأصناف أو الملاحظات..."
-          className={`w-full ${theme.inputBg} border ${theme.borderColor} rounded-xl px-3 py-2 text-xs`}
+          className={`w-full min-h-[44px] ${theme.inputBg} border ${theme.borderColor} rounded-xl px-3.5 py-2 text-[13px] focus:outline-none focus:ring-2 focus:ring-[#C9A961]/40 focus:border-[#C9A961] transition`}
         />
-        <div className="flex gap-1.5 overflow-x-auto text-[10px] pb-1" role="tablist" aria-label="فلاتر كشف الحساب">
+        <div className="flex gap-1.5 overflow-x-auto text-[11px] pb-1" role="tablist" aria-label="فلاتر كشف الحساب">
           {([
             ['all', 'الكل'],
             ['credit', 'فواتير آجلة'],
@@ -242,7 +242,7 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
               role="tab"
               aria-selected={filter === key}
               onClick={() => setFilter(key)}
-              className={`whitespace-nowrap px-2.5 py-1.5 rounded-lg border font-bold ${
+              className={`whitespace-nowrap min-h-[38px] px-3 py-1.5 rounded-xl border font-bold shrink-0 active:scale-95 transition ${
                 filter === key
                   ? 'bg-[#0B3D2E] text-white border-[#C9A961]'
                   : isDarkMode
@@ -270,7 +270,7 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
               return (
                 <div
                   key={row.uid}
-                  className={`${theme.cardBg} rounded-2xl p-3 border ${theme.borderColor} space-y-2`}
+                  className={`${theme.cardBg} rounded-2xl p-3.5 sm:p-4 border ${theme.borderColor} space-y-2.5 shadow-xs`}
                 >
                   <div className={`flex items-center justify-between pb-1.5 border-b ${theme.borderColor}`}>
                     <div className="flex items-center gap-2">
@@ -316,7 +316,7 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
               return (
                 <div
                   key={row.uid}
-                  className={`${theme.cardBg} rounded-2xl p-3 border ${theme.borderColor} space-y-2`}
+                  className={`${theme.cardBg} rounded-2xl p-3.5 sm:p-4 border ${theme.borderColor} space-y-2.5 shadow-xs`}
                 >
                   <div className={`flex justify-between items-center text-xs pb-1.5 border-b ${theme.borderColor}`}>
                     <div className="flex items-center gap-2">
@@ -391,7 +391,7 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
                       type="button"
                       disabled={isRestricted}
                       onClick={() => { if (!isRestricted) setArchiveSaleId(s.id); }}
-                      className={`mt-1 w-full rounded-xl border py-1.5 text-[10px] font-bold ${
+                      className={`mt-1 w-full min-h-[42px] rounded-xl border py-2 text-xs font-bold active:scale-[0.98] transition ${
                         isDarkMode
                           ? 'border-amber-700 bg-amber-950/50 text-amber-200 hover:bg-amber-950'
                           : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
@@ -427,8 +427,8 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
 
       {/* Archive Sale Confirmation Modal (replaces window.confirm) */}
       {archiveSaleId !== null && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" role="dialog" aria-modal="true">
-          <div className={`${theme.cardBg} w-full max-w-xs rounded-3xl border ${theme.borderColor} p-4 space-y-3`}>
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto" role="dialog" aria-modal="true">
+          <div className={`${theme.cardBg} w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border ${theme.borderColor} p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 shadow-2xl`}>
             <h3 className="font-bold text-sm">أرشفة الفاتورة #{archiveSaleId}</h3>
             <p className={`text-xs ${theme.textSecondary}`}>
               هل تريد أرشفة هذه الفاتورة دون حذفها من كشف الحساب؟
@@ -442,14 +442,14 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
                   setArchiveSaleId(null);
                   loadCustomerData();
                 }}
-                className="flex-1 bg-amber-600 text-white py-2 rounded-xl text-xs font-bold"
+                className="flex-1 min-h-[46px] bg-amber-600 hover:bg-amber-700 text-white py-2.5 rounded-xl text-sm font-bold transition"
               >
                 تأكيد الأرشفة
               </button>
               <button
                 type="button"
                 onClick={() => setArchiveSaleId(null)}
-                className={`flex-1 border py-2 rounded-xl text-xs font-bold ${theme.borderColor}`}
+                className={`flex-1 min-h-[46px] border py-2.5 rounded-xl text-sm font-bold hover:bg-black/5 dark:hover:bg-white/5 transition ${theme.borderColor}`}
               >
                 إلغاء
               </button>

@@ -80,12 +80,12 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="تسجيل سند قبض"
     >
-      <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} shadow-2xl overflow-hidden`}>
+      <div className={`${theme.cardBg} w-full max-w-sm max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border ${theme.borderColor} shadow-2xl overflow-hidden pb-[env(safe-area-inset-bottom)]`}>
         <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between border-b border-[#C9A961]/30">
           <div className="flex items-center gap-2 min-w-0">
             <CreditCard className="w-5 h-5 text-[#C9A961] shrink-0" />
@@ -101,7 +101,7 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
           </button>
         </div>
 
-        <div className="p-4 space-y-3">
+        <div className="p-4 space-y-3.5 overflow-y-auto flex-1">
           {error && (
             <div role="alert" className={`text-xs px-3 py-2 rounded-xl border ${
               isDarkMode ? 'bg-red-950/70 border-red-800 text-red-200' : 'bg-red-50 border-red-200 text-red-800'

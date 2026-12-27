@@ -47,12 +47,12 @@ export const ShareMenuModal: React.FC<ShareMenuModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="خيارات المشاركة"
     >
-      <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} shadow-2xl overflow-hidden`}>
+      <div className={`${theme.cardBg} w-full max-w-sm max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border ${theme.borderColor} shadow-2xl overflow-hidden pb-[env(safe-area-inset-bottom)]`}>
         <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between border-b border-[#C9A961]/30">
           <div className="flex items-center gap-2 min-w-0">
             {pickingSpecific && (

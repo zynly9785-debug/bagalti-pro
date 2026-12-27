@@ -176,12 +176,12 @@ export const CreditInvoiceModal: React.FC<CreditInvoiceModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-3 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="إنشاء فاتورة آجلة"
     >
-      <div className={`${theme.cardBg} w-full max-w-md max-h-[90vh] flex flex-col rounded-3xl border ${theme.borderColor} shadow-2xl overflow-hidden`}>
+      <div className={`${theme.cardBg} w-full max-w-md max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-3xl pb-[env(safe-area-inset-bottom)] border ${theme.borderColor} shadow-2xl overflow-hidden`}>
         {/* Header */}
         <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between border-b border-[#C9A961]/30">
           <div className="flex items-center gap-2 min-w-0">

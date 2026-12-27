@@ -28,12 +28,12 @@ export const OutboxQueueModal: React.FC<OutboxQueueModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="طابور الإرسال المحلي"
     >
-      <div className={`${theme.cardBg} w-full max-w-md max-h-[85vh] flex flex-col rounded-3xl border ${theme.borderColor} shadow-2xl overflow-hidden`}>
+      <div className={`${theme.cardBg} w-full max-w-md max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-3xl pb-[env(safe-area-inset-bottom)] border ${theme.borderColor} shadow-2xl overflow-hidden`}>
         <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between border-b border-[#C9A961]/30">
           <div className="flex items-center gap-2">
             <Clock className="w-4 h-4 text-[#C9A961]" />

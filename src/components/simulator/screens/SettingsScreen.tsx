@@ -598,22 +598,25 @@ export const SettingsScreen: React.FC<Props> = ({
     }
   };
 
-  const card = `rounded-2xl border p-4 space-y-4 ${theme.cardBg}`;
-  const label = `block text-xs font-bold ${theme.textPrimary}`;
-  const input = `mt-1 w-full rounded-xl border px-3 py-2.5 text-sm ${theme.inputBg}`;
+  const card = `rounded-2xl border p-4 sm:p-5 space-y-4 shadow-xs ${theme.cardBg} ${theme.borderColor}`;
+  const label = `block text-[13px] font-bold leading-snug ${theme.textPrimary}`;
+  const input = `mt-1.5 w-full min-h-[46px] rounded-xl border px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/40 focus:border-emerald-600 transition ${theme.inputBg} ${theme.borderColor}`;
   const switchRow = (title: string, subtitle: string, value: boolean, on: () => void, disabled = false) => (
-    <div className={`flex items-center justify-between rounded-xl border p-3 ${theme.secondaryBox}`}>
-      <div>
-        <p className="text-xs font-bold">{title}</p>
-        <p className={`mt-1 text-[10px] ${theme.textSecondary}`}>{subtitle}</p>
+    <div className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-3 min-h-[58px] ${theme.secondaryBox} ${theme.borderColor}`}>
+      <div className="min-w-0 flex-1">
+        <p className="text-[13px] font-bold leading-snug">{title}</p>
+        <p className={`mt-0.5 text-[11px] leading-relaxed ${theme.textSecondary}`}>{subtitle}</p>
       </div>
       <button
         type="button"
+        role="switch"
+        aria-checked={value}
+        aria-label={title}
         disabled={disabled}
         onClick={on}
-        className={`relative h-7 w-12 shrink-0 rounded-full disabled:opacity-40 ${value ? 'bg-emerald-700' : 'bg-gray-400'}`}
+        className={`relative h-8 w-14 shrink-0 rounded-full transition-colors disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-emerald-600/40 ${value ? 'bg-emerald-700' : 'bg-gray-400 dark:bg-slate-600'}`}
       >
-        <span className={`absolute top-0.5 h-6 w-6 rounded-full bg-white transition ${value ? 'right-0.5' : 'left-0.5'}`} />
+        <span className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow-sm transition-all ${value ? 'right-1' : 'left-1'}`} />
       </button>
     </div>
   );
@@ -622,14 +625,19 @@ export const SettingsScreen: React.FC<Props> = ({
 
   return (
     <div className={`flex-1 flex flex-col overflow-hidden ${theme.screenBg}`}>
-      <header className="flex items-center justify-between bg-[#0B3D2E] p-3.5 text-white">
-        <div className="flex items-center gap-2">
-          <button onClick={() => onNavigate('dashboard')} aria-label="رجوع">
+      <header className="flex items-center justify-between gap-2 bg-[#0B3D2E] px-3 py-3 text-white border-b border-[#C9A961]/30 shadow-sm shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={() => onNavigate('dashboard')}
+            aria-label="رجوع"
+            className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 transition shrink-0"
+          >
             <ArrowRight className="h-5 w-5" />
           </button>
-          <div>
-            <h1 className="text-sm font-bold">الإعدادات والمظهر والنسخ الاحتياطي</h1>
-            <p className="mt-0.5 text-[10px] text-emerald-100">
+          <div className="min-w-0">
+            <h1 className="text-[15px] font-extrabold leading-tight truncate">الإعدادات والمظهر والنسخ الاحتياطي</h1>
+            <p className="mt-0.5 text-[11px] text-emerald-100/90 leading-tight truncate">
               {isRestricted
                 ? restriction.reason === 'expired'
                   ? 'حالة المتجر: منتهي الاشتراك (النسخ الاحتياطي والتقارير فقط)'
@@ -661,22 +669,62 @@ export const SettingsScreen: React.FC<Props> = ({
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1">
-        <aside className={`w-[138px] shrink-0 overflow-y-auto border-l p-1.5 ${theme.cardBg} ${theme.borderColor}`}>
+      <div className="flex flex-col md:flex-row min-h-0 flex-1">
+        {/* Mobile-first full-width horizontal quick-jump tabs */}
+        <nav
+          aria-label="أقسام الإعدادات"
+          className={`md:hidden shrink-0 border-b px-2.5 py-2 overflow-x-auto ${theme.cardBg} ${theme.borderColor}`}
+        >
+          <div className="flex items-center gap-1.5 w-max">
+            {sections.map(([id, title, Icon]) => {
+              const active = section === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setSection(id)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`min-h-[42px] shrink-0 flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold border whitespace-nowrap transition active:scale-[0.98] ${
+                    active
+                      ? 'bg-[#0B3D2E] text-white border-[#C9A961] shadow-xs'
+                      : isDarkMode
+                        ? 'bg-[#121B17] text-gray-200 border-emerald-900/70 hover:bg-emerald-950/60'
+                        : 'bg-gray-50 text-gray-800 border-gray-200 hover:bg-gray-100'
+                  }`}
+                >
+                  <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-[#C9A961]' : 'text-emerald-600 dark:text-emerald-400'}`} />
+                  <span>{title}</span>
+                  {id === 'notifications' && unreadCount > 0 && (
+                    <span className="rounded-full bg-red-600 text-white text-[10px] px-1.5 py-0.5 font-mono leading-none">
+                      {unreadCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+
+        {/* Tablet/Desktop vertical sidebar */}
+        <aside className={`hidden md:block w-56 shrink-0 overflow-y-auto border-l p-2.5 ${theme.cardBg} ${theme.borderColor}`}>
           {sections.map(([id, title, Icon]) => (
             <button
               key={id}
+              type="button"
               onClick={() => setSection(id)}
-              className={`mb-1 flex w-full items-center justify-between gap-1 rounded-xl px-2 py-2.5 text-right text-[11px] font-bold ${
-                section === id ? 'bg-emerald-700 text-white' : ''
+              aria-current={section === id ? 'page' : undefined}
+              className={`mb-1 flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-right text-xs font-bold transition ${
+                section === id
+                  ? 'bg-[#0B3D2E] text-white border border-[#C9A961]/70 shadow-xs'
+                  : 'hover:bg-black/5 dark:hover:bg-white/5'
               }`}
             >
-              <span className="flex items-center gap-1.5 min-w-0">
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="leading-tight text-right">{title}</span>
+              <span className="flex items-center gap-2 min-w-0">
+                <Icon className={`h-4 w-4 shrink-0 ${section === id ? 'text-[#C9A961]' : ''}`} />
+                <span className="leading-snug text-right">{title}</span>
               </span>
               {id === 'notifications' && unreadCount > 0 && (
-                <span className="shrink-0 rounded-full bg-red-600 text-white text-[9px] px-1.5 py-0.5 font-mono">
+                <span className="shrink-0 rounded-full bg-red-600 text-white text-[10px] px-1.5 py-0.5 font-mono leading-none">
                   {unreadCount}
                 </span>
               )}
@@ -684,7 +732,7 @@ export const SettingsScreen: React.FC<Props> = ({
           ))}
         </aside>
 
-        <main className="flex-1 overflow-y-auto p-4 space-y-4">
+        <main className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4 pb-8 max-w-2xl w-full mx-auto">
           {section === 'general' && (
             <div className={card}>
               <h2 className="text-sm font-bold">بيانات المتجر</h2>
@@ -712,7 +760,7 @@ export const SettingsScreen: React.FC<Props> = ({
                 <button
                   type="submit"
                   disabled={isRestricted}
-                  className="sm:col-span-2 rounded-xl bg-emerald-700 py-3 text-xs font-bold text-white disabled:opacity-40"
+                  className="sm:col-span-2 min-h-[48px] rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] py-3 text-sm font-bold text-white shadow-xs transition disabled:opacity-40"
                 >
                   حفظ التعديلات
                 </button>
@@ -836,7 +884,7 @@ export const SettingsScreen: React.FC<Props> = ({
                 </label>
               </div>
               {switchRow('إظهار تنبيهات انخفاض المخزون', 'تنبيه عند اقتراب نفاد المنتجات', lowStock, () => setLowStock((v) => !v), isRestricted)}
-              <button disabled={isRestricted} onClick={saveSales} className="w-full rounded-xl bg-emerald-700 py-3 text-xs font-bold text-white disabled:opacity-40">
+              <button disabled={isRestricted} onClick={saveSales} className="w-full min-h-[48px] rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] py-3 text-sm font-bold text-white shadow-xs transition disabled:opacity-40">
                 حفظ إعدادات البيع والإيصالات
               </button>
             </div>
@@ -854,13 +902,13 @@ export const SettingsScreen: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={openPasswordModal}
-                className="w-full rounded-xl border border-[#C9A961]/60 p-3 text-right text-xs font-bold flex items-center justify-between"
+                className="w-full min-h-[48px] rounded-xl border border-[#C9A961]/60 px-3.5 py-3 text-right text-[13px] font-bold flex items-center justify-between gap-2 hover:bg-amber-50/40 dark:hover:bg-amber-950/20 transition"
               >
                 <span>تغيير كلمة المرور</span>
                 {mustChangePassword && <span className="rounded-full bg-amber-600 px-2 py-0.5 text-[10px] text-white">موصى به الآن</span>}
               </button>
               {switchRow('تفعيل البصمة (Biometric)', 'حماية الدخول والتأكيدات الحساسة', biometric, toggleBiometric, isRestricted)}
-              <button disabled={isRestricted} onClick={() => setShowPin(true)} className="w-full rounded-xl border p-3 text-right text-xs font-bold flex justify-between disabled:opacity-40">
+              <button disabled={isRestricted} onClick={() => setShowPin(true)} className="w-full min-h-[48px] rounded-xl border px-3.5 py-3 text-right text-[13px] font-bold flex items-center justify-between gap-2 hover:bg-black/5 dark:hover:bg-white/5 transition disabled:opacity-40">
                 <span>رمز الأمان السري (PIN)</span>
                 <span className="text-gray-500">تغيير (الحالي: {pin ? '••••' : 'غير مضبوط'})</span>
               </button>
@@ -914,7 +962,7 @@ export const SettingsScreen: React.FC<Props> = ({
                   type="button"
                   disabled={bluetoothSettingsBusy}
                   onClick={() => void showBluetoothSettings()}
-                  className="w-full rounded-xl border py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-2 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-40 transition"
+                  className="w-full min-h-[46px] rounded-xl border py-2.5 px-3.5 text-[13px] font-bold flex items-center justify-center gap-2 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-40 transition"
                 >
                   <Bluetooth className="h-4 w-4 text-blue-600 shrink-0" />
                   <span>{bluetoothSettingsBusy ? 'جارٍ فتح الإعدادات…' : 'فتح إعدادات اقتران Bluetooth'}</span>
@@ -924,7 +972,7 @@ export const SettingsScreen: React.FC<Props> = ({
                   type="button"
                   disabled={printerBusy}
                   onClick={() => void pairPrinter()}
-                  className="w-full rounded-xl bg-emerald-700 hover:bg-emerald-800 py-2.5 px-3 text-xs font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50 transition"
+                  className="w-full min-h-[46px] rounded-xl bg-emerald-700 hover:bg-emerald-800 py-2.5 px-3.5 text-[13px] font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50 transition"
                 >
                   <Search className="h-4 w-4 shrink-0" />
                   <span>{printerBusy ? 'جارٍ البحث…' : 'البحث عن الطابعات المقترنة'}</span>
@@ -1216,7 +1264,7 @@ export const SettingsScreen: React.FC<Props> = ({
                       notify(e instanceof Error ? e.message : 'تعذر نسخ البيانات سحابياً');
                     }
                   }}
-                  className="rounded-xl border border-emerald-300 bg-emerald-50 px-2 py-3 text-xs font-bold text-emerald-800"
+                  className="min-h-[48px] rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-3 py-3 text-xs font-bold text-emerald-800 transition"
                 >
                   نسخ بياناتي سحابياً
                 </button>
@@ -1231,7 +1279,7 @@ export const SettingsScreen: React.FC<Props> = ({
                       notify(e instanceof Error ? e.message : 'تعذر استعادة البيانات السحابية');
                     }
                   }}
-                  className="rounded-xl border border-blue-300 bg-blue-50 px-2 py-3 text-xs font-bold text-blue-800 disabled:opacity-40"
+                  className="min-h-[48px] rounded-xl border border-blue-300 bg-blue-50 hover:bg-blue-100 px-3 py-3 text-xs font-bold text-blue-800 transition disabled:opacity-40"
                 >
                   استعادة بياناتي سحابياً
                 </button>
@@ -1295,7 +1343,7 @@ export const SettingsScreen: React.FC<Props> = ({
                 type="button"
                 disabled={isRestricted}
                 onClick={() => setShowClearConfirm(true)}
-                className="w-full rounded-xl border border-red-300 bg-red-50 py-3 text-xs font-bold text-red-700 disabled:opacity-40"
+                className="w-full min-h-[48px] rounded-xl border border-red-300 bg-red-50 hover:bg-red-100 py-3 text-sm font-bold text-red-700 transition disabled:opacity-40"
               >
                 مسح بيانات المتجر من هذا الجهاز
               </button>
@@ -1304,7 +1352,7 @@ export const SettingsScreen: React.FC<Props> = ({
                 type="button"
                 disabled={isRestricted}
                 onClick={() => setShowDeleteAccountConfirm(true)}
-                className="w-full rounded-xl bg-[#8B2E2E] py-3 text-xs font-bold text-white flex items-center justify-center gap-1.5 disabled:opacity-40"
+                className="w-full min-h-[48px] rounded-xl bg-[#8B2E2E] hover:bg-[#732323] py-3 text-sm font-bold text-white flex items-center justify-center gap-2 transition disabled:opacity-40"
               >
                 <LogOut className="w-4 h-4" />
                 <span>تسجيل الخروج وحذف حسابي</span>
@@ -1438,7 +1486,7 @@ export const SettingsScreen: React.FC<Props> = ({
                   });
                   notify('تم حفظ إعدادات الضريبة والرقم الرسمي');
                 }}
-                className="w-full rounded-xl bg-emerald-700 py-3 text-xs font-bold text-white disabled:opacity-40"
+                className="w-full min-h-[48px] rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] py-3 text-sm font-bold text-white shadow-xs transition disabled:opacity-40"
               >
                 حفظ إعدادات الإدارة المالية
               </button>
@@ -1554,8 +1602,8 @@ export const SettingsScreen: React.FC<Props> = ({
       </div>
 
       {showQuickGuide && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" role="presentation">
-          <section role="dialog" aria-modal="true" aria-labelledby="quick-guide-title" className={`${theme.cardBg} w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl p-5 space-y-4`}>
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 overflow-y-auto" role="presentation">
+          <section role="dialog" aria-modal="true" aria-labelledby="quick-guide-title" className={`${theme.cardBg} w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 border ${theme.borderColor} shadow-2xl`}>
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 id="quick-guide-title" className="text-base font-bold">دليل الاستخدام السريع</h2>
@@ -1578,13 +1626,13 @@ export const SettingsScreen: React.FC<Props> = ({
       )}
 
       {showPin && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <form onSubmit={changePin} className={`${theme.cardBg} w-full max-w-sm rounded-2xl p-5 space-y-3`}>
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 overflow-y-auto">
+          <form onSubmit={changePin} className={`${theme.cardBg} w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 border ${theme.borderColor} shadow-2xl`}>
             <h3 className="font-bold">تغيير رمز PIN</h3>
             <input type="password" inputMode="numeric" maxLength={6} value={newPin} onChange={(e) => setNewPin(e.target.value)} placeholder="4 إلى 6 أرقام" className={input} required />
             <div className="grid grid-cols-2 gap-2">
-              <button className="rounded-xl bg-emerald-700 py-2.5 text-xs font-bold text-white">حفظ</button>
-              <button type="button" onClick={() => setShowPin(false)} className="rounded-xl border py-2.5 text-xs">
+              <button className="min-h-[46px] rounded-xl bg-emerald-700 hover:bg-emerald-800 py-2.5 text-sm font-bold text-white transition">حفظ</button>
+              <button type="button" onClick={() => setShowPin(false)} className="min-h-[46px] rounded-xl border py-2.5 text-sm font-semibold hover:bg-black/5 dark:hover:bg-white/5 transition">
                 إلغاء
               </button>
             </div>
@@ -1593,14 +1641,14 @@ export const SettingsScreen: React.FC<Props> = ({
       )}
 
       {showBiometricPrompt && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <form onSubmit={(e) => void confirmEnableBiometric(e)} className={`${theme.cardBg} w-full max-w-sm rounded-2xl p-5 space-y-3`}>
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 overflow-y-auto">
+          <form onSubmit={(e) => void confirmEnableBiometric(e)} className={`${theme.cardBg} w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 border ${theme.borderColor} shadow-2xl`}>
             <h3 className="font-bold text-sm">تفعيل بصمة الدخول</h3>
             <p className="text-xs text-gray-500">أدخل كلمة المرور الحالية لتأكيد تفعيل الدخول ببصمة الهاتف.</p>
             <input type="password" value={biometricPwd} onChange={(e) => setBiometricPwd(e.target.value)} placeholder="كلمة المرور الحالية" className={input} required />
             <div className="grid grid-cols-2 gap-2">
-              <button className="rounded-xl bg-emerald-700 py-2.5 text-xs font-bold text-white">تفعيل البصمة</button>
-              <button type="button" onClick={() => setShowBiometricPrompt(false)} className="rounded-xl border py-2.5 text-xs">
+              <button className="min-h-[46px] rounded-xl bg-emerald-700 hover:bg-emerald-800 py-2.5 text-sm font-bold text-white transition">تفعيل البصمة</button>
+              <button type="button" onClick={() => setShowBiometricPrompt(false)} className="min-h-[46px] rounded-xl border py-2.5 text-sm font-semibold hover:bg-black/5 dark:hover:bg-white/5 transition">
                 إلغاء
               </button>
             </div>
@@ -1609,8 +1657,8 @@ export const SettingsScreen: React.FC<Props> = ({
       )}
 
       {showClearConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <div className={`${theme.cardBg} w-full max-w-sm rounded-2xl p-5 space-y-3 border border-red-400`}>
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 overflow-y-auto">
+          <div className={`${theme.cardBg} w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 border border-red-400 shadow-2xl`}>
             <h3 className="font-bold text-sm text-red-600">تأكيد مسح البيانات المحلية</h3>
             <p className="text-xs leading-relaxed">سيتم حذف كافة بيانات المتجر المحلية من هذا الجهاز وإعادته للوضع الافتراضي دون المساس بالنسخ السحابية.</p>
             <div className="grid grid-cols-2 gap-2">
@@ -1635,11 +1683,11 @@ export const SettingsScreen: React.FC<Props> = ({
                   setShowClearConfirm(false);
                   notify('تم مسح بيانات المتجر المحلية');
                 }}
-                className="rounded-xl bg-red-700 py-2.5 text-xs font-bold text-white"
+                className="min-h-[46px] rounded-xl bg-red-700 hover:bg-red-800 py-2.5 text-sm font-bold text-white transition"
               >
                 موافق، امسح
               </button>
-              <button type="button" onClick={() => setShowClearConfirm(false)} className="rounded-xl border py-2.5 text-xs font-bold">
+              <button type="button" onClick={() => setShowClearConfirm(false)} className="min-h-[46px] rounded-xl border py-2.5 text-sm font-bold hover:bg-black/5 dark:hover:bg-white/5 transition">
                 إلغاء
               </button>
             </div>
@@ -1648,8 +1696,8 @@ export const SettingsScreen: React.FC<Props> = ({
       )}
 
       {showDeleteAccountConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <div className={`${theme.cardBg} w-full max-w-sm rounded-2xl p-5 space-y-3 border-2 border-red-600`}>
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 overflow-y-auto">
+          <div className={`${theme.cardBg} w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 border-2 border-red-600 shadow-2xl`}>
             <h3 className="font-bold text-sm text-red-600">تسجيل الخروج وحذف الحساب محلياً</h3>
             <p className="text-xs leading-relaxed">
               تنبيه: سيؤدي هذا الإجراء إلى حذف جميع بيانات هذا الحساب من هذا الجهاز وتسجيل الخروج فوراً. لن يؤثر ذلك على بيانات السحابة إن وُجدت نسخة سحابية محفوظة مسبقاً.
@@ -1659,11 +1707,11 @@ export const SettingsScreen: React.FC<Props> = ({
                 type="button"
                 disabled={isRestricted}
                 onClick={() => void handleConfirmDeleteAccountAndLogout()}
-                className="rounded-xl bg-[#8B2E2E] py-2.5 text-xs font-bold text-white disabled:opacity-40"
+                className="min-h-[46px] rounded-xl bg-[#8B2E2E] hover:bg-[#732323] py-2.5 text-sm font-bold text-white transition disabled:opacity-40"
               >
                 موافق
               </button>
-              <button type="button" onClick={() => setShowDeleteAccountConfirm(false)} className="rounded-xl border py-2.5 text-xs font-bold">
+              <button type="button" onClick={() => setShowDeleteAccountConfirm(false)} className="min-h-[46px] rounded-xl border py-2.5 text-sm font-bold hover:bg-black/5 dark:hover:bg-white/5 transition">
                 إلغاء
               </button>
             </div>
@@ -1672,8 +1720,8 @@ export const SettingsScreen: React.FC<Props> = ({
       )}
 
       {showPassword && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <form onSubmit={changePassword} className={`${theme.cardBg} w-full max-w-sm rounded-2xl p-5 space-y-3 border border-[#C9A961]/40`}>
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 overflow-y-auto">
+          <form onSubmit={changePassword} className={`${theme.cardBg} w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 border border-[#C9A961]/40 shadow-2xl`}>
             <h3 className="font-bold text-sm">تغيير كلمة المرور</h3>
             <p className={`text-xs leading-relaxed ${theme.textSecondary}`}>
               أدخل كلمة المرور الحالية أو المؤقتة التي منحتك إياها الإدارة، ثم اختر كلمة مرور جديدة قوية من 8 أحرف على الأقل لحماية حسابك.
@@ -1724,7 +1772,7 @@ export const SettingsScreen: React.FC<Props> = ({
               required
             />
             <div className="grid grid-cols-2 gap-2">
-              <button type="submit" disabled={passwordBusy} className="rounded-xl bg-emerald-700 py-2.5 text-xs font-bold text-white disabled:opacity-50">
+              <button type="submit" disabled={passwordBusy} className="min-h-[46px] rounded-xl bg-emerald-700 hover:bg-emerald-800 py-2.5 text-sm font-bold text-white transition disabled:opacity-50">
                 {passwordBusy ? 'جارٍ التغيير…' : 'حفظ كلمة المرور'}
               </button>
               <button
@@ -1734,7 +1782,7 @@ export const SettingsScreen: React.FC<Props> = ({
                   setShowPassword(false);
                   setPasswordError('');
                 }}
-                className="rounded-xl border py-2.5 text-xs font-bold"
+                className="min-h-[46px] rounded-xl border py-2.5 text-sm font-bold hover:bg-black/5 dark:hover:bg-white/5 transition"
               >
                 إلغاء
               </button>

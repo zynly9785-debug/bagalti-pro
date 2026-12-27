@@ -463,25 +463,25 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
   return (
     <div className={`relative flex-1 flex flex-col ${theme.screenBg} ${theme.textPrimary} overflow-hidden`}>
       {/* Header */}
-      <header className="bg-[#0B3D2E] text-white p-3 space-y-2 border-b border-[#C9A961]/30 shadow-sm">
+      <header className="bg-[#0B3D2E] text-white px-3 py-3 space-y-2.5 border-b border-[#C9A961]/30 shadow-sm shrink-0">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => (onBack ? onBack() : onNavigate('dashboard'))}
               aria-label="رجوع إلى الشاشة السابقة"
-              className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 transition shrink-0"
+              className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 transition shrink-0"
             >
-              <ArrowRight className="w-4 h-4" />
+              <ArrowRight className="w-5 h-5" />
             </button>
-            <h2 className="font-extrabold text-sm truncate">إدارة العملاء والديون</h2>
+            <h2 className="font-extrabold text-[15px] truncate">إدارة العملاء والديون</h2>
           </div>
 
           <button
             type="button"
             onClick={() => setIsOutboxOpen(true)}
             aria-label="طابور الإرسال المحلي"
-            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 border shrink-0 transition ${
+            className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border shrink-0 transition active:scale-95 ${
               pendingOutboxCount > 0
                 ? 'bg-amber-500 text-[#0B3D2E] border-amber-300'
                 : 'bg-white/10 text-white border-white/20 hover:bg-white/20'
@@ -502,7 +502,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
           <button
             type="button"
             disabled={isRestricted} onClick={() => setCustomerFormState({ open: true, mode: 'add' })}
-            className="flex items-center justify-center gap-1.5 bg-[#C9A961] hover:bg-[#d6b76f] text-[#0B3D2E] px-3 py-2 rounded-xl font-extrabold text-xs transition shadow-xs"
+            className="min-h-[46px] flex items-center justify-center gap-1.5 bg-[#C9A961] hover:bg-[#d6b76f] active:scale-[0.98] text-[#0B3D2E] px-3 py-2.5 rounded-xl font-extrabold text-[13px] transition shadow-xs disabled:opacity-40"
           >
             <UserPlus className="w-4 h-4 shrink-0" />
             <span>+ إضافة عميل</span>
@@ -510,7 +510,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
           <button
             type="button"
             disabled={isRestricted} onClick={() => setCreditInvoiceState({ open: true, fixedCustomer: null })}
-            className="flex items-center justify-center gap-1.5 bg-white text-[#0B3D2E] hover:bg-emerald-50 px-3 py-2 rounded-xl font-extrabold text-xs transition shadow-xs"
+            className="min-h-[46px] flex items-center justify-center gap-1.5 bg-white text-[#0B3D2E] hover:bg-emerald-50 active:scale-[0.98] px-3 py-2.5 rounded-xl font-extrabold text-[13px] transition shadow-xs disabled:opacity-40"
           >
             <FilePlus2 className="w-4 h-4 shrink-0" />
             <span>+ فاتورة آجلة</span>
@@ -544,14 +544,14 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       )}
 
       {/* Top 6 Compact Live Stat Cards */}
-      <section aria-label="إحصائيات العملاء والديون" className="grid grid-cols-3 gap-1.5 px-2.5 pt-2 pb-1.5">
+      <section aria-label="إحصائيات العملاء والديون" className="grid grid-cols-3 gap-2 px-3 pt-2.5 pb-2 shrink-0">
         {statCards.map((card) => (
           <div
             key={card.label}
-            className={`${theme.cardBg} border ${theme.borderColor} rounded-lg px-1.5 py-1 text-center`}
+            className={`${theme.cardBg} border ${theme.borderColor} rounded-xl px-2 py-2 text-center shadow-2xs min-w-0`}
           >
-            <p className={`text-[9px] leading-tight font-semibold truncate ${theme.textSecondary}`}>{card.label}</p>
-            <p className={`font-extrabold text-[11px] leading-tight mt-0.5 font-mono truncate ${card.accent || theme.textPrimary}`}>
+            <p className={`text-[10px] leading-tight font-bold truncate ${theme.textSecondary}`}>{card.label}</p>
+            <p className={`font-extrabold text-xs sm:text-[13px] leading-tight mt-1 font-mono tabular-nums truncate ${card.accent || theme.textPrimary}`}>
               {card.value}
             </p>
           </div>
@@ -559,7 +559,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       </section>
 
       {/* Search, Filters & Sort */}
-      <section aria-label="البحث والفلترة والترتيب" className={`px-2.5 py-1.5 space-y-1.5 border-b ${theme.borderColor}`}>
+      <section aria-label="البحث والفلترة والترتيب" className={`px-3 py-2 space-y-2 border-b shrink-0 ${theme.borderColor}`}>
         <div className="relative">
           <input
             type="search"
@@ -567,12 +567,12 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="بحث بالاسم، الهاتف، رقم الفاتورة أو المبلغ"
             aria-label="بحث بالاسم، الهاتف، رقم الفاتورة أو المبلغ"
-            className={`w-full ${theme.inputBg} border ${theme.borderColor} rounded-xl px-3 py-1.5 pr-9 text-xs focus:outline-none focus:border-[#C9A961]`}
+            className={`w-full min-h-[44px] ${theme.inputBg} border ${theme.borderColor} rounded-xl px-3.5 py-2 pr-10 text-[13px] focus:outline-none focus:ring-2 focus:ring-[#C9A961]/40 focus:border-[#C9A961] transition`}
           />
-          <Search className={`w-3.5 h-3.5 absolute right-3 top-2 ${theme.textMuted}`} />
+          <Search className={`w-4 h-4 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none ${theme.textMuted}`} />
         </div>
 
-        <div className="flex gap-1.5 overflow-x-auto pb-1 text-[10px]" role="tablist" aria-label="فلاتر العملاء">
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5 text-[11px]" role="tablist" aria-label="فلاتر العملاء">
           {filterButtons.map(([key, label]) => {
             const active = filter === key;
             return (
@@ -582,7 +582,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setFilter(key)}
-                className={`whitespace-nowrap px-2.5 py-1.5 rounded-lg border font-bold transition ${
+                className={`whitespace-nowrap min-h-[38px] px-3 py-1.5 rounded-xl border font-bold transition shrink-0 active:scale-95 ${
                   active
                     ? 'bg-[#0B3D2E] text-white border-[#C9A961]'
                     : isDarkMode
@@ -600,7 +600,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
           value={sort}
           onChange={(e) => setSort(e.target.value as CustomerSort)}
           aria-label="ترتيب العملاء"
-          className={`w-full ${theme.inputBg} border ${theme.borderColor} rounded-xl px-2.5 py-2 text-xs font-semibold`}
+          className={`w-full min-h-[42px] ${theme.inputBg} border ${theme.borderColor} rounded-xl px-3 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#C9A961]/40 focus:border-[#C9A961]`}
         >
           <option value="debt_desc">أعلى مديونية</option>
           <option value="debt_asc">أقل مديونية</option>
@@ -800,12 +800,12 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       {/* Invoice Items Details Modal */}
       {itemsDetailState && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-label="تفاصيل أصناف الفاتورة"
         >
-          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} shadow-2xl overflow-hidden`}>
+          <div className={`${theme.cardBg} w-full max-w-sm max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border ${theme.borderColor} shadow-2xl overflow-hidden`}>
             <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between border-b border-[#C9A961]/30">
               <h3 className="font-bold text-sm">{itemsDetailState.row.title}</h3>
               <button
@@ -886,12 +886,12 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       {/* Schedule Due Date Modal */}
       {scheduleState && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-label="جدولة موعد السداد"
         >
-          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl`}>
+          <div className={`${theme.cardBg} w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border ${theme.borderColor} p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 shadow-2xl`}>
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-sm flex items-center gap-1.5">
                 <CalendarClock className="w-4 h-4 text-[#C9A961]" />
@@ -926,7 +926,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setScheduleState(null)}
-                className={`flex-1 border py-2.5 rounded-xl text-xs font-bold ${theme.borderColor}`}
+                className={`flex-1 min-h-[46px] border py-2.5 rounded-xl text-sm font-bold hover:bg-black/5 dark:hover:bg-white/5 transition ${theme.borderColor}`}
               >
                 إلغاء
               </button>
@@ -938,12 +938,12 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       {/* Merge Customer Modal */}
       {mergeState && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-label="دمج عميل"
         >
-          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl`}>
+          <div className={`${theme.cardBg} w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border ${theme.borderColor} p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 shadow-2xl`}>
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-sm flex items-center gap-1.5">
                 <Merge className="w-4 h-4 text-[#C9A961]" />
@@ -990,14 +990,14 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
                     notify(err instanceof Error ? err.message : 'تعذر دمج الحسابات');
                   }
                 }}
-                className="flex-1 bg-[#0B3D2E] text-white py-2.5 rounded-xl text-xs font-bold disabled:opacity-50"
+                className="flex-1 min-h-[46px] bg-[#0B3D2E] hover:bg-[#093125] text-white py-2.5 rounded-xl text-sm font-bold transition disabled:opacity-50"
               >
                 تأكيد الدمج
               </button>
               <button
                 type="button"
                 onClick={() => setMergeState(null)}
-                className={`flex-1 border py-2.5 rounded-xl text-xs font-bold ${theme.borderColor}`}
+                className={`flex-1 min-h-[46px] border py-2.5 rounded-xl text-sm font-bold hover:bg-black/5 dark:hover:bg-white/5 transition ${theme.borderColor}`}
               >
                 إلغاء
               </button>
@@ -1009,12 +1009,12 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       {/* Archive Confirmation Modal */}
       {archiveConfirmCustomer && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-label="تأكيد أرشفة العميل"
         >
-          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl`}>
+          <div className={`${theme.cardBg} w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border ${theme.borderColor} p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 shadow-2xl`}>
             <h3 className="font-bold text-sm flex items-center gap-2">
               <Archive className="w-4 h-4 text-amber-500" />
               <span>أرشفة العميل: {archiveConfirmCustomer.name}</span>
@@ -1042,14 +1042,14 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
                   load();
                   notify('تم نقل العميل إلى الأرشيف مع حفظ كافة سجلاته');
                 }}
-                className="flex-1 bg-amber-600 hover:bg-amber-700 text-white py-2.5 rounded-xl text-xs font-bold"
+                className="flex-1 min-h-[46px] bg-amber-600 hover:bg-amber-700 text-white py-2.5 rounded-xl text-sm font-bold transition"
               >
                 تأكيد الأرشفة
               </button>
               <button
                 type="button"
                 onClick={() => setArchiveConfirmCustomer(null)}
-                className={`flex-1 border py-2.5 rounded-xl text-xs font-bold ${theme.borderColor}`}
+                className={`flex-1 min-h-[46px] border py-2.5 rounded-xl text-sm font-bold hover:bg-black/5 dark:hover:bg-white/5 transition ${theme.borderColor}`}
               >
                 إلغاء
               </button>
@@ -1061,12 +1061,12 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       {/* Safe Delete Confirmation Modal */}
       {deleteConfirmCustomer && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-label="تأكيد الحذف الآمن"
         >
-          <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl border ${theme.borderColor} p-4 space-y-3 shadow-2xl`}>
+          <div className={`${theme.cardBg} w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border ${theme.borderColor} p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 shadow-2xl`}>
             <h3 className="font-bold text-sm flex items-center gap-2 text-red-500">
               <Trash2 className="w-4 h-4" />
               <span>حذف آمن — {deleteConfirmCustomer.name}</span>
@@ -1089,14 +1089,14 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
                     notify(err instanceof Error ? err.message : 'تعذر الحذف');
                   }
                 }}
-                className="flex-1 bg-red-600 hover:bg-red-700 text-white py-2.5 rounded-xl text-xs font-bold"
+                className="flex-1 min-h-[46px] bg-red-600 hover:bg-red-700 text-white py-2.5 rounded-xl text-sm font-bold transition"
               >
                 تأكيد الحذف الآمن
               </button>
               <button
                 type="button"
                 onClick={() => setDeleteConfirmCustomer(null)}
-                className={`flex-1 border py-2.5 rounded-xl text-xs font-bold ${theme.borderColor}`}
+                className={`flex-1 min-h-[46px] border py-2.5 rounded-xl text-sm font-bold hover:bg-black/5 dark:hover:bg-white/5 transition ${theme.borderColor}`}
               >
                 إلغاء
               </button>

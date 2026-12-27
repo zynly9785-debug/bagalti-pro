@@ -109,97 +109,58 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
 
   return (
     <article
-      className={`${theme.cardBg} rounded-2xl border ${theme.borderColor} p-3 space-y-2.5 relative`}
+      className={`${theme.cardBg} rounded-2xl border ${theme.borderColor} p-3.5 sm:p-4 space-y-3 shadow-xs relative`}
       aria-label={`بطاقة العميل ${customer.name}`}
     >
-      {/* Top Row: Identity, Debt, Status & ⋮ Menu */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <button
-              type="button"
-              onClick={() => onOpenStatement(customer)}
-              className={`font-extrabold text-sm hover:text-[#C9A961] text-right truncate ${theme.textPrimary}`}
-            >
-              {customer.name}
-            </button>
-            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-lg border ${statusToneClasses}`}>
-              {statusInfo.label}
-            </span>
-          </div>
-
-          <div className={`text-[11px] flex items-center gap-1.5 flex-wrap ${theme.textSecondary}`}>
-            <span className="font-mono font-semibold">#{customer.id}</span>
-            <span>•</span>
-            <Phone className="w-3 h-3 shrink-0" />
-            {customer.phone ? (
-              <span className="font-mono" dir="ltr">{customer.phone}</span>
-            ) : (
-              <span className="flex items-center gap-1">
-                <span>بدون هاتف</span>
-                <button
-                  type="button"
-                  onClick={() => onOpenQuickPhone(customer)}
-                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold border ${
-                    isDarkMode
-                      ? 'bg-[#121B17] border-[#C9A961]/60 text-[#C9A961] hover:bg-emerald-950'
-                      : 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
-                  }`}
-                >
-                  <Plus className="w-2.5 h-2.5" />
-                  <span>إضافة رقم</span>
-                </button>
+      {/* De-crowded Mobile-First Header: Row 1 (Name + Status + Menu), Row 2 (Phone + Debt + Remind) */}
+      <div className="space-y-2.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => onOpenStatement(customer)}
+                className={`font-extrabold text-[15px] leading-snug hover:text-[#C9A961] text-right break-words ${theme.textPrimary}`}
+              >
+                {customer.name}
+              </button>
+              <span className={`text-[10.5px] font-bold px-2 py-0.5 rounded-lg border shrink-0 ${statusToneClasses}`}>
+                {statusInfo.label}
               </span>
-            )}
+            </div>
+            <div className={`mt-1 text-xs flex items-center gap-1.5 flex-wrap ${theme.textSecondary}`}>
+              <span className="font-mono font-semibold">#{customer.id}</span>
+              <span>•</span>
+              <Phone className="w-3.5 h-3.5 shrink-0" />
+              {customer.phone ? (
+                <span className="font-mono" dir="ltr">{customer.phone}</span>
+              ) : (
+                <span className="flex items-center gap-1.5">
+                  <span>بدون هاتف</span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenQuickPhone(customer)}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border transition ${
+                      isDarkMode
+                        ? 'bg-[#121B17] border-[#C9A961]/60 text-[#C9A961] hover:bg-emerald-950'
+                        : 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                    }`}
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>إضافة رقم</span>
+                  </button>
+                </span>
+              )}
+            </div>
           </div>
-        </div>
 
-        {/* Balance + ⋮ Button */}
-        <div className="flex items-start gap-1.5 shrink-0">
-          <div className={`text-left px-2.5 py-1.5 rounded-xl border ${
-            customer.total_debt > 0
-              ? isDarkMode
-                ? 'bg-red-950/60 border-red-800/80'
-                : 'bg-red-50 border-red-200'
-              : isDarkMode
-                ? 'bg-emerald-950/50 border-emerald-800/80'
-                : 'bg-emerald-50 border-emerald-200'
-          }`}>
-            <p className={`text-[9px] font-semibold ${theme.textSecondary}`}>الرصيد / المديونية</p>
-            <p className={`font-extrabold text-xs font-mono ${
-              customer.total_debt > 0
-                ? isDarkMode ? 'text-red-300' : 'text-red-700'
-                : isDarkMode ? 'text-emerald-300' : 'text-emerald-700'
-            }`}>
-              {formatCurrency(customer.total_debt)}
-            </p>
-          </div>
-
-          <button
-            type="button"
-            disabled={(customer.total_debt || 0) <= 0}
-            onClick={() => onRemindCustomer(customer)}
-            aria-label={`تذكير سداد للعميل ${customer.name}`}
-            title={(customer.total_debt || 0) > 0 ? 'إنشاء ومشاركة رسالة تذكير بالسداد' : 'لا توجد مديونية حالية'}
-            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-xl border text-[10px] font-extrabold transition shrink-0 ${
-              (customer.total_debt || 0) > 0
-                ? isDarkMode
-                  ? 'bg-amber-950/70 border-[#C9A961]/70 text-[#F3D892] hover:bg-amber-900/60'
-                  : 'bg-amber-50 border-amber-400 text-amber-900 hover:bg-amber-100'
-                : 'opacity-40 cursor-not-allowed bg-gray-100 border-gray-200 text-gray-500 dark:bg-slate-900 dark:border-slate-700'
-            }`}
-          >
-            <Bell className="w-3.5 h-3.5 shrink-0" />
-            <span>تذكير</span>
-          </button>
-
-          <div className="relative">
+          <div className="relative shrink-0">
             <button
               type="button"
               onClick={() => setMenuOpen((prev) => !prev)}
               aria-label={`خيارات إضافية للعميل ${customer.name}`}
               aria-expanded={menuOpen}
-              className={`p-1.5 rounded-xl border transition ${
+              className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border transition ${
                 isDarkMode
                   ? 'bg-[#121B17] border-emerald-800 text-gray-200 hover:bg-emerald-950'
                   : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'
@@ -210,14 +171,14 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
 
             {menuOpen && (
               <div
-                className={`absolute left-0 top-9 z-30 w-44 rounded-2xl border shadow-xl overflow-hidden ${
+                className={`absolute left-0 top-9 z-30 w-48 rounded-2xl border shadow-xl overflow-hidden ${
                   isDarkMode ? 'bg-[#121B17] border-emerald-800 text-gray-100' : 'bg-white border-gray-200 text-gray-800'
                 }`}
               >
                 <button
                   type="button"
                   onClick={() => { setMenuOpen(false); onEditCustomer(customer); }}
-                  className={`w-full text-right px-3 py-2 text-xs font-semibold flex items-center gap-2 border-b ${theme.borderColor} ${
+                  className={`w-full text-right px-3.5 py-2.5 min-h-[42px] text-xs font-semibold flex items-center gap-2.5 border-b ${theme.borderColor} ${
                     isDarkMode ? 'hover:bg-emerald-950/70' : 'hover:bg-gray-50'
                   }`}
                 >
@@ -227,7 +188,7 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => { setMenuOpen(false); onScheduleDueDate(customer); }}
-                  className={`w-full text-right px-3 py-2 text-xs font-semibold flex items-center gap-2 border-b ${theme.borderColor} ${
+                  className={`w-full text-right px-3.5 py-2.5 min-h-[42px] text-xs font-semibold flex items-center gap-2.5 border-b ${theme.borderColor} ${
                     isDarkMode ? 'hover:bg-emerald-950/70' : 'hover:bg-gray-50'
                   }`}
                 >
@@ -237,7 +198,7 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => { setMenuOpen(false); onMergeCustomer(customer); }}
-                  className={`w-full text-right px-3 py-2 text-xs font-semibold flex items-center gap-2 border-b ${theme.borderColor} ${
+                  className={`w-full text-right px-3.5 py-2.5 min-h-[42px] text-xs font-semibold flex items-center gap-2.5 border-b ${theme.borderColor} ${
                     isDarkMode ? 'hover:bg-emerald-950/70' : 'hover:bg-gray-50'
                   }`}
                 >
@@ -248,7 +209,7 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
                   <button
                     type="button"
                     onClick={() => { setMenuOpen(false); onRestoreCustomer(customer); }}
-                    className={`w-full text-right px-3 py-2 text-xs font-semibold flex items-center gap-2 border-b ${theme.borderColor} ${
+                    className={`w-full text-right px-3.5 py-2.5 min-h-[42px] text-xs font-semibold flex items-center gap-2.5 border-b ${theme.borderColor} ${
                       isDarkMode ? 'hover:bg-emerald-950/70' : 'hover:bg-gray-50'
                     }`}
                   >
@@ -259,7 +220,7 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
                   <button
                     type="button"
                     onClick={() => { setMenuOpen(false); onArchiveCustomer(customer); }}
-                    className={`w-full text-right px-3 py-2 text-xs font-semibold flex items-center gap-2 border-b ${theme.borderColor} ${
+                    className={`w-full text-right px-3.5 py-2.5 min-h-[42px] text-xs font-semibold flex items-center gap-2.5 border-b ${theme.borderColor} ${
                       isDarkMode ? 'hover:bg-emerald-950/70' : 'hover:bg-gray-50'
                     }`}
                   >
@@ -270,7 +231,7 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => { setMenuOpen(false); onSafeDeleteCustomer(customer); }}
-                  className={`w-full text-right px-3 py-2 text-xs font-semibold flex items-center gap-2 text-red-500 ${
+                  className={`w-full text-right px-3.5 py-2.5 min-h-[42px] text-xs font-semibold flex items-center gap-2.5 text-red-500 ${
                     isDarkMode ? 'hover:bg-red-950/50' : 'hover:bg-red-50'
                   }`}
                 >
@@ -280,6 +241,45 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
               </div>
             )}
           </div>
+        </div>
+
+        {/* Row 2: Prominent Balance / Debt Card + Quick Remind Button */}
+        <div className={`flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl border ${
+          customer.total_debt > 0
+            ? isDarkMode
+              ? 'bg-red-950/50 border-red-800/80'
+              : 'bg-red-50/90 border-red-200'
+            : isDarkMode
+              ? 'bg-emerald-950/45 border-emerald-800/80'
+              : 'bg-emerald-50/90 border-emerald-200'
+        }`}>
+          <div className="min-w-0">
+            <p className={`text-[11px] font-semibold ${theme.textSecondary}`}>الرصيد / المديونية</p>
+            <p className={`font-extrabold text-base leading-tight font-mono tabular-nums ${
+              customer.total_debt > 0
+                ? isDarkMode ? 'text-red-300' : 'text-red-700'
+                : isDarkMode ? 'text-emerald-300' : 'text-emerald-700'
+            }`}>
+              {formatCurrency(customer.total_debt)}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={(customer.total_debt || 0) <= 0}
+            onClick={() => onRemindCustomer(customer)}
+            aria-label={`تذكير سداد للعميل ${customer.name}`}
+            title={(customer.total_debt || 0) > 0 ? 'إنشاء ومشاركة رسالة تذكير بالسداد' : 'لا توجد مديونية حالية'}
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-extrabold transition shrink-0 active:scale-95 ${
+              (customer.total_debt || 0) > 0
+                ? isDarkMode
+                  ? 'bg-amber-950/75 border-[#C9A961]/70 text-[#F3D892] hover:bg-amber-900/60'
+                  : 'bg-amber-50 border-amber-400 text-amber-900 hover:bg-amber-100'
+                : 'opacity-40 cursor-not-allowed bg-gray-100 border-gray-200 text-gray-500 dark:bg-slate-900 dark:border-slate-700'
+            }`}
+          >
+            <Bell className="w-4 h-4 shrink-0" />
+            <span>تذكير</span>
+          </button>
         </div>
       </div>
 
@@ -341,7 +341,7 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
       )}
 
       {/* 6-Cell Details Grid (covering Credit Limit, Available, Last Purchase + value, Last Payment + value, Next Due, Category) */}
-      <div className={`grid grid-cols-2 gap-1.5 p-2.5 rounded-xl border text-[10px] ${
+      <div className={`grid grid-cols-2 gap-x-3 gap-y-2 p-3 rounded-xl border text-[11px] ${
         isDarkMode ? 'bg-[#121B17] border-emerald-900/60 text-gray-200' : 'bg-[#FAF8F3] border-gray-200 text-gray-800'
       }`}>
         <div>
@@ -385,7 +385,7 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
         <button
           type="button"
           onClick={() => setHistoryOpen((prev) => !prev)}
-          className={`w-full px-3 py-2 flex items-center justify-between text-[11px] font-bold ${
+          className={`w-full min-h-[44px] px-3.5 py-2.5 flex items-center justify-between text-xs font-bold ${
             isDarkMode ? 'bg-[#121B17] text-gray-100 hover:bg-[#17231E]' : 'bg-gray-50 text-gray-800 hover:bg-gray-100'
           }`}
         >
@@ -475,7 +475,7 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
         <button
           type="button"
           onClick={() => onOpenNewCreditInvoice(customer)}
-          className="py-2.5 px-2.5 rounded-xl bg-[#0B3D2E] hover:bg-[#093125] text-white border border-[#C9A961]/60 text-[11px] font-bold flex items-center justify-center gap-1.5 transition"
+          className="min-h-[46px] py-2.5 px-3 rounded-xl bg-[#0B3D2E] hover:bg-[#093125] active:scale-[0.98] text-white border border-[#C9A961]/60 text-xs font-bold flex items-center justify-center gap-1.5 transition"
         >
           <FilePlus2 className="w-3.5 h-3.5 text-[#C9A961] shrink-0" />
           <span>+ فاتورة آجلة جديدة</span>
@@ -484,7 +484,7 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
         <button
           type="button"
           onClick={() => onOpenPayment(customer)}
-          className="py-2.5 px-2.5 rounded-xl bg-[#1F9D55] hover:bg-[#198748] text-white text-[11px] font-bold flex items-center justify-center gap-1.5 transition"
+          className="min-h-[46px] py-2.5 px-3 rounded-xl bg-[#1F9D55] hover:bg-[#198748] active:scale-[0.98] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition"
         >
           <CreditCard className="w-3.5 h-3.5 shrink-0" />
           <span>تسديد</span>
@@ -493,7 +493,7 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
         <button
           type="button"
           onClick={() => onOpenStatement(customer)}
-          className={`py-2.5 px-2.5 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 transition ${
+          className={`min-h-[46px] py-2.5 px-3 rounded-xl border active:scale-[0.98] text-xs font-bold flex items-center justify-center gap-1.5 transition ${
             isDarkMode
               ? 'bg-[#121B17] border-sky-600 text-sky-200 hover:bg-sky-950/60'
               : 'bg-sky-50 border-sky-300 text-sky-900 hover:bg-sky-100'
@@ -506,7 +506,7 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
         <button
           type="button"
           onClick={() => onOpenShareMenu(customer)}
-          className={`py-2.5 px-2.5 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 transition ${
+          className={`min-h-[46px] py-2.5 px-3 rounded-xl border active:scale-[0.98] text-xs font-bold flex items-center justify-center gap-1.5 transition ${
             isDarkMode
               ? 'bg-[#121B17] border-[#C9A961]/70 text-[#F3D892] hover:bg-amber-950/40'
               : 'bg-amber-50 border-amber-400 text-amber-950 hover:bg-amber-100'

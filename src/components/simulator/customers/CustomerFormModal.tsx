@@ -133,12 +133,12 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label={mode === 'add' ? 'إضافة عميل جديد' : 'تعديل بيانات العميل'}
     >
-      <div className={`${theme.cardBg} w-full max-w-sm max-h-[88vh] overflow-y-auto rounded-3xl border ${theme.borderColor} shadow-2xl`}>
+      <div className={`${theme.cardBg} w-full max-w-sm max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl pb-[env(safe-area-inset-bottom)] border ${theme.borderColor} shadow-2xl`}>
         <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between border-b border-[#C9A961]/30">
           <div className="flex items-center gap-2">
             <UserPlus className="w-4 h-4 text-[#C9A961]" />
