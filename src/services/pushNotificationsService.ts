@@ -1,10 +1,77 @@
-import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { db } from '../db/sqlite-simulation.ts';
 import { supabase } from '../supabaseClient.ts';
 import type { StoreNotification } from '../types/index.ts';
 
 export const DEFAULT_FCM_CHANNEL_ID = 'baqalaty_pro_general';
+const LAST_FCM_TOKEN_STORAGE_KEY = 'baqalaty_last_fcm_token';
+const MAX_SEEN_NOTIFICATIONS = 200;
+
+interface LocalAlertNativePlugin {
+  showNotification(options: {
+    id: string;
+    title: string;
+    body: string;
+    route?: string;
+    kind?: string;
+  }): Promise<{ shown: boolean; reason?: string; id?: number }>;
+  getNotificationStatus(): Promise<{
+    enabled: boolean;
+    permissionGranted: boolean;
+    channelImportance: number;
+    channelEnabled: boolean;
+    soundEnabled: boolean;
+  }>;
+  openNotificationSettings(): Promise<void>;
+}
+
+const LocalAlert = registerPlugin<LocalAlertNativePlugin>('LocalAlert');
+
+const seenNotificationKeys = new Set<string>();
+
+export function buildNotificationDedupKey(params: {
+  id?: string | number | null;
+  title?: string | null;
+  body?: string | null;
+}): string {
+  const explicitId = params.id !== undefined && params.id !== null ? String(params.id).trim() : '';
+  if (explicitId) return `id:${explicitId}`;
+  return `msg:${String(params.title || '').trim()}|${String(params.body || '').trim()}`;
+}
+
+export function shouldShowNotificationOnce(key: string): boolean {
+  if (!key || seenNotificationKeys.has(key)) return false;
+  seenNotificationKeys.add(key);
+  if (seenNotificationKeys.size > MAX_SEEN_NOTIFICATIONS) {
+    const first = seenNotificationKeys.values().next().value;
+    if (first) seenNotificationKeys.delete(first);
+  }
+  return true;
+}
+
+export function resetSeenNotificationsForTests(): void {
+  seenNotificationKeys.clear();
+}
+
+function cacheLastPushToken(token: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(LAST_FCM_TOKEN_STORAGE_KEY, token);
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+export function getCachedLastPushToken(): string | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    return normalizePushToken(localStorage.getItem(LAST_FCM_TOKEN_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
 
 export type PushDispatchResult = {
   ok: boolean;
@@ -34,7 +101,9 @@ export function buildPushTokenRecord(params: {
   if (!validToken) {
     throw new Error('رمز الإشعارات غير صالح.');
   }
-  const platform = params.platform || (Capacitor.getPlatform() === 'ios' ? 'ios' : Capacitor.isNativePlatform() ? 'android' : 'web');
+  const platform =
+    params.platform ||
+    (Capacitor.getPlatform() === 'ios' ? 'ios' : Capacitor.isNativePlatform() ? 'android' : 'web');
   return {
     user_id: params.userId,
     store_id: params.storeId,
@@ -61,10 +130,11 @@ export async function registerDevicePushToken(params: {
 }): Promise<{ saved: boolean; reason?: string }> {
   const validToken = normalizePushToken(params.token);
   if (!validToken) return { saved: false, reason: 'invalid_token' };
+  cacheLastPushToken(validToken);
+
   if (!supabase || (typeof navigator !== 'undefined' && !navigator.onLine)) {
     return { saved: false, reason: 'offline_or_unconfigured' };
   }
-
   const prefs = db.getSharedPreferences();
   const storeId = params.cloudStoreId || prefs.cloud_store_id;
   if (!storeId) return { saved: false, reason: 'missing_store_id' };
@@ -83,7 +153,6 @@ export async function registerDevicePushToken(params: {
   const { error } = await supabase
     .from('device_push_tokens')
     .upsert(record, { onConflict: 'user_id,token' });
-
   if (error) {
     return { saved: false, reason: error.message };
   }
@@ -114,6 +183,7 @@ export async function dispatchExternalPushNotification(params: {
   message: string;
   kind?: StoreNotification['kind'];
   route?: string;
+  notificationId?: string | number | null;
 }): Promise<PushDispatchResult> {
   if (!supabase || (typeof navigator !== 'undefined' && !navigator.onLine)) {
     return {
@@ -125,7 +195,6 @@ export async function dispatchExternalPushNotification(params: {
       message: 'لا يوجد اتصال بالإنترنت لإرسال إشعار FCM الخارجي.',
     };
   }
-
   try {
     const { data, error } = await supabase.functions.invoke('send-push-notification', {
       body: {
@@ -135,6 +204,7 @@ export async function dispatchExternalPushNotification(params: {
         message: params.message.trim(),
         kind: params.kind || 'message',
         route: params.route || 'notifications',
+        notification_id: params.notificationId ? String(params.notificationId) : undefined,
       },
     });
     if (error) {
@@ -167,6 +237,29 @@ export async function dispatchExternalPushNotification(params: {
       message: err instanceof Error ? err.message : 'تعذر إرسال الإشعار الخارجي.',
     };
   }
+}
+
+export async function getOsNotificationStatus(): Promise<{
+  supported: boolean;
+  enabled: boolean;
+  channelEnabled: boolean;
+  soundEnabled: boolean;
+  channelImportance: number;
+}> {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') {
+    return { supported: false, enabled: false, channelEnabled: false, soundEnabled: false, channelImportance: -1 };
+  }
+  try {
+    const status = await LocalAlert.getNotificationStatus();
+    return { supported: true, ...status };
+  } catch {
+    return { supported: false, enabled: false, channelEnabled: false, soundEnabled: false, channelImportance: -1 };
+  }
+}
+
+export async function openOsNotificationSettings(): Promise<void> {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return;
+  await LocalAlert.openNotificationSettings();
 }
 
 export function getNativePushAvailability(): {
@@ -206,7 +299,8 @@ export interface InitializeNativePushOptions {
 
 /**
  * Initializes Firebase Cloud Messaging (FCM) via @capacitor/push-notifications.
- * Safely no-ops on web or when google-services.json / native plugin is absent.
+ * Displays a real Android tray notification with sound/vibration even while foregrounded,
+ * deduplicates by notification_id, and re-registers cached tokens on login/store change.
  */
 export async function initializeNativePushNotifications(
   options: InitializeNativePushOptions = {},
@@ -249,6 +343,16 @@ export async function initializeNativePushNotifications(
 
     if (disposed) return cleanup;
 
+    // Immediately re-register cached token if user signed in after previous mount.
+    const cachedToken = getCachedLastPushToken();
+    if (cachedToken && options.cloudStoreId) {
+      void registerDevicePushToken({
+        token: cachedToken,
+        cloudStoreId: options.cloudStoreId,
+        appVersion: options.appVersion,
+      }).catch(() => undefined);
+    }
+
     const regHandle = await PushNotifications.addListener('registration', (token) => {
       if (disposed) return;
       void registerDevicePushToken({
@@ -270,11 +374,27 @@ export async function initializeNativePushNotifications(
         notification.data && typeof notification.data === 'object'
           ? (notification.data as Record<string, unknown>)
           : undefined;
-      options.onNotificationReceived?.({
+      const dedupKey = buildNotificationDedupKey({
+        id: (data?.notification_id as string | undefined) || notification.id,
         title: notification.title,
         body: notification.body,
-        data,
       });
+      if (shouldShowNotificationOnce(dedupKey)) {
+        if (Capacitor.getPlatform() === 'android') {
+          void LocalAlert.showNotification({
+            id: dedupKey,
+            title: notification.title || 'بقالتي برو',
+            body: notification.body || '',
+            route: typeof data?.route === 'string' ? data.route : 'notifications',
+            kind: typeof data?.kind === 'string' ? data.kind : 'message',
+          }).catch(() => undefined);
+        }
+        options.onNotificationReceived?.({
+          title: notification.title,
+          body: notification.body,
+          data,
+        });
+      }
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
           new CustomEvent('bagalati:notifications-changed', {
@@ -291,6 +411,12 @@ export async function initializeNativePushNotifications(
         action.notification.data && typeof action.notification.data === 'object'
           ? (action.notification.data as Record<string, unknown>)
           : undefined;
+      const dedupKey = buildNotificationDedupKey({
+        id: (data?.notification_id as string | undefined) || action.notification.id,
+        title: action.notification.title,
+        body: action.notification.body,
+      });
+      shouldShowNotificationOnce(dedupKey);
       options.onNotificationReceived?.({
         title: action.notification.title,
         body: action.notification.body,

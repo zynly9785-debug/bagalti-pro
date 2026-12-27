@@ -4,10 +4,12 @@
  */
 
 import { Capacitor } from '@capacitor/core';
-import { User, Product, Customer, CustomerPayment, CustomerLedgerEntry, CustomerPaymentPlan, CustomerCommunication, CustomerMergeRecord, DrawerShift, DrawerCloseReportSnapshot, StoreNotification, Sale, SaleItem, ReturnItem, SubscriptionPackage, SharedPreferences, ParkedSale, Expense, ShareOutboxItem } from '../types/index.ts';
+import { User, Product, Customer, CustomerPayment, CustomerLedgerEntry, CustomerPaymentPlan, CustomerCommunication, CustomerMergeRecord, CustomerCreditTransaction, DrawerShift, DrawerCloseReportSnapshot, StoreNotification, Sale, SaleItem, ReturnItem, SubscriptionPackage, SharedPreferences, ParkedSale, Expense, ShareOutboxItem } from '../types/index.ts';
 import { calculateZReportBreakdown, formatCurrency } from '../utils/pureLogic.ts';
 import { isStoreRestricted, validateFullNameParts } from '../utils/appRules.ts';
 import { NativeSqliteStore, type OutboxStatus, type SyncOutboxEvent } from './NativeSqliteStore.ts';
+
+const roundMoney = (v: number): number => Math.round((Number(v) || 0) * 100) / 100;
 
 const STORAGE_KEY = 'grocery_pos_sqlite_db_clean_prod_v1';
 const PREFS_KEY = 'grocery_pos_shared_prefs_clean_prod_v1';
@@ -35,6 +37,7 @@ export interface DatabaseState {
   customer_payment_plans?: CustomerPaymentPlan[];
   customer_communications?: CustomerCommunication[];
   customer_merge_records?: CustomerMergeRecord[];
+  customer_credit_transactions?: CustomerCreditTransaction[];
   drawer_shifts?: DrawerShift[];
   quick_products?: { store_id: number; product_id: number; sync_id?: string }[];
   share_outbox?: ShareOutboxItem[];
@@ -339,6 +342,7 @@ export class SQLiteDatabaseHelper {
       expenses: parsed.expenses || [],
       customer_payments: parsed.customer_payments || [],
       customer_ledger: parsed.customer_ledger || [],
+      customer_credit_transactions: parsed.customer_credit_transactions || [],
       customer_payment_plans: parsed.customer_payment_plans || [],
       customer_communications: parsed.customer_communications || [],
       customer_merge_records: parsed.customer_merge_records || [],
@@ -384,6 +388,7 @@ export class SQLiteDatabaseHelper {
       expenses: [],
       customer_payments: [],
       customer_ledger: [],
+      customer_credit_transactions: [],
       customer_payment_plans: [],
       customer_communications: [],
       customer_merge_records: [],
@@ -403,7 +408,7 @@ export class SQLiteDatabaseHelper {
     }
     const previous = this.lastCommittedSnapshot ?? (this.state as DatabaseState | undefined);
     const previousStateRef = this.state;
-    const syncCollections = ['products', 'customers', 'sales', 'sale_items', 'returns', 'expenses', 'customer_payments', 'customer_ledger', 'customer_payment_plans', 'customer_communications', 'customer_merge_records', 'drawer_shifts', 'quick_products'] as const;
+    const syncCollections = ['products', 'customers', 'sales', 'sale_items', 'returns', 'expenses', 'customer_payments', 'customer_ledger', 'customer_credit_transactions', 'customer_payment_plans', 'customer_communications', 'customer_merge_records', 'drawer_shifts', 'quick_products'] as const;
     const timestamp = new Date().toISOString();
     const nowMs = Date.now();
     for (const collection of syncCollections) {
@@ -540,6 +545,7 @@ export class SQLiteDatabaseHelper {
       expenses: [],
       customer_payments: [],
       customer_ledger: [],
+      customer_credit_transactions: [],
       customer_payment_plans: [],
       customer_communications: [],
       customer_merge_records: [],
@@ -567,6 +573,15 @@ export class SQLiteDatabaseHelper {
   }
 
   public restoreFromRawState(newState: DatabaseState) {
+    const normalizedCustomers = (newState.customers || []).map((c) => ({
+      ...c,
+      credit_balance: Number.isFinite(Number(c.credit_balance)) && Number(c.credit_balance) > 0 ? Number(c.credit_balance) : 0,
+    }));
+    newState = {
+      ...newState,
+      customers: normalizedCustomers,
+      customer_credit_transactions: Array.isArray(newState.customer_credit_transactions) ? newState.customer_credit_transactions : [],
+    };
     this.persist(newState);
   }
 
@@ -790,6 +805,7 @@ export class SQLiteDatabaseHelper {
       expenses: (this.state.expenses || []).filter((e) => e.store_id !== storeId),
       customer_payments: (this.state.customer_payments || []).filter((p) => p.store_id !== storeId),
       customer_ledger: (this.state.customer_ledger || []).filter((l) => l.store_id !== storeId),
+      customer_credit_transactions: (this.state.customer_credit_transactions || []).filter((tx) => tx.store_id !== storeId),
       customer_payment_plans: (this.state.customer_payment_plans || []).filter((p) => p.store_id !== storeId),
       customer_communications: (this.state.customer_communications || []).filter((c) => c.store_id !== storeId),
       customer_merge_records: (this.state.customer_merge_records || []).filter((m) => m.store_id !== storeId),
@@ -1007,17 +1023,54 @@ export class SQLiteDatabaseHelper {
     this.persist({ ...this.state, customers: updated });
   }
 
+  public getCustomerCreditBalance(store_id: number, customerId: number): number {
+    const c = this.getCustomerById(store_id, customerId);
+    return roundMoney(Math.max(0, c?.credit_balance || 0));
+  }
+
+  public getCustomerCreditTransactions(store_id: number, customerId?: number): CustomerCreditTransaction[] {
+    return (this.state.customer_credit_transactions || []).filter(
+      (tx) => tx.store_id === store_id && (!customerId || tx.customer_id === customerId),
+    );
+  }
+
+  private buildNextCreditTx(
+    list: CustomerCreditTransaction[],
+    tx: Omit<CustomerCreditTransaction, 'id' | 'sequence' | 'sync_id'>,
+  ): CustomerCreditTransaction | null {
+    if (list.some((existing) => existing.store_id === tx.store_id && existing.idempotency_key === tx.idempotency_key)) {
+      return null;
+    }
+    const id = list.length ? Math.max(...list.map((e) => e.id)) + 1 : 1;
+    const sequence = list.reduce((max, e) => Math.max(max, e.sequence || 0), 0) + 1;
+    return {
+      ...tx,
+      id,
+      sequence,
+      sync_id: `cct_${tx.store_id}_${id}_${tx.idempotency_key.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32)}`,
+    };
+  }
+
   public payCustomerDebt(store_id: number, customerId: number, amount: number, options: {method?: CustomerPayment['method']; reference?: string; saleIds?: number[]; notes?: string; date?: string; idempotencyKey?: string} = {}): CustomerPayment {
     const customer = this.getCustomerById(store_id, customerId);
     if (!customer) throw new Error('العميل غير موجود');
-    const paid = Number(amount);
+    const paid = roundMoney(Number(amount));
     if (!Number.isFinite(paid) || paid <= 0) throw new Error('مبلغ السداد غير صالح');
-    if (paid > customer.total_debt + 1e-9) throw new Error('مبلغ السداد أكبر من الرصيد المستحق');
     const payments = this.state.customer_payments || [];
     const receiptNumber = options.idempotencyKey || `RCPT-${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}-${store_id}-${customerId}`;
-    if (payments.some((p) => p.store_id === store_id && p.receipt_number === receiptNumber)) {
-      return payments.find((p) => p.store_id === store_id && p.receipt_number === receiptNumber)!;
+    const existingPayment = payments.find(
+      (p) => p.store_id === store_id && (p.receipt_number === receiptNumber || (options.idempotencyKey && p.idempotency_key === options.idempotencyKey)),
+    );
+    if (existingPayment) {
+      return existingPayment;
     }
+    const currentDebt = roundMoney(Math.max(0, customer.total_debt || 0));
+    const currentCredit = roundMoney(Math.max(0, customer.credit_balance || 0));
+    const debtApplied = roundMoney(Math.min(currentDebt, paid));
+    const creditAdded = roundMoney(Math.max(0, paid - debtApplied));
+    const nextDebt = roundMoney(Math.max(0, currentDebt - debtApplied));
+    const nextCredit = roundMoney(currentCredit + creditAdded);
+
     const id = payments.length ? Math.max(...payments.map((p) => p.id)) + 1 : 1;
     const date = options.date || new Date().toISOString();
     const activeShift = this.getActiveDrawerShift(store_id);
@@ -1025,31 +1078,71 @@ export class SQLiteDatabaseHelper {
       id, store_id, customer_id: customerId, amount: paid,
       method: options.method || 'نقداً', reference: options.reference?.trim() || '',
       sale_ids: options.saleIds || [], notes: options.notes?.trim() || '', created_at: date, receipt_number: receiptNumber,
+      idempotency_key: options.idempotencyKey || receiptNumber,
+      debt_applied_amount: debtApplied,
+      credit_added_amount: creditAdded,
+      credit_balance_before: currentCredit,
+      credit_balance_after: nextCredit,
       operator_name: activeShift?.operator_name,
       shift_id: activeShift?.id,
     };
-    let remainingToAllocate = paid;
+    let remainingToAllocate = debtApplied;
     const saleIds = new Set(options.saleIds || []);
     const updatedSales = this.state.sales.map((sale) => {
       if (sale.store_id !== store_id || sale.customer_id !== customerId || sale.remaining_amount <= 0) return sale;
       if (saleIds.size && !saleIds.has(sale.id)) return sale;
-      const allocation = Math.min(remainingToAllocate, sale.remaining_amount);
-      remainingToAllocate -= allocation;
-      return allocation > 0 ? { ...sale, remaining_amount: Math.max(0, sale.remaining_amount - allocation), paid_amount: sale.paid_amount + allocation } : sale;
+      const allocation = roundMoney(Math.min(remainingToAllocate, sale.remaining_amount));
+      remainingToAllocate = roundMoney(remainingToAllocate - allocation);
+      return allocation > 0
+        ? { ...sale, remaining_amount: roundMoney(Math.max(0, sale.remaining_amount - allocation)), paid_amount: roundMoney(sale.paid_amount + allocation) }
+        : sale;
     });
-    const nextDebt = Math.max(0, customer.total_debt - paid);
     const updatedCustomers = this.state.customers.map((c) => c.id === customerId && c.store_id === store_id
-      ? { ...c, total_debt: nextDebt, last_payment_at: date, next_due_at: c.next_due_at }
+      ? { ...c, total_debt: nextDebt, credit_balance: nextCredit, last_payment_at: date, next_due_at: c.next_due_at }
       : c);
-    const ledger = this.state.customer_ledger || [];
-    ledger.unshift({
-      id: ledger.length ? Math.max(...ledger.map((e) => e.id)) + 1 : 1,
-      store_id, customer_id: customerId, date, reference: receiptNumber,
-      description: `سند قبض - ${options.method || 'نقداً'}`, debit: 0, credit: paid,
-      kind: 'payment', source_id: payment.id,
+    const ledger = [...(this.state.customer_ledger || [])];
+    const nextLedgerId = () => ledger.length ? Math.max(...ledger.map((e) => e.id)) + 1 : 1;
+    if (debtApplied > 0) {
+      ledger.unshift({
+        id: nextLedgerId(),
+        store_id, customer_id: customerId, date, reference: receiptNumber,
+        description: `سند قبض - ${options.method || 'نقداً'}`, debit: 0, credit: debtApplied,
+        kind: 'payment', source_id: payment.id,
+      });
+    }
+    const creditTxs = [...(this.state.customer_credit_transactions || [])];
+    if (creditAdded > 0) {
+      const tx = this.buildNextCreditTx(creditTxs, {
+        store_id,
+        customer_id: customerId,
+        kind: 'overpayment_credit',
+        amount: creditAdded,
+        created_at: date,
+        payment_id: payment.id,
+        sale_id: null,
+        return_id: null,
+        balance_before: currentCredit,
+        balance_after: nextCredit,
+        source: `سند قبض رقم ${receiptNumber}`,
+        idempotency_key: `${receiptNumber}:credit_add`,
+        notes: debtApplied > 0 ? 'فائض سداد دين محفوظ كرصيد دائن للعميل' : 'دفعة مقدمة محفوظة كرصيد دائن للعميل',
+      });
+      if (tx) creditTxs.unshift(tx);
+      ledger.unshift({
+        id: nextLedgerId(),
+        store_id, customer_id: customerId, date, reference: receiptNumber,
+        description: `إضافة رصيد دائن للعميل (فائض سداد) - ${options.method || 'نقداً'}`, debit: 0, credit: creditAdded,
+        kind: 'credit_added', source_id: payment.id,
+      });
+    }
+    this.persist({
+      ...this.state,
+      customer_payments: [payment, ...payments],
+      sales: updatedSales,
+      customers: updatedCustomers,
+      customer_ledger: ledger,
+      customer_credit_transactions: creditTxs,
     });
-    this.persist({ ...this.state, customer_payments: [payment, ...payments], sales: updatedSales,
-      customers: updatedCustomers, customer_ledger: ledger });
     return payment;
   }
 
@@ -1165,17 +1258,40 @@ export class SQLiteDatabaseHelper {
     const records = this.state.customer_merge_records || [];
     const mergeId = records.length ? Math.max(...records.map((r) => r.id)) + 1 : 1;
     const record: CustomerMergeRecord = { id: mergeId, store_id, primary_customer_id: primaryId, merged_customer_id: mergedId, merged_customer_snapshot: merged, created_at: new Date().toISOString(), reason };
-    const combinedDebt = primary.total_debt + merged.total_debt;
+    const combinedDebt = roundMoney(primary.total_debt + merged.total_debt);
+    const primaryCredit = roundMoney(Math.max(0, primary.credit_balance || 0));
+    const mergedCredit = roundMoney(Math.max(0, merged.credit_balance || 0));
+    const combinedCredit = roundMoney(primaryCredit + mergedCredit);
     const updatedCustomers = this.state.customers
       .filter((c) => !(c.store_id === store_id && c.id === mergedId))
-      .map((c) => c.id === primaryId && c.store_id === store_id ? { ...c, total_debt: combinedDebt } : c);
+      .map((c) => c.id === primaryId && c.store_id === store_id ? { ...c, total_debt: combinedDebt, credit_balance: combinedCredit } : c);
     const sales = this.state.sales.map((s) => s.store_id === store_id && s.customer_id === mergedId ? { ...s, customer_id: primaryId, customer_name: primary.name } : s);
     const returns = this.state.returns.map((r) => r.store_id === store_id && r.customer_id === mergedId ? { ...r, customer_id: primaryId } : r);
     const payments = (this.state.customer_payments || []).map((p) => p.store_id === store_id && p.customer_id === mergedId ? { ...p, customer_id: primaryId } : p);
     const ledger = (this.state.customer_ledger || []).map((e) => e.store_id === store_id && e.customer_id === mergedId ? { ...e, customer_id: primaryId } : e);
+    const creditTxs = (this.state.customer_credit_transactions || []).map((tx) => tx.store_id === store_id && tx.customer_id === mergedId ? { ...tx, customer_id: primaryId } : tx);
+    if (mergedCredit > 0) {
+      const tx = this.buildNextCreditTx(creditTxs, {
+        store_id,
+        customer_id: primaryId,
+        kind: 'merge_transfer',
+        amount: mergedCredit,
+        created_at: record.created_at,
+        sale_id: null,
+        payment_id: null,
+        return_id: null,
+        balance_before: primaryCredit,
+        balance_after: combinedCredit,
+        source: `دمج العميل رقم ${mergedId}`,
+        idempotency_key: `MERGE-${mergeId}:credit_transfer`,
+        notes: `تحويل الرصيد الدائن من العميل ${merged.name} (#${mergedId})`,
+      });
+      if (tx) creditTxs.unshift(tx);
+    }
     ledger.unshift({ id: ledger.length ? Math.max(...ledger.map((e) => e.id)) + 1 : 1, store_id, customer_id: primaryId, date: record.created_at, reference: `MERGE-${mergeId}`, description: `دمج العميل رقم ${mergedId}`, debit: 0, credit: 0, kind: 'merge', source_id: mergeId });
     const newState = { ...this.state, customers: updatedCustomers, sales, returns,
       customer_payments: payments, customer_ledger: ledger,
+      customer_credit_transactions: creditTxs,
       customer_payment_plans: (this.state.customer_payment_plans || []).map((p) => p.store_id === store_id && p.customer_id === mergedId ? { ...p, customer_id: primaryId } : p),
       customer_communications: (this.state.customer_communications || []).map((c) => c.store_id === store_id && c.customer_id === mergedId ? { ...c, customer_id: primaryId } : c),
       customer_merge_records: [...records, record] };
@@ -1230,7 +1346,12 @@ export class SQLiteDatabaseHelper {
     if (!description) throw new Error('يرجى إدخال وصف الفاتورة الحرة');
     if (!Number.isFinite(total) || total <= 0) throw new Error('قيمة الفاتورة غير صالحة');
     if (paid > total + 1e-9) throw new Error('المبلغ المدفوع لا يمكن أن يتجاوز قيمة الفاتورة');
-    const remaining = Math.max(0, total - paid);
+    const afterPaid = roundMoney(Math.max(0, total - paid));
+    const creditBefore = roundMoney(Math.max(0, customer.credit_balance || 0));
+    const isCreditFlow = (params.paymentType || 'آجل') === 'آجل' || afterPaid > 0;
+    const creditUsed = isCreditFlow ? roundMoney(Math.min(creditBefore, afterPaid)) : 0;
+    const remaining = roundMoney(Math.max(0, afterPaid - creditUsed));
+    const creditAfter = roundMoney(Math.max(0, creditBefore - creditUsed));
     if (customer.status === 'suspended' || customer.status === 'archived') throw new Error('العميل موقوف ولا يسمح بإضافة فاتورة آجلة له');
     if (remaining > 0 && customer.total_debt + remaining > (customer.credit_limit || 50000) && !customer.allow_credit_override) {
       throw new Error('تم تجاوز الحد الائتماني للعميل ولا يسمح بإضافة فاتورة آجلة');
@@ -1252,6 +1373,7 @@ export class SQLiteDatabaseHelper {
       payment_type: params.paymentType || 'آجل',
       notes: description,
       is_free_invoice: true,
+      ...(creditUsed > 0 || creditBefore > 0 ? { credit_balance_before: creditBefore, credit_balance_used: creditUsed, credit_balance_after: creditAfter } : {}),
       idempotency_key: params.idempotencyKey,
       created_at: formattedDate,
       operator_name: activeShift?.operator_name,
@@ -1261,10 +1383,30 @@ export class SQLiteDatabaseHelper {
     const nextLedgerId = () => ledger.length ? Math.max(...ledger.map((e) => e.id)) + 1 : 1;
     ledger.unshift({ id: nextLedgerId(), store_id: storeId, customer_id: customerId, date: formattedDate, reference: `FREE-${id}`, description: `فاتورة حرة: ${description}`, debit: total, credit: 0, kind: 'invoice', source_id: id });
     if (paid > 0) ledger.unshift({ id: nextLedgerId(), store_id: storeId, customer_id: customerId, date: formattedDate, reference: `FREE-${id}`, description: `مدفوع عند فاتورة حرة: ${description}`, debit: 0, credit: paid, kind: 'payment', source_id: id });
+    const creditTxs = [...(this.state.customer_credit_transactions || [])];
+    if (creditUsed > 0) {
+      const tx = this.buildNextCreditTx(creditTxs, {
+        store_id: storeId,
+        customer_id: customerId,
+        kind: 'invoice_credit_used',
+        amount: creditUsed,
+        created_at: formattedDate,
+        sale_id: id,
+        payment_id: null,
+        return_id: null,
+        balance_before: creditBefore,
+        balance_after: creditAfter,
+        source: `فاتورة حرة رقم FREE-${id}`,
+        idempotency_key: `${params.idempotencyKey || `FREE-${id}`}:credit_use`,
+        notes: `استخدام رصيد دائن لتسديد فاتورة حرة: ${description}`,
+      });
+      if (tx) creditTxs.unshift(tx);
+      ledger.unshift({ id: nextLedgerId(), store_id: storeId, customer_id: customerId, date: formattedDate, reference: `FREE-${id}`, description: `خصم من الرصيد الدائن للفاتورة الحرة`, debit: 0, credit: creditUsed, kind: 'credit_used', source_id: id });
+    }
     const customers = this.state.customers.map((c) => c.id === customerId && c.store_id === storeId
-      ? { ...c, total_debt: Math.max(0, c.total_debt + remaining), last_purchase_at: formattedDate, next_due_at: remaining > 0 ? (c.next_due_at || (() => { const due = new Date(now); due.setDate(due.getDate() + (c.payment_term_days || 30)); return due.toISOString().slice(0, 10); })()) : c.next_due_at }
+      ? { ...c, total_debt: roundMoney(Math.max(0, c.total_debt + remaining)), credit_balance: creditAfter, last_purchase_at: formattedDate, next_due_at: remaining > 0 ? (c.next_due_at || (() => { const due = new Date(now); due.setDate(due.getDate() + (c.payment_term_days || 30)); return due.toISOString().slice(0, 10); })()) : c.next_due_at }
       : c);
-    this.persist({ ...this.state, sales: [sale, ...this.state.sales], customers, customer_ledger: ledger });
+    this.persist({ ...this.state, sales: [sale, ...this.state.sales], customers, customer_ledger: ledger, customer_credit_transactions: creditTxs });
     return sale;
   }
 
@@ -1327,9 +1469,13 @@ export class SQLiteDatabaseHelper {
       throw new Error('يرجى إدخال قيمة الأصناف أو المبلغ الإجمالي للفاتورة');
     }
 
-    const paid = Math.max(0, Number(params.paidAmount) || 0);
+    const paid = roundMoney(Math.max(0, Number(params.paidAmount) || 0));
     if (paid > total + 1e-9) throw new Error('المبلغ المدفوع لا يمكن أن يتجاوز إجمالي الفاتورة');
-    const remaining = Math.max(0, total - paid);
+    const afterPaid = roundMoney(Math.max(0, total - paid));
+    const creditBefore = roundMoney(Math.max(0, customer.credit_balance || 0));
+    const creditUsed = roundMoney(Math.min(creditBefore, afterPaid));
+    const remaining = roundMoney(Math.max(0, afterPaid - creditUsed));
+    const creditAfter = roundMoney(Math.max(0, creditBefore - creditUsed));
 
     const creditLimit = customer.credit_limit ?? 50000;
     if (remaining > 0 && customer.total_debt + remaining > creditLimit && !customer.allow_credit_override) {
@@ -1352,8 +1498,9 @@ export class SQLiteDatabaseHelper {
       paid_amount: paid,
       initial_paid_amount: paid,
       remaining_amount: remaining,
-      payment_type: remaining > 0 ? 'آجل' : 'نقداً',
+      payment_type: afterPaid > 0 ? 'آجل' : 'نقداً',
       notes: trimmedNotes,
+      ...(creditUsed > 0 || creditBefore > 0 ? { credit_balance_before: creditBefore, credit_balance_used: creditUsed, credit_balance_after: creditAfter } : {}),
       ...(params.isFreeInvoice ? { is_free_invoice: true } : {}),
       idempotency_key: params.idempotencyKey,
       created_at: formattedDate,
@@ -1417,6 +1564,38 @@ export class SQLiteDatabaseHelper {
       });
     }
 
+    const creditTxs = [...(this.state.customer_credit_transactions || [])];
+    if (creditUsed > 0) {
+      const tx = this.buildNextCreditTx(creditTxs, {
+        store_id: storeId,
+        customer_id: customer.id,
+        kind: 'invoice_credit_used',
+        amount: creditUsed,
+        created_at: formattedDate,
+        sale_id: newSaleId,
+        payment_id: null,
+        return_id: null,
+        balance_before: creditBefore,
+        balance_after: creditAfter,
+        source: `فاتورة آجلة رقم INV-${newSaleId}`,
+        idempotency_key: `${params.idempotencyKey || `INV-${newSaleId}`}:credit_use`,
+        notes: 'استخدام تلقائي من الرصيد الدائن لتغطية الفاتورة الآجلة',
+      });
+      if (tx) creditTxs.unshift(tx);
+      ledger.unshift({
+        id: nextLedgerId(),
+        store_id: storeId,
+        customer_id: customer.id,
+        date: formattedDate,
+        reference: `INV-${newSaleId}`,
+        description: `خصم من الرصيد الدائن (المتبقي بعده: ${creditAfter})`,
+        debit: 0,
+        credit: creditUsed,
+        kind: 'credit_used',
+        source_id: newSaleId,
+      });
+    }
+
     const updatedCustomers = customers.map((c) => {
       if (c.id === customer!.id && c.store_id === storeId) {
         const nextDue = c.next_due_at || (() => {
@@ -1426,7 +1605,8 @@ export class SQLiteDatabaseHelper {
         })();
         return {
           ...c,
-          total_debt: Math.max(0, c.total_debt + remaining),
+          total_debt: roundMoney(Math.max(0, c.total_debt + remaining)),
+          credit_balance: creditAfter,
           last_purchase_at: formattedDate,
           next_due_at: remaining > 0 ? nextDue : c.next_due_at,
         };
@@ -1441,6 +1621,7 @@ export class SQLiteDatabaseHelper {
       products: updatedProducts,
       customers: updatedCustomers,
       customer_ledger: ledger,
+      customer_credit_transactions: creditTxs,
     });
 
     return {
@@ -1653,6 +1834,16 @@ export class SQLiteDatabaseHelper {
 
     const newSaleId = this.state.sales.length ? Math.max(...this.state.sales.map((s) => s.id)) + 1 : 101;
     const activeShift = this.getActiveDrawerShift(params.store_id);
+    const targetCustBefore = activeCustomerId
+      ? updatedCustomers.find((c) => c.id === activeCustomerId && c.store_id === params.store_id)
+      : undefined;
+    const posCreditBefore = roundMoney(Math.max(0, targetCustBefore?.credit_balance || 0));
+    const posCreditUsed = (activeCustomerId && params.remaining_amount > 0 && posCreditBefore > 0)
+      ? roundMoney(Math.min(posCreditBefore, params.remaining_amount))
+      : 0;
+    const posRemainingAfterCredit = roundMoney(Math.max(0, params.remaining_amount - posCreditUsed));
+    const posCreditAfter = roundMoney(Math.max(0, posCreditBefore - posCreditUsed));
+
     const sale: Sale = {
       id: newSaleId,
       store_id: params.store_id,
@@ -1662,8 +1853,9 @@ export class SQLiteDatabaseHelper {
       discount_amount: discountAmount,
       paid_amount: params.paid_amount,
       initial_paid_amount: params.paid_amount,
-      remaining_amount: params.remaining_amount,
+      remaining_amount: posRemainingAfterCredit,
       payment_type: params.payment_type,
+      ...(posCreditUsed > 0 || posCreditBefore > 0 ? { credit_balance_before: posCreditBefore, credit_balance_used: posCreditUsed, credit_balance_after: posCreditAfter } : {}),
       created_at: formattedDate,
       operator_name: activeShift?.operator_name,
       shift_id: activeShift?.id,
@@ -1689,6 +1881,7 @@ export class SQLiteDatabaseHelper {
 
     // Update customer debt if remaining > 0 and customer is chosen or created
     let ledger = [...(this.state.customer_ledger || [])];
+    const creditTxs = [...(this.state.customer_credit_transactions || [])];
     if (activeCustomerId) {
       const dueDate = new Date(now);
       const currentCustomer = updatedCustomers.find((c) => c.id === activeCustomerId && c.store_id === params.store_id);
@@ -1697,9 +1890,10 @@ export class SQLiteDatabaseHelper {
         if (c.id === activeCustomerId && c.store_id === params.store_id) {
           return {
             ...c,
-            total_debt: c.total_debt + (params.remaining_amount > 0 ? params.remaining_amount : 0),
+            total_debt: roundMoney(Math.max(0, c.total_debt + posRemainingAfterCredit)),
+            credit_balance: posCreditUsed > 0 ? posCreditAfter : (c.credit_balance || 0),
             last_purchase_at: formattedDate,
-            next_due_at: params.remaining_amount > 0 ? dueDate.toISOString().slice(0, 10) : c.next_due_at,
+            next_due_at: posRemainingAfterCredit > 0 ? dueDate.toISOString().slice(0, 10) : c.next_due_at,
           };
         }
         return c;
@@ -1720,6 +1914,30 @@ export class SQLiteDatabaseHelper {
           credit: params.paid_amount, kind: 'payment', source_id: newSaleId,
         });
       }
+      if (posCreditUsed > 0) {
+        const tx = this.buildNextCreditTx(creditTxs, {
+          store_id: params.store_id,
+          customer_id: activeCustomerId,
+          kind: 'invoice_credit_used',
+          amount: posCreditUsed,
+          created_at: formattedDate,
+          sale_id: newSaleId,
+          payment_id: null,
+          return_id: null,
+          balance_before: posCreditBefore,
+          balance_after: posCreditAfter,
+          source: `فاتورة بيع رقم INV-${newSaleId}`,
+          idempotency_key: `INV-${newSaleId}:credit_use`,
+          notes: 'استخدام تلقائي من الرصيد الدائن عند البيع الآجل',
+        });
+        if (tx) creditTxs.unshift(tx);
+        ledger.unshift({
+          id: nextLedgerId(),
+          store_id: params.store_id, customer_id: activeCustomerId, date: formattedDate,
+          reference: `INV-${newSaleId}`, description: 'خصم تلقائي من الرصيد الدائن', debit: 0,
+          credit: posCreditUsed, kind: 'credit_used', source_id: newSaleId,
+        });
+      }
     }
 
     const nextState: DatabaseState = {
@@ -1729,6 +1947,7 @@ export class SQLiteDatabaseHelper {
       products: updatedProducts,
       customers: updatedCustomers,
       customer_ledger: ledger,
+      customer_credit_transactions: creditTxs,
     };
     this.persist(nextState);
     return { sale, items: newSaleItems, customerCreated };
@@ -1854,27 +2073,67 @@ export class SQLiteDatabaseHelper {
       ? updatedCustomers.find((item) => item.id === params.customer_id && item.store_id === params.store_id)
       : undefined;
     if (params.customer_id && !customer) throw new Error('العميل المسجل في الفاتورة غير موجود');
+    const creditTxs = [...(this.state.customer_credit_transactions || [])];
     const debtCreditAmount = customer
-      ? Math.min(amount, Math.max(0, sale.remaining_amount), Math.max(0, customer.total_debt))
+      ? roundMoney(Math.min(amount, Math.max(0, sale.remaining_amount), Math.max(0, customer.total_debt)))
       : 0;
-    const cashRefundAmount = Math.max(0, Math.round((amount - debtCreditAmount) * 100) / 100);
+    const afterDebtCredit = roundMoney(Math.max(0, amount - debtCreditAmount));
+    const originalCreditUsed = roundMoney(Math.max(0, sale.credit_balance_used || 0));
+    const alreadyRestoredCredit = creditTxs
+      .filter((tx) => tx.store_id === params.store_id && tx.sale_id === sale.id && (tx.kind === 'return_credit_restored' || tx.kind === 'sale_cancel_credit_restored'))
+      .reduce((sum, tx) => sum + (tx.amount || 0), 0);
+    const unrestoredCredit = roundMoney(Math.max(0, originalCreditUsed - alreadyRestoredCredit));
+    const creditRestoredAmount = customer
+      ? roundMoney(Math.min(afterDebtCredit, unrestoredCredit))
+      : 0;
+    const cashRefundAmount = roundMoney(Math.max(0, afterDebtCredit - creditRestoredAmount));
     returnRecord.debt_credit_amount = debtCreditAmount;
+    returnRecord.credit_balance_restored = creditRestoredAmount;
     returnRecord.cash_refund_amount = cashRefundAmount;
-    if (customer && debtCreditAmount > 0) {
+
+    if (customer && (debtCreditAmount > 0 || creditRestoredAmount > 0)) {
+      const custCreditBefore = roundMoney(Math.max(0, customer.credit_balance || 0));
+      const custCreditAfter = roundMoney(custCreditBefore + creditRestoredAmount);
       updatedCustomers = updatedCustomers.map((c) => {
         if (c.id === params.customer_id && c.store_id === params.store_id) {
-          return { ...c, total_debt: Math.max(0, c.total_debt - debtCreditAmount) };
+          return {
+            ...c,
+            total_debt: roundMoney(Math.max(0, c.total_debt - debtCreditAmount)),
+            credit_balance: custCreditAfter,
+          };
         }
         return c;
       });
+      if (creditRestoredAmount > 0) {
+        const tx = this.buildNextCreditTx(creditTxs, {
+          store_id: params.store_id,
+          customer_id: customer.id,
+          kind: 'return_credit_restored',
+          amount: creditRestoredAmount,
+          created_at: dateStr,
+          sale_id: sale.id,
+          payment_id: null,
+          return_id: returnRecord.id,
+          balance_before: custCreditBefore,
+          balance_after: custCreditAfter,
+          source: `مرتجع فاتورة رقم INV-${sale.id}`,
+          idempotency_key: `RET-${returnRecord.id}:credit_restore`,
+          notes: 'إعادة مبلغ مستخدم من الرصيد الدائن بسبب المرتجع',
+        });
+        if (tx) creditTxs.unshift(tx);
+      }
     }
 
     const ledger = [...(this.state.customer_ledger || [])];
-    if (params.customer_id && debtCreditAmount > 0) ledger.unshift({ id: ledger.length ? Math.max(...ledger.map((e) => e.id)) + 1 : 1,
+    const nextLedgerId = () => ledger.length ? Math.max(...ledger.map((e) => e.id)) + 1 : 1;
+    if (params.customer_id && debtCreditAmount > 0) ledger.unshift({ id: nextLedgerId(),
       store_id: params.store_id, customer_id: params.customer_id, date: dateStr, reference: `RET-${returnRecord.id}`,
       description: 'مرتجع من فاتورة', debit: 0, credit: debtCreditAmount, kind: 'return', source_id: returnRecord.id });
+    if (params.customer_id && creditRestoredAmount > 0) ledger.unshift({ id: nextLedgerId(),
+      store_id: params.store_id, customer_id: params.customer_id, date: dateStr, reference: `RET-${returnRecord.id}`,
+      description: 'إعادة رصيد دائن من مرتجع فاتورة', debit: 0, credit: creditRestoredAmount, kind: 'credit_restored', source_id: returnRecord.id });
     const updatedSales = this.state.sales.map((item) => item.id === sale.id && item.store_id === params.store_id
-      ? { ...item, remaining_amount: Math.max(0, item.remaining_amount - debtCreditAmount) }
+      ? { ...item, remaining_amount: roundMoney(Math.max(0, item.remaining_amount - debtCreditAmount)) }
       : item);
     this.persist({
       ...this.state,
@@ -1883,6 +2142,7 @@ export class SQLiteDatabaseHelper {
       products: updatedProducts,
       customers: updatedCustomers,
       customer_ledger: ledger,
+      customer_credit_transactions: creditTxs,
     });
     return returnRecord;
   }

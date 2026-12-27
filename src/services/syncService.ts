@@ -17,6 +17,7 @@ type Entity =
   | 'store_preferences'
   | 'customer_payment'
   | 'customer_ledger'
+  | 'customer_credit_transaction'
   | 'customer_payment_plan'
   | 'customer_communication'
   | 'customer_merge'
@@ -72,12 +73,13 @@ export const ENTITY_SYNC_ORDER: Record<Entity, number> = {
   expense: 6,
   customer_payment: 7,
   customer_ledger: 8,
-  customer_payment_plan: 9,
-  customer_communication: 10,
-  customer_merge: 11,
-  drawer_shift: 12,
-  quick_product: 13,
-  store_preferences: 14,
+  customer_credit_transaction: 9,
+  customer_payment_plan: 10,
+  customer_communication: 11,
+  customer_merge: 12,
+  drawer_shift: 13,
+  quick_product: 14,
+  store_preferences: 15,
 };
 
 const getUuid = () => {
@@ -197,6 +199,7 @@ function attachSyncIds(state: DatabaseState, storeId: number): boolean {
     'expenses',
     'customer_payments',
     'customer_ledger',
+    'customer_credit_transactions',
     'customer_payment_plans',
     'customer_communications',
     'customer_merge_records',
@@ -279,6 +282,9 @@ export function buildRows(
       ...row,
       _customer_sync_id: row.customer_id ? customerSync.get(row.customer_id) || null : null,
     });
+  }
+  for (const row of (state.customer_credit_transactions || []).filter((x) => x.store_id === localStoreId)) {
+    append('customer_credit_transaction', row.sync_id || row.idempotency_key || idFor(row), { ...row });
   }
   for (const row of (state.customer_ledger || []).filter((x) => x.store_id === localStoreId)) {
     append('customer_ledger', row.sync_id || idFor(row), {
@@ -454,6 +460,7 @@ export function mergeRemote(state: DatabaseState, remoteRows: SyncRow[], localSt
     data.customer_id = data._customer_sync_id ? customerMap.get(String(data._customer_sync_id)) ?? null : null;
     delete data._customer_sync_id;
   });
+  mergeDependent((state.customer_credit_transactions || []) as Array<{ id: number; sync_id?: string; store_id?: number }>, byEntity.get('customer_credit_transaction') || [], () => {});
   mergeDependent((state.customer_ledger || []) as Array<{ id: number; sync_id?: string; store_id?: number }>, byEntity.get('customer_ledger') || [], (data) => {
     data.customer_id = data._customer_sync_id ? customerMap.get(String(data._customer_sync_id)) ?? null : null;
     delete data._customer_sync_id;
@@ -654,6 +661,7 @@ export async function createCloudSnapshot(): Promise<CloudSnapshotResult> {
     'expenses',
     'customer_payments',
     'customer_ledger',
+    'customer_credit_transactions',
     'customer_payment_plans',
     'customer_communications',
     'customer_merge_records',

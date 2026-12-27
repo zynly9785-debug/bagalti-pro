@@ -91,8 +91,8 @@ export const OwnerSecretDialog: React.FC<OwnerSecretDialogProps> = ({ isOpen, on
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-      <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl border-2 border-[#C9A961]">
+    <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto overscroll-contain">
+      <div className="bg-[#FAF8F3] rounded-t-3xl sm:rounded-3xl w-full max-w-sm max-h-[90dvh] overflow-y-auto pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-2xl border-2 border-[#C9A961]">
         <div className="bg-[#0B3D2E] text-white p-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-5 h-5 text-[#C9A961]" />

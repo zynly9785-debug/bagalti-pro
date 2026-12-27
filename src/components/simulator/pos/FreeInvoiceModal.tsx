@@ -144,7 +144,7 @@ export const FreeInvoiceModal: React.FC<FreeInvoiceModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs" dir="rtl">
+    <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto overscroll-contain" dir="rtl">
       <div
         className={`${theme.cardBg} rounded-3xl w-full max-w-sm p-5 shadow-2xl border-2 border-[#C9A961] space-y-3 max-h-[92vh] overflow-y-auto`}
       >

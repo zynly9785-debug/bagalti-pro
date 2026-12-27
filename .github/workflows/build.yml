@@ -187,9 +187,12 @@ jobs:
         run: |
           mkdir -p dist-apk
           cp android/app/build/outputs/apk/release/app-release.apk dist-apk/baqalaty-pro-release.apk
+          cp android/app/build/outputs/apk/release/app-release.apk dist-apk/baqalaty.apk
 
       - uses: actions/upload-artifact@v4
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_release }}
         with:
           name: Baqalati-Pro-Release-APK
-          path: dist-apk/baqalaty-pro-release.apk
+          path: |
+            dist-apk/baqalaty-pro-release.apk
+            dist-apk/baqalaty.apk

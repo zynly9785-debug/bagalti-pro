@@ -176,7 +176,7 @@ export const CreditInvoiceModal: React.FC<CreditInvoiceModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-3 overflow-y-auto"
+      data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-3 overflow-y-auto overscroll-contain"
       role="dialog"
       aria-modal="true"
       aria-label="إنشاء فاتورة آجلة"
@@ -404,6 +404,46 @@ export const CreditInvoiceModal: React.FC<CreditInvoiceModalProps> = ({
               className={`w-full ${theme.inputBg} border ${theme.borderColor} rounded-xl px-3 py-2.5 text-sm font-bold font-mono focus:outline-none focus:border-[#C9A961]`}
             />
           </div>
+
+          {/* Auto Credit Balance Preview */}
+          {(() => {
+            const matchedCust = selectedCustomerId
+              ? customers.find((c) => c.id === selectedCustomerId)
+              : undefined;
+            const availCredit = Math.max(0, matchedCust?.credit_balance || 0);
+            const invTotal = Math.max(0, Number(displayedTotal) || 0);
+            if (!matchedCust || availCredit <= 0) return null;
+            const used = Math.min(availCredit, invTotal);
+            const newDebt = Math.max(0, Math.round((invTotal - used) * 100) / 100);
+            const creditLeft = Math.max(0, Math.round((availCredit - used) * 100) / 100);
+            return (
+              <div className={`p-3 rounded-2xl border space-y-1 text-xs ${
+                isDarkMode ? 'bg-teal-950/50 border-teal-800 text-teal-100' : 'bg-teal-50 border-teal-300 text-teal-950'
+              }`}>
+                <p className="font-extrabold">سيتم استخدام الرصيد الدائن تلقائياً:</p>
+                <div className="flex justify-between font-mono text-[11px]">
+                  <span>الرصيد الدائن قبل العملية:</span>
+                  <span className="font-bold">{formatCurrency(availCredit)}</span>
+                </div>
+                <div className="flex justify-between font-mono text-[11px]">
+                  <span>إجمالي الفاتورة:</span>
+                  <span className="font-bold">{formatCurrency(invTotal)}</span>
+                </div>
+                <div className="flex justify-between font-mono text-[11px]">
+                  <span>المستخدم من الرصيد الدائن:</span>
+                  <span className="font-extrabold text-emerald-600 dark:text-emerald-300">{formatCurrency(used)}</span>
+                </div>
+                <div className="flex justify-between font-mono text-[11px]">
+                  <span>المديونية الجديدة المضافة:</span>
+                  <span className={`font-extrabold ${newDebt > 0 ? 'text-red-500' : 'text-emerald-600'}`}>{formatCurrency(newDebt)}</span>
+                </div>
+                <div className="flex justify-between font-mono text-[11px] pt-1 border-t border-teal-400/30">
+                  <span>الرصيد الدائن المتبقي للعميل:</span>
+                  <span className="font-extrabold">{formatCurrency(creditLeft)}</span>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Optional Invoice Notes */}
           <div>

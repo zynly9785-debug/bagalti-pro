@@ -72,8 +72,10 @@ import {
   connectBluetoothPrinterAction,
   disconnectBluetoothPrinter,
   openBluetoothAppSettings,
+  discoverNearbyPrintersAction,
   openBluetoothSettingsAction,
   searchPairedPrintersAction,
+  testPrintBluetoothPrinterAction,
   translateBluetoothError,
   type PairedBluetoothDevice,
 } from '../../../services/bluetoothPrinter.ts';
@@ -132,9 +134,6 @@ export const SettingsScreen: React.FC<Props> = ({
   const [lowStock, setLowStock] = useState(true);
   const [biometric, setBiometric] = useState(false);
   const [mustChangePassword, setMustChangePassword] = useState(false);
-  const [pin, setPin] = useState('1234');
-  const [showPin, setShowPin] = useState(false);
-  const [newPin, setNewPin] = useState('');
   const [autoLock, setAutoLock] = useState<1 | 5 | 15 | 30 | 60>(5);
   const [showPassword, setShowPassword] = useState(initialOpenPasswordModal);
   const [currentPassword, setCurrentPassword] = useState('');
@@ -208,7 +207,6 @@ export const SettingsScreen: React.FC<Props> = ({
       setGovernorate(u.governorate || '');
       setDistrict(u.district || '');
       setNeighborhood(u.neighborhood || '');
-      setPin(u.pin_code || '1234');
       setSubscriptionEnd(u.subscription_end || Date.now());
       setSubscriptionStart(u.subscription_start);
     }
@@ -419,21 +417,6 @@ export const SettingsScreen: React.FC<Props> = ({
     }
   };
 
-  const changePin = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isRestricted) return;
-    if (!/^\d{4,6}$/.test(newPin)) {
-      notify('رمز PIN يجب أن يكون من 4 إلى 6 أرقام');
-      return;
-    }
-    db.updateUserProfile(storeId, { pin_code: newPin });
-    db.saveSharedPreferences({ current_pin: newPin });
-    setPin(newPin);
-    setNewPin('');
-    setShowPin(false);
-    notify('تم تغيير رمز PIN');
-  };
-
   const restore = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (isRestricted) {
       notify('الحساب مقيد — مسموح إنشاء النسخ الاحتياطية فقط');
@@ -560,6 +543,41 @@ export const SettingsScreen: React.FC<Props> = ({
       db.saveSharedPreferences({ thermal_printer: 'غير مربوط', thermal_printer_address: '' });
       const msg = 'تم فصل الطابعة الحرارية الحالية.';
       setPrinterFeedback({ type: 'info', text: msg });
+      notify(msg);
+    } finally {
+      setPrinterBusy(false);
+    }
+  };
+
+  const discoverPrinters = async () => {
+    setPrinterBusy(true);
+    setPrinterPermissionDenied(false);
+    setPrinterFeedback(null);
+    try {
+      const outcome = await discoverNearbyPrintersAction();
+      setPairedPrinters(outcome.devices);
+      setPrinterPermissionDenied(Boolean(outcome.permissionDenied));
+      setPrinterFeedback({ type: outcome.tone, text: outcome.message });
+      notify(outcome.message);
+    } catch (e) {
+      const msg = translateBluetoothError(e);
+      setPrinterFeedback({ type: 'error', text: msg });
+      notify(msg);
+    } finally {
+      setPrinterBusy(false);
+    }
+  };
+
+  const runTestPrint = async () => {
+    setPrinterBusy(true);
+    setPrinterFeedback(null);
+    try {
+      const res = await testPrintBluetoothPrinterAction(printerAddress);
+      setPrinterFeedback({ type: res.ok ? 'success' : 'error', text: res.message });
+      notify(res.message);
+    } catch (e) {
+      const msg = translateBluetoothError(e);
+      setPrinterFeedback({ type: 'error', text: msg });
       notify(msg);
     } finally {
       setPrinterBusy(false);
@@ -908,10 +926,6 @@ export const SettingsScreen: React.FC<Props> = ({
                 {mustChangePassword && <span className="rounded-full bg-amber-600 px-2 py-0.5 text-[10px] text-white">موصى به الآن</span>}
               </button>
               {switchRow('تفعيل البصمة (Biometric)', 'حماية الدخول والتأكيدات الحساسة', biometric, toggleBiometric, isRestricted)}
-              <button disabled={isRestricted} onClick={() => setShowPin(true)} className="w-full min-h-[48px] rounded-xl border px-3.5 py-3 text-right text-[13px] font-bold flex items-center justify-between gap-2 hover:bg-black/5 dark:hover:bg-white/5 transition disabled:opacity-40">
-                <span>رمز الأمان السري (PIN)</span>
-                <span className="text-gray-500">تغيير (الحالي: {pin ? '••••' : 'غير مضبوط'})</span>
-              </button>
               <label className={label}>
                 القفل التلقائي
                 <select
@@ -977,6 +991,28 @@ export const SettingsScreen: React.FC<Props> = ({
                   <Search className="h-4 w-4 shrink-0" />
                   <span>{printerBusy ? 'جارٍ البحث…' : 'البحث عن الطابعات المقترنة'}</span>
                 </button>
+
+                <button
+                  type="button"
+                  disabled={printerBusy}
+                  onClick={() => void discoverPrinters()}
+                  className="w-full min-h-[46px] rounded-xl border border-emerald-600/60 py-2.5 px-3.5 text-[13px] font-bold text-emerald-800 dark:text-emerald-200 flex items-center justify-center gap-2 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/30 disabled:opacity-50 transition"
+                >
+                  <Bluetooth className="h-4 w-4 shrink-0" />
+                  <span>{printerBusy ? 'جارٍ المسح…' : 'البحث عن طابعات قريبة'}</span>
+                </button>
+
+                {printerAddress && (
+                  <button
+                    type="button"
+                    disabled={printerBusy}
+                    onClick={() => void runTestPrint()}
+                    className="w-full min-h-[46px] rounded-xl bg-[#0B3D2E] hover:bg-[#093125] border border-[#C9A961]/70 py-2.5 px-3.5 text-[13px] font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50 transition"
+                  >
+                    <Printer className="h-4 w-4 text-[#C9A961] shrink-0" />
+                    <span>{printerBusy ? 'جارٍ الطباعة…' : 'اختبار الطباعة الآن'}</span>
+                  </button>
+                )}
 
                 {printerFeedback && (
                   <div
@@ -1602,7 +1638,7 @@ export const SettingsScreen: React.FC<Props> = ({
       </div>
 
       {showQuickGuide && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 overflow-y-auto" role="presentation">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 overflow-y-auto overscroll-contain" role="presentation">
           <section role="dialog" aria-modal="true" aria-labelledby="quick-guide-title" className={`${theme.cardBg} w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 border ${theme.borderColor} shadow-2xl`}>
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -1619,29 +1655,14 @@ export const SettingsScreen: React.FC<Props> = ({
               <article><h3 className="font-bold">المرتجعات</h3><p>اختر «مرتجع من فاتورة» للبحث عن فاتورة وصنف وكمية مرتجعة، أو «مرتجع دائن» لتحديد العميل المدين والمبلغ المراد خصمه. راجع سجل العمليات بعد الحفظ.</p></article>
               <article><h3 className="font-bold">المصروفات</h3><p>أضف مصروفاً مع تفاصيله ومبلغه وتاريخه، واستخدم البحث وفلاتر التاريخ لمراجعة السجل. يمكن فتح الإيصال أو حذف السجل من إجراءاته.</p></article>
               <article><h3 className="font-bold">التقارير</h3><p>حدد فترة «من تاريخ» و«إلى تاريخ»، ثم اضغط «تحديث» لعرض المبيعات والمرتجعات وصافي المبيعات والربح التقديري والديون والمخزون المنخفض. استخدم «مشاركة التقرير» أو النسخ عند توفرهما.</p></article>
-              <article><h3 className="font-bold">الإعدادات</h3><p>تضم القائمة الجانبية بيانات المتجر، رسائل الإدارة، البيع والإيصالات، الأمان، الأجهزة الطرفية، النسخ الاحتياطي، جرد المخزون، المالية، الاشتراك، حول التطبيق، والمظهر. اضغط «حفظ» بعد تعديل البيانات أو إعدادات الإيصال. من الأمان غيّر كلمة المرور وPIN والقفل؛ ومن النسخ أنشئ نسخة أو استعدها. «مشاركة التطبيق» يرسل رابط التنزيل الرسمي، والدليل الحالي يشرح بقية الشاشات.</p></article>
+              <article><h3 className="font-bold">الإعدادات</h3><p>تضم القائمة الجانبية بيانات المتجر، رسائل الإدارة، البيع والإيصالات، الأمان، الأجهزة الطرفية، النسخ الاحتياطي، جرد المخزون، المالية، الاشتراك، حول التطبيق، والمظهر. اضغط «حفظ» بعد تعديل البيانات أو إعدادات الإيصال. من الأمان غيّر كلمة المرور والبصمة والقفل؛ ومن النسخ أنشئ نسخة أو استعدها. «مشاركة التطبيق» يرسل رابط التنزيل الرسمي، والدليل الحالي يشرح بقية الشاشات.</p></article>
             </div>
           </section>
         </div>
       )}
 
-      {showPin && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 overflow-y-auto">
-          <form onSubmit={changePin} className={`${theme.cardBg} w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 border ${theme.borderColor} shadow-2xl`}>
-            <h3 className="font-bold">تغيير رمز PIN</h3>
-            <input type="password" inputMode="numeric" maxLength={6} value={newPin} onChange={(e) => setNewPin(e.target.value)} placeholder="4 إلى 6 أرقام" className={input} required />
-            <div className="grid grid-cols-2 gap-2">
-              <button className="min-h-[46px] rounded-xl bg-emerald-700 hover:bg-emerald-800 py-2.5 text-sm font-bold text-white transition">حفظ</button>
-              <button type="button" onClick={() => setShowPin(false)} className="min-h-[46px] rounded-xl border py-2.5 text-sm font-semibold hover:bg-black/5 dark:hover:bg-white/5 transition">
-                إلغاء
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
       {showBiometricPrompt && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 overflow-y-auto">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 overflow-y-auto overscroll-contain">
           <form onSubmit={(e) => void confirmEnableBiometric(e)} className={`${theme.cardBg} w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 border ${theme.borderColor} shadow-2xl`}>
             <h3 className="font-bold text-sm">تفعيل بصمة الدخول</h3>
             <p className="text-xs text-gray-500">أدخل كلمة المرور الحالية لتأكيد تفعيل الدخول ببصمة الهاتف.</p>
@@ -1657,7 +1678,7 @@ export const SettingsScreen: React.FC<Props> = ({
       )}
 
       {showClearConfirm && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 overflow-y-auto">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 overflow-y-auto overscroll-contain">
           <div className={`${theme.cardBg} w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 border border-red-400 shadow-2xl`}>
             <h3 className="font-bold text-sm text-red-600">تأكيد مسح البيانات المحلية</h3>
             <p className="text-xs leading-relaxed">سيتم حذف كافة بيانات المتجر المحلية من هذا الجهاز وإعادته للوضع الافتراضي دون المساس بالنسخ السحابية.</p>
@@ -1696,7 +1717,7 @@ export const SettingsScreen: React.FC<Props> = ({
       )}
 
       {showDeleteAccountConfirm && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 overflow-y-auto">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 overflow-y-auto overscroll-contain">
           <div className={`${theme.cardBg} w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 border-2 border-red-600 shadow-2xl`}>
             <h3 className="font-bold text-sm text-red-600">تسجيل الخروج وحذف الحساب محلياً</h3>
             <p className="text-xs leading-relaxed">
@@ -1720,7 +1741,7 @@ export const SettingsScreen: React.FC<Props> = ({
       )}
 
       {showPassword && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 overflow-y-auto">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 overflow-y-auto overscroll-contain">
           <form onSubmit={changePassword} className={`${theme.cardBg} w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 border border-[#C9A961]/40 shadow-2xl`}>
             <h3 className="font-bold text-sm">تغيير كلمة المرور</h3>
             <p className={`text-xs leading-relaxed ${theme.textSecondary}`}>

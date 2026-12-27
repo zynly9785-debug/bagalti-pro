@@ -114,8 +114,8 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs">
-      <div className="bg-white rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl border border-gray-300 flex flex-col max-h-[90vh]">
+    <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-xs overflow-y-auto overscroll-contain">
+      <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl border border-gray-300 flex flex-col max-h-[92dvh] pb-[env(safe-area-inset-bottom)]">
         {/* Modal Top Bar */}
         <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between">
           <div className="flex items-center gap-2">

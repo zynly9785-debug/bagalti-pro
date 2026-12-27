@@ -9,9 +9,12 @@ export type PairedBluetoothDevice = {
 type BluetoothPrinterPlugin = {
   openBluetoothSettings(): Promise<void>;
   openAppSettings?(): Promise<void>;
+  getConnectionStatus?(): Promise<{ supported: boolean; bluetoothEnabled: boolean; permissionGranted: boolean; connected: boolean; name: string; address: string }>;
   listPairedDevices(): Promise<{ devices: PairedBluetoothDevice[] }>;
+  discoverPrinters?(): Promise<{ devices: PairedBluetoothDevice[] }>;
   connect(options: { address: string }): Promise<PairedBluetoothDevice>;
-  print(options: { text: string }): Promise<void>;
+  print(options: { text: string; address?: string }): Promise<{ printed?: boolean } | void>;
+  testPrint?(options: { address?: string }): Promise<{ printed?: boolean; name?: string; address?: string }>;
   disconnect(): Promise<void>;
 };
 
@@ -21,15 +24,74 @@ export const openBluetoothSettings = () => bluetoothPrinter.openBluetoothSetting
 export const openBluetoothAppSettings = () => bluetoothPrinter.openAppSettings?.() ?? bluetoothPrinter.openBluetoothSettings();
 export const listPairedBluetoothPrinters = async () => (await bluetoothPrinter.listPairedDevices()).devices || [];
 export const connectBluetoothPrinter = (address: string) => bluetoothPrinter.connect({ address });
-export const printBluetoothReceipt = (text: string) => bluetoothPrinter.print({ text });
+export const printBluetoothReceipt = (text: string, address?: string) => bluetoothPrinter.print({ text, address });
 export const disconnectBluetoothPrinter = () => bluetoothPrinter.disconnect();
 
 export async function printReceiptOverBluetooth(address: string, text: string): Promise<void> {
-  await connectBluetoothPrinter(address);
   try {
-    await printBluetoothReceipt(text);
-  } finally {
-    await disconnectBluetoothPrinter();
+    await printBluetoothReceipt(text, address);
+  } catch {
+    await connectBluetoothPrinter(address);
+    await printBluetoothReceipt(text, address);
+  }
+}
+
+export async function discoverNearbyPrintersAction(): Promise<PairedPrintersSearchOutcome> {
+  if (!Capacitor.isNativePlatform()) {
+    return searchPairedPrintersAction();
+  }
+  try {
+    const res = bluetoothPrinter.discoverPrinters
+      ? await bluetoothPrinter.discoverPrinters()
+      : await bluetoothPrinter.listPairedDevices();
+    const devices = Array.isArray(res?.devices) ? res.devices : [];
+    if (devices.length === 0) {
+      return {
+        devices: [],
+        tone: 'info',
+        message: 'لم يتم العثور على طابعات قريبة. تأكد من تشغيل الطابعة ووضعها في وضع الاقتران ثم أعد المحاولة.',
+      };
+    }
+    return {
+      devices,
+      tone: 'success',
+      message: `تم العثور على ${devices.length} جهاز/طابعة. اضغط على اسم الطابعة أدناه للاتصال.`,
+    };
+  } catch (error) {
+    const raw = error instanceof Error ? error.message : String(error || '');
+    const permissionDenied = raw.toLowerCase().includes('permission') && raw.toLowerCase().includes('denied');
+    return {
+      devices: [],
+      tone: 'error',
+      permissionDenied,
+      message: translateBluetoothError(error),
+    };
+  }
+}
+
+export async function testPrintBluetoothPrinterAction(address: string): Promise<{ ok: boolean; message: string }> {
+  if (!address || !address.trim()) {
+    return { ok: false, message: 'يرجى اختيار طابعة حرارية والاتصال بها أولاً قبل اختبار الطباعة.' };
+  }
+  if (!Capacitor.isNativePlatform()) {
+    return {
+      ok: false,
+      message: 'اختبار الطباعة الحرارية المباشر يعمل داخل تطبيق Android المثبّت على الهاتف مع طابعة Bluetooth حقيقية.',
+    };
+  }
+  try {
+    const res = bluetoothPrinter.testPrint
+      ? await bluetoothPrinter.testPrint({ address: address.trim() })
+      : await bluetoothPrinter.print({
+          address: address.trim(),
+          text: '================================\n   Baqalaty Pro POS\n   Test Print OK!\n================================\n',
+        });
+    if (res && typeof res === 'object' && 'printed' in res && res.printed === false) {
+      return { ok: false, message: 'لم يتم تأكيد خروج بيانات الطباعة إلى الطابعة.' };
+    }
+    return { ok: true, message: 'تم إرسال إيصال الاختبار فعلياً إلى الطابعة بنجاح.' };
+  } catch (error) {
+    return { ok: false, message: translateBluetoothError(error) };
   }
 }
 

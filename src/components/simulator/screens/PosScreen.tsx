@@ -1061,7 +1061,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
 
       {/* Unregistered Barcode Dialog */}
       {unregisteredBarcode && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto overscroll-contain">
           <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border-2 border-[#C9A961] text-center space-y-3`}>
             <div className="w-12 h-12 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
               <AlertTriangle className="w-6 h-6" />
@@ -1099,8 +1099,8 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
       )}
 
       {showQuickManager && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
-          <div className="bg-white rounded-2xl w-full max-w-sm p-4 space-y-3 text-gray-900">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-sm p-4 space-y-3 text-gray-900 max-h-[90dvh] overflow-y-auto pb-[max(1rem,env(safe-area-inset-bottom))]">
             <h3 className="font-bold text-[#0B3D2E]">حدد أصنافك السريعة</h3>
             <p className="text-xs text-gray-500">اضغط الصنف لإضافته أو إزالته من شريط البيع.</p>
             <div className="max-h-72 overflow-auto space-y-1">
@@ -1126,7 +1126,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
 
       {/* Parked Sales Modal */}
       {isParkedModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-xs overflow-y-auto overscroll-contain">
           <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-sm p-5 shadow-2xl border border-[#C9A961] space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-sm text-[#0B3D2E] flex items-center gap-1.5">
@@ -1176,7 +1176,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
 
       {/* Post-Sale Completion Modal */}
       {completedSaleData && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-xs overflow-y-auto overscroll-contain">
           <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-xs p-5 shadow-2xl border-2 border-emerald-700 text-center space-y-3">
             <div className="w-12 h-12 rounded-full bg-emerald-100 text-[#0B3D2E] flex items-center justify-center mx-auto">
               <CheckCircle2 className="w-7 h-7 text-[#0B3D2E]" />

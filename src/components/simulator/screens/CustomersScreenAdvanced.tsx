@@ -69,7 +69,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
 
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<CustomerFilter>('all');
-  const [sort, setSort] = useState<CustomerSort>('debt_desc');
+  const [sort, setSort] = useState<CustomerSort>('recent_activity');
   const [toast, setToast] = useState('');
 
   // Modal controls
@@ -111,6 +111,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
   const [mergeState, setMergeState] = useState<{
     primary: Customer;
     targetId: string;
+    search?: string;
   } | null>(null);
 
   const [archiveConfirmCustomer, setArchiveConfirmCustomer] = useState<Customer | null>(null);
@@ -322,7 +323,15 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
     const updatedCustomer = db.getCustomerById(storeId, paymentCustomer.id) || paymentCustomer;
     setPaymentCustomer(null);
     load();
-    notify(`تم حفظ سند القبض #${payment.id} وتحديث رصيد العميل`);
+    if ((payment.credit_added_amount || 0) > 0) {
+      notify(
+        (payment.debt_applied_amount || 0) > 0
+          ? `تم تسديد كامل دين العميل، ويوجد رصيد دائن بقيمة ${formatCurrency(payment.credit_added_amount || 0)} لصالح العميل.`
+          : `تم تسجيل رصيد دائن بقيمة ${formatCurrency(payment.credit_added_amount || 0)} لصالح العميل.`,
+      );
+    } else {
+      notify(`تم حفظ سند القبض #${payment.id} وتحديث رصيد العميل`);
+    }
 
     if (shareAfterSave) {
       const text = formatPaymentReceiptShareText({
@@ -544,14 +553,14 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       )}
 
       {/* Top 6 Compact Live Stat Cards */}
-      <section aria-label="إحصائيات العملاء والديون" className="grid grid-cols-3 gap-2 px-3 pt-2.5 pb-2 shrink-0">
+      <section aria-label="إحصائيات العملاء والديون" className="grid grid-cols-3 gap-1.5 px-2.5 pt-2 pb-1.5 shrink-0">
         {statCards.map((card) => (
           <div
             key={card.label}
-            className={`${theme.cardBg} border ${theme.borderColor} rounded-xl px-2 py-2 text-center shadow-2xs min-w-0`}
+            className={`${theme.cardBg} border ${theme.borderColor} rounded-lg px-1.5 py-1.5 text-center shadow-2xs min-w-0`}
           >
-            <p className={`text-[10px] leading-tight font-bold truncate ${theme.textSecondary}`}>{card.label}</p>
-            <p className={`font-extrabold text-xs sm:text-[13px] leading-tight mt-1 font-mono tabular-nums truncate ${card.accent || theme.textPrimary}`}>
+            <p className={`text-[9.5px] leading-tight font-bold truncate ${theme.textSecondary}`}>{card.label}</p>
+            <p className={`font-extrabold text-[11px] sm:text-xs leading-tight mt-0.5 font-mono tabular-nums truncate ${card.accent || theme.textPrimary}`}>
               {card.value}
             </p>
           </div>
@@ -800,7 +809,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       {/* Invoice Items Details Modal */}
       {itemsDetailState && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
+          data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain"
           role="dialog"
           aria-modal="true"
           aria-label="تفاصيل أصناف الفاتورة"
@@ -886,7 +895,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       {/* Schedule Due Date Modal */}
       {scheduleState && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
+          data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain"
           role="dialog"
           aria-modal="true"
           aria-label="جدولة موعد السداد"
@@ -938,7 +947,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       {/* Merge Customer Modal */}
       {mergeState && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
+          data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain"
           role="dialog"
           aria-modal="true"
           aria-label="دمج عميل"
@@ -956,20 +965,75 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
             <p className={`text-xs ${theme.textSecondary}`}>
               سيتم نقل جميع فواتير وسندات وأرصدة الحساب المكرر إلى حساب ({mergeState.primary.name}).
             </p>
-            <select
-              value={mergeState.targetId}
-              onChange={(e) => setMergeState({ ...mergeState, targetId: e.target.value })}
-              className={`w-full ${theme.inputBg} border ${theme.borderColor} rounded-xl px-3 py-2.5 text-xs`}
-            >
-              <option value="">اختر الحساب المكرر المراد دمجه...</option>
-              {customers
-                .filter((c) => c.id !== mergeState.primary.id && c.status !== 'archived')
-                .map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} — {formatCurrency(c.total_debt)}
-                  </option>
-                ))}
-            </select>
+            <div className="relative">
+              <Search className={`w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none ${theme.textMuted}`} />
+              <input
+                type="search"
+                value={mergeState.search || ''}
+                onChange={(e) => setMergeState({ ...mergeState, search: e.target.value })}
+                placeholder="ابحث باسم العميل أو رقم الهاتف..."
+                aria-label="بحث عن العميل المراد دمجه"
+                className={`w-full min-h-[44px] ${theme.inputBg} border ${theme.borderColor} rounded-xl px-3 pr-9 text-xs focus:outline-none focus:ring-2 focus:ring-[#C9A961]/40`}
+              />
+            </div>
+            <div className={`max-h-48 overflow-y-auto rounded-xl border ${theme.borderColor} divide-y ${isDarkMode ? 'divide-emerald-900/50' : 'divide-gray-100'}`}>
+              {(() => {
+                const mq = (mergeState.search || '').trim().toLowerCase();
+                const candidates = customers.filter(
+                  (c) =>
+                    c.id !== mergeState.primary.id &&
+                    c.status !== 'archived' &&
+                    (!mq || c.name.toLowerCase().includes(mq) || (c.phone || '').toLowerCase().includes(mq) || String(c.id).includes(mq)),
+                );
+                if (candidates.length === 0) {
+                  return <p className={`p-3 text-center text-xs ${theme.textSecondary}`}>لا يوجد عملاء مطابقون للبحث</p>;
+                }
+                return candidates.map((c) => {
+                  const selected = mergeState.targetId === String(c.id);
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setMergeState({ ...mergeState, targetId: String(c.id) })}
+                      className={`w-full min-h-[48px] px-3 py-2 text-right flex items-center justify-between gap-2 text-xs transition ${
+                        selected
+                          ? 'bg-[#0B3D2E] text-white'
+                          : isDarkMode ? 'hover:bg-emerald-950/50' : 'hover:bg-emerald-50/70'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold truncate">{c.name}</p>
+                        <p className={`text-[10px] font-mono ${selected ? 'text-emerald-100' : theme.textSecondary}`} dir="ltr">
+                          #{c.id} {c.phone ? `• ${c.phone}` : ''}
+                        </p>
+                      </div>
+                      <div className="text-left shrink-0 font-mono text-[10.5px]">
+                        <p className={selected ? 'text-[#F3D892] font-bold' : c.total_debt > 0 ? 'text-red-500 font-bold' : 'text-emerald-600'}>
+                          دين: {formatCurrency(c.total_debt)}
+                        </p>
+                        {(c.credit_balance || 0) > 0 && (
+                          <p className={selected ? 'text-emerald-200' : 'text-teal-600 font-bold'}>
+                            دائن: {formatCurrency(c.credit_balance || 0)}
+                          </p>
+                        )}
+                      </div>
+                    </button>
+                  );
+                });
+              })()}
+            </div>
+            {mergeState.targetId && (() => {
+              const target = customers.find((c) => String(c.id) === mergeState.targetId);
+              if (!target) return null;
+              return (
+                <div className={`rounded-xl border p-2.5 text-[11px] space-y-1 ${isDarkMode ? 'bg-amber-950/40 border-amber-800 text-amber-100' : 'bg-amber-50 border-amber-300 text-amber-950'}`}>
+                  <p className="font-bold">معاينة ما قبل التأكيد:</p>
+                  <p>الأساسي: <b>{mergeState.primary.name}</b> — دين {formatCurrency(mergeState.primary.total_debt)}{(mergeState.primary.credit_balance || 0) > 0 ? ` • دائن ${formatCurrency(mergeState.primary.credit_balance || 0)}` : ''}</p>
+                  <p>سيُدمج: <b>{target.name}</b> — دين {formatCurrency(target.total_debt)}{(target.credit_balance || 0) > 0 ? ` • دائن ${formatCurrency(target.credit_balance || 0)}` : ''}</p>
+                  <p className="font-bold pt-0.5">الإجمالي بعد الدمج: دين {formatCurrency(mergeState.primary.total_debt + target.total_debt)}{((mergeState.primary.credit_balance || 0) + (target.credit_balance || 0)) > 0 ? ` • دائن ${formatCurrency((mergeState.primary.credit_balance || 0) + (target.credit_balance || 0))}` : ''}</p>
+                </div>
+              );
+            })()}
             <div className="flex gap-2">
               <button
                 type="button"
@@ -1009,7 +1073,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       {/* Archive Confirmation Modal */}
       {archiveConfirmCustomer && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
+          data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain"
           role="dialog"
           aria-modal="true"
           aria-label="تأكيد أرشفة العميل"
@@ -1061,7 +1125,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       {/* Safe Delete Confirmation Modal */}
       {deleteConfirmCustomer && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
+          data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain"
           role="dialog"
           aria-modal="true"
           aria-label="تأكيد الحذف الآمن"

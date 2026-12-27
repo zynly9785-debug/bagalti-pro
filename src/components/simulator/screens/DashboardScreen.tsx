@@ -540,7 +540,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
       {/* Calculator Modal */}
       {isCalcOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto overscroll-contain">
           <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-4 shadow-2xl border-2 border-[#C9A961] space-y-3`}>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -603,7 +603,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       )}
 
       {isOpenShiftModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 overflow-y-auto overscroll-contain">
           <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-sm p-5 border-2 border-[#C9A961] space-y-3 text-gray-900">
             <h3 className="font-bold text-sm text-[#0B3D2E]">فتح الدرج وبدء وردية عمل</h3>
             <div>
@@ -628,7 +628,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
       {/* Daily Shift Closing / Z-Report Modal */}
       {isZReportOpen && zReportData && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-xs overflow-y-auto overscroll-contain">
           <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-sm p-5 shadow-2xl border-2 border-[#C9A961] space-y-3 text-gray-900">
             <div className="flex items-center justify-between border-b border-gray-200 pb-2">
               <div className="flex items-center gap-2">
@@ -761,8 +761,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       )}
 
       {isArchiveOpen && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-4">
-          <div className="w-full max-w-md max-h-[88vh] overflow-hidden rounded-3xl border border-[#C9A961] bg-[#FAF8F3] shadow-2xl flex flex-col text-gray-900">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 overflow-y-auto overscroll-contain">
+          <div className="w-full max-w-md max-h-[92dvh] overflow-hidden rounded-t-3xl sm:rounded-3xl border border-[#C9A961] bg-[#FAF8F3] shadow-2xl flex flex-col pb-[env(safe-area-inset-bottom)] text-gray-900">
             <div className="flex items-center justify-between border-b p-4">
               <div>
                 <h3 className="font-bold text-sm text-[#0B3D2E]">الأرشيف والبيانات المخفية</h3>

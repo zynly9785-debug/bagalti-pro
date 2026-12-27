@@ -115,6 +115,7 @@ Deno.serve(async (req) => {
     message?: string;
     kind?: 'reminder' | 'message' | 'system';
     route?: string;
+    notification_id?: string;
   };
   try {
     body = await req.json();
@@ -128,6 +129,7 @@ Deno.serve(async (req) => {
   const message = String(body.message || '').trim();
   const kind = body.kind === 'reminder' || body.kind === 'system' ? body.kind : 'message';
   const route = String(body.route || 'notifications').trim();
+  const notificationId = String(body.notification_id || `${scope}-${targetStoreId || 'all'}-${Date.now()}`).trim().slice(0, 80);
 
   if (!title || !message) {
     return json(400, { error: 'title and message are required' });
@@ -229,12 +231,18 @@ Deno.serve(async (req) => {
             kind,
             route,
             store_id: String(row.store_id || ''),
+            notification_id: notificationId,
           },
           android: {
             priority: 'HIGH',
             notification: {
               channel_id: 'baqalaty_pro_general',
+              tag: notificationId,
               sound: 'default',
+              default_sound: true,
+              default_vibrate_timings: true,
+              notification_priority: 'PRIORITY_HIGH',
+              visibility: 'PUBLIC',
             },
           },
         },

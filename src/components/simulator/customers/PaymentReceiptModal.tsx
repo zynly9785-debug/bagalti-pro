@@ -51,16 +51,16 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
   const currentDebt = customer.total_debt || 0;
   const numericAmount = Number(amount);
   const validReceived = Number.isFinite(numericAmount) && numericAmount > 0 ? numericAmount : 0;
-  const remainingAfter = Math.max(0, currentDebt - validReceived);
+  const currentCredit = Math.max(0, customer.credit_balance || 0);
+  const debtApplied = Math.min(currentDebt, validReceived);
+  const creditAdded = Math.max(0, Math.round((validReceived - debtApplied) * 100) / 100);
+  const remainingAfter = Math.max(0, Math.round((currentDebt - debtApplied) * 100) / 100);
+  const creditAfter = Math.round((currentCredit + creditAdded) * 100) / 100;
 
   const handleSubmit = (shareAfterSave: boolean) => {
     setError('');
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
       setError('يرجى إدخال المبلغ المستلم');
-      return;
-    }
-    if (numericAmount > currentDebt + 1e-9) {
-      setError('المبلغ المستلم أكبر من المديونية الحالية');
       return;
     }
     try {
@@ -80,7 +80,7 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
+      data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain"
       role="dialog"
       aria-modal="true"
       aria-label="تسجيل سند قبض"
@@ -176,14 +176,31 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
             />
           </div>
 
-          {/* Remaining After Payment */}
-          <div className={`p-3 rounded-2xl border flex items-center justify-between ${
+          {/* Remaining After Payment & Credit Balance Preview */}
+          <div className={`p-3 rounded-2xl border space-y-1.5 ${
             isDarkMode ? 'bg-emerald-950/40 border-emerald-900/60' : 'bg-emerald-50 border-emerald-200'
           }`}>
-            <span className={`text-xs font-bold ${theme.textSecondary}`}>المبلغ متبقي بعد السداد:</span>
-            <span className={`text-sm font-extrabold font-mono ${isDarkMode ? 'text-emerald-300' : 'text-emerald-700'}`}>
-              {formatCurrency(remainingAfter)}
-            </span>
+            <div className="flex items-center justify-between">
+              <span className={`text-xs font-bold ${theme.textSecondary}`}>المتبقي من الدين بعد السداد:</span>
+              <span className={`text-sm font-extrabold font-mono tabular-nums ${isDarkMode ? 'text-emerald-300' : 'text-emerald-700'}`}>
+                {formatCurrency(remainingAfter)}
+              </span>
+            </div>
+            {creditAdded > 0 && (
+              <div className={`pt-1.5 border-t ${isDarkMode ? 'border-teal-800/70' : 'border-teal-200'} space-y-1`}>
+                <div className="flex items-center justify-between text-xs">
+                  <span className={`font-bold ${isDarkMode ? 'text-teal-200' : 'text-teal-800'}`}>سيُحفظ كرصيد دائن لصالح العميل:</span>
+                  <span className={`font-extrabold font-mono tabular-nums ${isDarkMode ? 'text-teal-300' : 'text-teal-700'}`}>
+                    {formatCurrency(creditAdded)}
+                  </span>
+                </div>
+                <p className={`text-[11px] leading-snug ${isDarkMode ? 'text-teal-200/90' : 'text-teal-900'}`}>
+                  {debtApplied > 0
+                    ? `تم تسديد كامل دين العميل، وسيصبح رصيده الدائن ${formatCurrency(creditAfter)} يُخصم تلقائياً من فواتيره الآجلة القادمة.`
+                    : `سيصبح الرصيد الدائن للعميل ${formatCurrency(creditAfter)} يُخصم تلقائياً من فواتيره الآجلة القادمة.`}
+                </p>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-3 gap-2 pt-1">

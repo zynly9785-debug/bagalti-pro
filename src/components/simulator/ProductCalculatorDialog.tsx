@@ -32,7 +32,7 @@ export const ProductCalculatorDialog: React.FC<Props> = ({ isOpen, onClose, onUs
   if (!isOpen) return null;
   const append = (value: string) => setExpression(current => current + value);
   const keys = ['7','8','9','÷','4','5','6','×','1','2','3','-','0','.','+','=','C'];
-  return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-label="آلة حاسبة">
+  return <div data-modal-overlay="true" className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 overflow-y-auto overscroll-contain" role="dialog" aria-modal="true" aria-label="آلة حاسبة">
     <div className="w-full max-w-xs space-y-3 rounded-2xl border border-[#C9A961] bg-[#FAF8F3] p-4 shadow-2xl">
       <header className="flex items-center justify-between"><h3 className="flex items-center gap-2 font-bold text-[#0B3D2E]"><Calculator className="h-5 w-5"/>آلة حاسبة</h3><button type="button" onClick={onClose} aria-label="إغلاق"><X className="h-5 w-5"/></button></header>
       <input value={expression} onChange={e => setExpression(e.target.value)} inputMode="decimal" placeholder="مثال: 12000 ÷ 200" dir="ltr" className="w-full rounded-xl border bg-white p-3 text-left font-mono text-lg text-gray-900" />

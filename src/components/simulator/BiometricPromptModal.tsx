@@ -39,8 +39,8 @@ export const BiometricPromptModal: React.FC<BiometricPromptModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs">
-      <div className="bg-white rounded-3xl w-full max-w-xs overflow-hidden shadow-2xl border border-gray-200 flex flex-col items-center p-6 text-center animate-in zoom-in-95 duration-200">
+    <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-xs overflow-y-auto overscroll-contain">
+      <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-xs max-h-[90dvh] overflow-y-auto shadow-2xl border border-gray-200 flex flex-col items-center p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-center animate-in zoom-in-95 duration-200">
         <h3 className="font-bold text-gray-900 text-sm">{title}</h3>
         <p className="text-xs text-gray-500 mt-1">{subtitle}</p>
 

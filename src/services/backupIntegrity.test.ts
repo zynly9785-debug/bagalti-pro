@@ -292,7 +292,7 @@ test('valid v2 backup envelope passes full integrity verification including SHA-
     createdAt: '2026-12-24T10:00:00.000Z',
   });
 
-  assert.equal(envelope.schemaVersion, 2);
+  assert.equal(envelope.schemaVersion, 3);
   assert.equal(envelope.data.users[0].pin_code, '');
   assert.equal(envelope.data.users[0].password, '');
 

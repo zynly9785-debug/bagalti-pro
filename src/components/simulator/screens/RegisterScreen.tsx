@@ -268,7 +268,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ onNavigate }) =>
       </div>
 
       {showPinModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-xs overflow-y-auto overscroll-contain">
           <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border ${isDarkMode ? 'border-emerald-800' : 'border-[#C9A961]'} text-center`}>
             <div className={`w-12 h-12 ${isDarkMode ? 'bg-emerald-950/80 text-emerald-300' : 'bg-emerald-100 text-[#0B3D2E]'} rounded-full flex items-center justify-center mx-auto mb-3`}>
               <KeyRound className="w-6 h-6 text-[#C9A961]" />

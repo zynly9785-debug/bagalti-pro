@@ -214,7 +214,17 @@ export const filterAndSortCustomers = (
   }
 
   const latestActivity = (c: Customer) => {
-    const candidates = [c.last_purchase_at || '', c.last_payment_at || '', c.registered_at || ''].sort();
+    const custSales = options.salesByCustomer.get(c.id) || [];
+    const custPayments = options.paymentsByCustomer.get(c.id) || [];
+    const candidates = [
+      c.last_purchase_at || '',
+      c.last_payment_at || '',
+      ...custSales.map((s) => s.created_at || ''),
+      ...custPayments.map((p) => p.created_at || ''),
+    ]
+      .filter(Boolean)
+      .map((ts) => normalizeTimestampKey(ts))
+      .sort();
     return candidates[candidates.length - 1] || '';
   };
 

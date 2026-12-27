@@ -24,3 +24,31 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #C9A96188;
 }
+
+/* === v1.5.0 Unified Mobile Modal Safe-Area & Keyboard Safety === */
+:root {
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
+}
+
+/* Lock background page scrolling whenever any modal dialog is open */
+body:has([role="dialog"]),
+body:has([data-modal-overlay="true"]) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* Enforce safe-area & dynamic viewport bounds on all fixed modal overlays */
+.baqalaty-modal-overlay,
+[data-modal-overlay="true"] {
+  z-index: 80 !important;
+  overscroll-behavior: contain;
+  padding-top: max(0.75rem, env(safe-area-inset-top, 0px));
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+}
+
+/* Keep inner modal panel within visible viewport above keyboard & nav bar */
+[data-modal-overlay="true"] > *,
+[role="dialog"] > * {
+  max-height: calc(100dvh - max(1.25rem, env(safe-area-inset-top, 0px)) - max(1rem, env(safe-area-inset-bottom, 0px)));
+}

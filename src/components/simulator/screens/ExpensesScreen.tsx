@@ -248,7 +248,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
       </div>
 
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain">
           <div className={`${theme.cardBg} w-full max-w-xs rounded-3xl p-5 border border-red-400 space-y-3 text-center`}>
             <h3 className="font-bold text-sm text-red-600">حذف سجل المصروف؟</h3>
             <p className="text-xs">
@@ -267,7 +267,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
       )}
 
       {isFormOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-3 overflow-y-auto overscroll-contain">
           <div className={`${theme.cardBg} w-full max-w-sm rounded-3xl p-4 border-2 border-[#C9A961] max-h-[92vh] overflow-y-auto`}>
             <div className="flex items-center justify-between border-b pb-2 mb-3">
               <h3 className="font-bold text-sm">{editing ? 'تعديل المصروف' : 'تسجيل مصروف جديد'}</h3>

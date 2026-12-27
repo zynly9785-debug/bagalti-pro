@@ -627,7 +627,7 @@ export const OwnerScreen: React.FC<OwnerScreenProps> = ({ onNavigate }) => {
 
       {/* Modal: Send Broadcast Message */}
       {broadcastOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto overscroll-contain">
           <form onSubmit={handleSendBroadcastMessage} className={`${theme.cardBg} rounded-3xl w-full max-w-sm p-5 shadow-2xl border-2 border-[#C9A961] space-y-3`}>
             <div className="flex items-center justify-between border-b pb-2">
               <h3 className="font-bold text-sm flex items-center gap-1.5">
@@ -668,7 +668,7 @@ export const OwnerScreen: React.FC<OwnerScreenProps> = ({ onNavigate }) => {
 
       {/* Modal: Send Private Message / Notification */}
       {messageTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto overscroll-contain">
           <form onSubmit={handleSendPrivateMessage} className={`${theme.cardBg} rounded-3xl w-full max-w-sm p-5 shadow-2xl border-2 border-[#C9A961] space-y-3`}>
             <div className="flex items-center justify-between border-b pb-2">
               <h3 className="font-bold text-sm">إرسال رسالة خاصة إلى: {messageTarget.store_name}</h3>
@@ -698,7 +698,7 @@ export const OwnerScreen: React.FC<OwnerScreenProps> = ({ onNavigate }) => {
 
       {/* Modal: Edit Store Subscription */}
       {editingStore && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto overscroll-contain">
           <div className={`${theme.cardBg} rounded-3xl w-full max-w-sm p-5 shadow-2xl border-2 border-[#C9A961] space-y-4 max-h-[90vh] overflow-y-auto`}>
             <div className={`flex items-center justify-between pb-2 border-b ${theme.borderColor}`}>
               <h3 className="font-bold text-sm">تعديل / تفعيل اشتراك: {editingStore.store_name}</h3>
@@ -776,7 +776,7 @@ export const OwnerScreen: React.FC<OwnerScreenProps> = ({ onNavigate }) => {
 
       {/* Modal: Create/Edit Package */}
       {showPackageModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto overscroll-contain">
           <div className={`${theme.cardBg} rounded-3xl w-full max-w-sm p-5 shadow-2xl border-2 border-[#C9A961] space-y-3.5`}>
             <div className="flex items-center justify-between pb-2 border-b">
               <h3 className="font-bold text-sm">{editingPackageId ? 'تعديل باقة الاشتراك' : 'إنشاء باقة اشتراك جديدة'}</h3>
@@ -810,7 +810,7 @@ export const OwnerScreen: React.FC<OwnerScreenProps> = ({ onNavigate }) => {
 
       {/* Modal: Delete Package Confirmation */}
       {deletePackageCandidate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 overflow-y-auto overscroll-contain">
           <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 border border-red-400 space-y-3 text-center`}>
             <h3 className="font-bold text-sm text-red-600">حذف باقة "{deletePackageCandidate.name}"؟</h3>
             <p className="text-xs text-gray-500">سيتم إزالة الباقة من قائمة الباقات المتاحة للمتاجر.</p>
@@ -828,7 +828,7 @@ export const OwnerScreen: React.FC<OwnerScreenProps> = ({ onNavigate }) => {
 
       {/* Modal: Suspension Dialog */}
       {suspendingStore && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto overscroll-contain">
           <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border border-red-500/80 space-y-3`}>
             <h3 className="font-bold text-sm text-red-500 text-center">إيقاف متجر: {suspendingStore.store_name}</h3>
             <textarea
@@ -852,7 +852,7 @@ export const OwnerScreen: React.FC<OwnerScreenProps> = ({ onNavigate }) => {
 
       {/* Modal: Grant Temporary Password */}
       {resetTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto overscroll-contain">
           <form onSubmit={handleGrantTemporaryPassword} className={`${theme.cardBg} rounded-3xl w-full max-w-sm p-5 shadow-2xl border-2 border-[#C9A961] space-y-3`}>
             <div className="flex items-center justify-between pb-2 border-b">
               <h3 className="font-bold text-sm">منح كلمة مرور مؤقتة: {resetTarget.store_name}</h3>

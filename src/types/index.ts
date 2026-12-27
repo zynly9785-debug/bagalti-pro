@@ -113,6 +113,8 @@ export interface Customer {
   category?: 'جديد' | 'منتظم' | 'VIP' | 'موقوف' | 'مميز' | 'متأخر' | 'متعثر';
   status?: 'active' | 'suspended' | 'archived';
   total_debt: number;
+  /** Advance payment credit owed TO the customer (always >= 0, separate from total_debt). */
+  credit_balance?: number;
   credit_limit?: number;
   credit_warning_percent?: number;
   allow_credit_override?: boolean;
@@ -137,6 +139,13 @@ export interface CustomerPayment {
   notes?: string;
   created_at: string;
   receipt_number: string;
+  idempotency_key?: string;
+  /** Portion of payment applied to reduce existing debt. */
+  debt_applied_amount?: number;
+  /** Overpayment excess saved as customer credit balance. */
+  credit_added_amount?: number;
+  credit_balance_before?: number;
+  credit_balance_after?: number;
   operator_name?: string;
   shift_id?: number;
 }
@@ -151,7 +160,7 @@ export interface CustomerLedgerEntry {
   description: string;
   debit: number;
   credit: number;
-  kind: 'opening_balance' | 'invoice' | 'payment' | 'return' | 'adjustment' | 'merge';
+  kind: 'opening_balance' | 'invoice' | 'payment' | 'return' | 'adjustment' | 'merge' | 'credit_added' | 'credit_used' | 'credit_restored';
   source_id?: number | string;
 }
 
@@ -223,6 +232,9 @@ export interface Sale {
   archived_at?: string;
   /** True when created via explicit free-invoice flows (may intentionally have no catalog sale_items). */
   is_free_invoice?: boolean;
+  credit_balance_before?: number;
+  credit_balance_used?: number;
+  credit_balance_after?: number;
   /** Optional collision-safe display tag (e.g. DUP-<device>-<id>) when two devices generated the same local ID. */
   display_ref?: string;
   origin_device_id?: string;
@@ -283,6 +295,7 @@ export interface ReturnItem {
   cash_refund_amount?: number;
   /** Portion applied against the customer's unpaid balance; older records may omit it. */
   debt_credit_amount?: number;
+  credit_balance_restored?: number;
   type: 'invoice' | 'credit';
   created_at: string;
   operator_name?: string;
@@ -535,4 +548,30 @@ export interface ReportSnapshot {
   totalInventorySaleValue: number;
   drawerShiftsCount: number;
   openShiftsCount: number;
+}
+
+export type CustomerCreditTransactionKind =
+  | 'overpayment_credit'
+  | 'invoice_credit_used'
+  | 'return_credit_restored'
+  | 'sale_cancel_credit_restored'
+  | 'merge_transfer';
+
+export interface CustomerCreditTransaction {
+  id: number;
+  sync_id?: string;
+  store_id: number;
+  customer_id: number;
+  kind: CustomerCreditTransactionKind;
+  amount: number;
+  created_at: string;
+  sale_id?: number | null;
+  payment_id?: number | null;
+  return_id?: number | null;
+  balance_before: number;
+  balance_after: number;
+  source: string;
+  idempotency_key: string;
+  notes?: string;
+  sequence?: number;
 }

@@ -157,7 +157,7 @@ test('evaluateCalculatorExpression computes standard grocery math accurately', (
 });
 
 test('official APK link, version, and support phone stay intact', () => {
-  assert.equal(APP_VERSION, '1.4.6');
+  assert.equal(APP_VERSION, '1.5.0');
   assert.equal(OWNER_SUPPORT_PHONE, '+967778228995');
   assert.ok(buildAppShareMessage().includes(OFFICIAL_APK_DOWNLOAD_URL));
   assert.ok(buildPackageActivationMessage('باقة سنوية', 365, 25000, 'بقالة النور').includes('باقة سنوية'));

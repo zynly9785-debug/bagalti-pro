@@ -312,7 +312,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
       <BarcodeScannerModal storeId={storeId} isOpen={isScannerOpen} onClose={() => setIsScannerOpen(false)} onBarcodeDetected={(code) => { setSearchQuery(code); setIsScannerOpen(false); }} />
       {/* Edit Dialog */}
       {editingProduct && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto overscroll-contain">
           <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-xs p-5 shadow-2xl border border-[#C9A961] space-y-3">
             <h3 className="font-bold text-sm text-[#0B3D2E]">
               تعديل بيانات: {editingProduct.name}
@@ -390,7 +390,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
 
       {/* Delete Confirmation Dialog */}
       {deleteCandidate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto overscroll-contain">
           <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-xs p-5 shadow-2xl border border-red-300 text-center space-y-3">
             <div className="w-10 h-10 rounded-full bg-red-100 text-[#8B2E2E] flex items-center justify-center mx-auto">
               <AlertTriangle className="w-5 h-5" />

@@ -52,19 +52,19 @@ export const StoreBottomNavigation: React.FC<StoreBottomNavigationProps> = ({
   };
 
   return (
-    <div className="relative z-50 shrink-0">
+    <div className="relative z-30 shrink-0">
       {isMoreOpen && (
         <>
           <button
             type="button"
             aria-label="إغلاق قائمة المزيد"
             onClick={() => setIsMoreOpen(false)}
-            className="fixed inset-0 z-40 bg-black/25"
+            className="fixed inset-0 z-30 bg-black/25"
           />
           <section
             id="store-more-navigation"
             aria-label="شاشات إضافية"
-            className="absolute bottom-full inset-x-3 z-50 mb-2 rounded-2xl border border-[#C9A961]/30 bg-[#0B3D2E]/[0.98] p-3 text-white shadow-2xl backdrop-blur-xl"
+            className="absolute bottom-full inset-x-3 z-40 mb-2 rounded-2xl border border-[#C9A961]/30 bg-[#0B3D2E]/[0.98] p-3 text-white shadow-2xl backdrop-blur-xl"
           >
             <div className="mb-2 flex items-center justify-between px-1">
               <div>
@@ -113,7 +113,7 @@ export const StoreBottomNavigation: React.FC<StoreBottomNavigationProps> = ({
 
       <nav
         aria-label="التنقل الرئيسي في المتجر"
-        className="relative z-50 border-t border-[#C9A961]/25 bg-[#082B21]/[0.97] px-0.5 pt-1 text-white shadow-[0_-8px_28px_rgba(4,20,14,0.18)] backdrop-blur-xl"
+        className="relative z-30 border-t border-[#C9A961]/25 bg-[#082B21]/[0.97] px-0.5 pt-1 text-white shadow-[0_-8px_28px_rgba(4,20,14,0.18)] backdrop-blur-xl"
         style={{ paddingBottom: 'max(0.375rem, env(safe-area-inset-bottom))' }}
       >
         <div className="grid grid-cols-6 gap-0.5">

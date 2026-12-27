@@ -140,12 +140,12 @@ export const ShareDispatchModal: React.FC<ShareDispatchModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+      data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto overscroll-contain"
       role="dialog"
       aria-modal="true"
       aria-label={title}
     >
-      <div className={`${theme.cardBg} rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl border ${theme.borderColor} flex flex-col`}>
+      <div className={`${theme.cardBg} rounded-t-3xl sm:rounded-3xl w-full max-w-sm max-h-[92dvh] overflow-y-auto pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-2xl border ${theme.borderColor} flex flex-col`}>
         {/* Header */}
         <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between border-b border-[#C9A961]/30">
           <div className="flex items-center gap-2 min-w-0">

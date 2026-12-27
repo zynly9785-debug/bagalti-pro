@@ -21,6 +21,7 @@ export const APPEND_ONLY_FINANCIAL_COLLECTIONS: ReadonlyArray<keyof DatabaseStat
   'expenses',
   'customer_payments',
   'customer_ledger',
+  'customer_credit_transactions',
   'drawer_shifts',
   'drawer_close_reports',
 ];
@@ -81,6 +82,10 @@ function stableRecordIdentity(collection: keyof DatabaseState, record: Record<st
     const ent = typeof record.entity === 'string' ? record.entity.trim() : '';
     const tSyncId = typeof record.sync_id === 'string' ? record.sync_id.trim() : '';
     return `sync_tombstones:${storeId}:${ent}:${tSyncId}`;
+  }
+  if (collection === 'customer_credit_transactions') {
+    const idemp = typeof record.idempotency_key === 'string' && record.idempotency_key.trim() ? record.idempotency_key.trim() : null;
+    if (idemp) return `customer_credit_transactions:${storeId}:idemp:${idemp}`;
   }
 
   // Prefer globally unique sync_id / event_id when present so multi-device imports never collide on local autoincrement IDs.

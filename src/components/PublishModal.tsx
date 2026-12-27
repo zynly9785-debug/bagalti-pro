@@ -46,7 +46,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-xs animate-in fade-in duration-200">
+    <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-3 sm:p-4 bg-black/75 backdrop-blur-xs animate-in fade-in duration-200 overflow-y-auto overscroll-contain">
       <div className="bg-[#FAF8F3] border-2 border-[#C9A961] rounded-3xl w-full max-w-3xl max-h-[92vh] overflow-y-auto shadow-2xl flex flex-col text-right">
         {/* Header */}
         <div className="bg-[#0B3D2E] text-white p-5 rounded-t-[22px] flex items-center justify-between border-b border-[#C9A961]/40 sticky top-0 z-10 shadow-sm">

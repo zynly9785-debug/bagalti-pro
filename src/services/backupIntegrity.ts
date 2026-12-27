@@ -11,8 +11,8 @@ import {
   runAccountingAuditChecks,
 } from './accountingAudit.ts';
 
-export const SUPPORTED_BACKUP_SCHEMA_VERSIONS = [1, 2] as const;
-export const CURRENT_BACKUP_SCHEMA_VERSION = 2 as const;
+export const SUPPORTED_BACKUP_SCHEMA_VERSIONS = [1, 2, 3] as const;
+export const CURRENT_BACKUP_SCHEMA_VERSION = 3 as const;
 
 export const REQUIRED_BACKUP_COLLECTIONS = [
   'users',
@@ -34,6 +34,7 @@ export const ALL_BACKUP_COLLECTIONS: ReadonlyArray<keyof DatabaseState> = [
   'expenses',
   'customer_payments',
   'customer_ledger',
+  'customer_credit_transactions',
   'customer_payment_plans',
   'customer_communications',
   'customer_merge_records',
@@ -54,6 +55,7 @@ const STORE_SCOPED_COLLECTIONS: ReadonlyArray<keyof DatabaseState> = [
   'expenses',
   'customer_payments',
   'customer_ledger',
+  'customer_credit_transactions',
   'customer_payment_plans',
   'customer_communications',
   'customer_merge_records',
@@ -94,6 +96,7 @@ export interface BackupCountsSummary {
   expenses: number;
   customer_payments: number;
   customer_ledger: number;
+  customer_credit_transactions?: number;
   drawer_shifts: number;
   drawer_close_reports: number;
 }
@@ -381,6 +384,7 @@ export function computeBackupCounts(state: Partial<DatabaseState>): BackupCounts
     expenses: len('expenses'),
     customer_payments: len('customer_payments'),
     customer_ledger: len('customer_ledger'),
+    customer_credit_transactions: len('customer_credit_transactions'),
     drawer_shifts: len('drawer_shifts'),
     drawer_close_reports: len('drawer_close_reports'),
   };
@@ -648,6 +652,7 @@ export function validateBackupStructureSync(
   const expenses = checkRowArray('expenses', simpleId, true);
   const customerPayments = checkRowArray('customer_payments', simpleId, true);
   const customerLedger = checkRowArray('customer_ledger', simpleId, true);
+  const customerCreditTxs = checkRowArray('customer_credit_transactions', simpleId, true);
   const customerPlans = checkRowArray('customer_payment_plans', simpleId, true);
   const customerComms = checkRowArray('customer_communications', simpleId, true);
   checkRowArray('customer_merge_records', simpleId, true);
@@ -730,6 +735,27 @@ export function validateBackupStructureSync(
     validateNumberField(errors, 'customer_ledger', i, 'debit', l.debit, { allowNegative: false, warnings });
     validateNumberField(errors, 'customer_ledger', i, 'credit', l.credit, { allowNegative: false, warnings });
     validateDateField(errors, 'customer_ledger', i, 'date', l.date, false, warnings, true);
+  });
+  customers.forEach((c, i) => {
+    if (c.credit_balance !== undefined && c.credit_balance !== null) {
+      validateNumberField(errors, 'customers', i, 'credit_balance', c.credit_balance, { allowNegative: false, warnings });
+    }
+  });
+  const seenCreditTxKeys = new Set<string>();
+  customerCreditTxs.forEach((tx, i) => {
+    validateNumberField(errors, 'customer_credit_transactions', i, 'amount', tx.amount, { allowNegative: false, required: true, warnings });
+    validateNumberField(errors, 'customer_credit_transactions', i, 'balance_before', tx.balance_before, { allowNegative: false, warnings });
+    validateNumberField(errors, 'customer_credit_transactions', i, 'balance_after', tx.balance_after, { allowNegative: false, warnings });
+    validateDateField(errors, 'customer_credit_transactions', i, 'created_at', tx.created_at, false, warnings, true);
+    const idemp = tx.idempotency_key !== undefined && tx.idempotency_key !== null ? String(tx.idempotency_key).trim() : '';
+    if (idemp) {
+      const k = `${String(tx.store_id ?? '')}:${idemp}`;
+      if (seenCreditTxKeys.has(k)) {
+        errors.push(`تكرار في حركة الرصيد الدائن customer_credit_transactions[${i}] لنفس المفتاح (${idemp}).`);
+      } else {
+        seenCreditTxKeys.add(k);
+      }
+    }
   });
   drawerShifts.forEach((sh, i) => {
     validateNumberField(errors, 'drawer_shifts', i, 'opening_amount', sh.opening_amount, { allowNegative: false });
@@ -848,6 +874,18 @@ export function validateBackupStructureSync(
         l,
         `علاقة مكسورة: القيد المحاسبي customer_ledger[${i}] يشير إلى عميل غير موجود (customer_id=${String(l.customer_id)}).`,
         `missing_customer_${String(l.customer_id)}`,
+      );
+    }
+  });
+
+  customerCreditTxs.forEach((tx, i) => {
+    if (tx.customer_id === undefined || tx.customer_id === null || !customerIds.has(String(tx.customer_id))) {
+      handleBrokenRef(
+        'customer_credit_transactions',
+        i,
+        tx,
+        `علاقة مكسورة: حركة الرصيد الدائن customer_credit_transactions[${i}] تشير إلى عميل غير موجود (customer_id=${String(tx.customer_id)}).`,
+        `missing_customer_${String(tx.customer_id)}`,
       );
     }
   });
@@ -1053,6 +1091,15 @@ export async function createIntegrityBackupEnvelope(params: {
 }
 
 /** Verifies record counts, relationships, and financial balances right after applying a restore. */
+export function normalizeLegacyCreditBalanceState(state: DatabaseState): DatabaseState {
+  const customers = (state.customers || []).map((c) => ({
+    ...c,
+    credit_balance: Number.isFinite(Number(c.credit_balance)) && Number(c.credit_balance) > 0 ? Number(c.credit_balance) : 0,
+  }));
+  const customer_credit_transactions = Array.isArray(state.customer_credit_transactions) ? state.customer_credit_transactions : [];
+  return { ...state, customers, customer_credit_transactions };
+}
+
 export function verifyPostRestoreState(
   restoredState: DatabaseState,
   expected: Pick<BackupIntegrityReport, 'counts' | 'balances'>,

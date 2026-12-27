@@ -6,11 +6,11 @@
 import type { Product, User } from '../types/index.ts';
 import { checkItemExpiryStatus, formatCurrency } from './pureLogic.ts';
 
-export const APP_VERSION = '1.4.6';
+export const APP_VERSION = '1.5.0';
 export const OWNER_SUPPORT_PHONE = '+967778228995';
 export const OWNER_SUPPORT_WHATSAPP_DIGITS = '967778228995';
 export const OFFICIAL_APK_DOWNLOAD_URL =
-  'https://unylexdkocktkzwvawsu.supabase.co/storage/v1/object/public/APK/baqalaty.apk';
+  'https://github.com/zynly9785-debug/bagalti-pro/releases/latest/download/baqalaty.apk';
 
 export interface NameValidationResult {
   isValid: boolean;

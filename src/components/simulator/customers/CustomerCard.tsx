@@ -253,15 +253,27 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
               ? 'bg-emerald-950/45 border-emerald-800/80'
               : 'bg-emerald-50/90 border-emerald-200'
         }`}>
-          <div className="min-w-0">
-            <p className={`text-[11px] font-semibold ${theme.textSecondary}`}>الرصيد / المديونية</p>
-            <p className={`font-extrabold text-base leading-tight font-mono tabular-nums ${
-              customer.total_debt > 0
-                ? isDarkMode ? 'text-red-300' : 'text-red-700'
-                : isDarkMode ? 'text-emerald-300' : 'text-emerald-700'
-            }`}>
-              {formatCurrency(customer.total_debt)}
-            </p>
+          <div className="min-w-0 space-y-1">
+            <div>
+              <p className={`text-[10.5px] font-semibold ${theme.textSecondary}`}>المديونية المستحقة</p>
+              <p className={`font-extrabold text-base leading-tight font-mono tabular-nums ${
+                customer.total_debt > 0
+                  ? isDarkMode ? 'text-red-300' : 'text-red-700'
+                  : isDarkMode ? 'text-emerald-300' : 'text-emerald-700'
+              }`}>
+                {formatCurrency(customer.total_debt)}
+              </p>
+            </div>
+            {(customer.credit_balance || 0) > 0 && (
+              <p className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-extrabold font-mono tabular-nums ${
+                isDarkMode
+                  ? 'bg-teal-950/70 border-teal-700 text-teal-200'
+                  : 'bg-teal-50 border-teal-300 text-teal-800'
+              }`}>
+                <span>رصيد دائن للعميل:</span>
+                <span>{formatCurrency(customer.credit_balance || 0)}</span>
+              </p>
+            )}
           </div>
           <button
             type="button"

@@ -62,6 +62,7 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
   const summary = db.getCustomerSummary(storeId, customerId);
   const storeName = db.findUserById(storeId)?.store_name || 'بقالتي برو';
   const liveDebt = customer ? customer.total_debt : totalDebt;
+  const liveCreditBalance = Math.max(0, customer?.credit_balance || 0);
   const openingDebt = customer?.opening_balance || 0;
 
   const timeline = useMemo(() => {
@@ -190,6 +191,14 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
             <span className={`text-base font-extrabold font-mono tabular-nums ${isDarkMode ? 'text-red-300' : 'text-red-700'}`}>
               {formatCurrency(liveDebt)}
             </span>
+            {liveCreditBalance > 0 && (
+              <div className={`mt-1 pt-1 border-t ${isDarkMode ? 'border-teal-800' : 'border-teal-200'}`}>
+                <span className={`text-[10px] block font-bold ${isDarkMode ? 'text-teal-300' : 'text-teal-800'}`}>الرصيد الدائن:</span>
+                <span className={`text-xs font-extrabold font-mono tabular-nums ${isDarkMode ? 'text-teal-200' : 'text-teal-700'}`}>
+                  {formatCurrency(liveCreditBalance)}
+                </span>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -372,6 +381,22 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
                       <span className={theme.textSecondary}>إجمالي الفاتورة:</span>
                       <span className="font-bold">{formatCurrency(s.total_amount)}</span>
                     </div>
+                    {(s.credit_balance_used || 0) > 0 && (
+                      <>
+                        <div className="flex justify-between text-[11px] text-teal-600 dark:text-teal-300">
+                          <span>الرصيد الدائن قبل العملية:</span>
+                          <span>{formatCurrency(s.credit_balance_before || 0)}</span>
+                        </div>
+                        <div className="flex justify-between text-[11px] text-teal-600 dark:text-teal-300 font-bold">
+                          <span>المستخدم من الرصيد الدائن:</span>
+                          <span>{formatCurrency(s.credit_balance_used || 0)}</span>
+                        </div>
+                        <div className="flex justify-between text-[11px] text-teal-600 dark:text-teal-300">
+                          <span>الرصيد الدائن المتبقي:</span>
+                          <span>{formatCurrency(s.credit_balance_after || 0)}</span>
+                        </div>
+                      </>
+                    )}
                     {isCreditSale && (
                       <div className="flex justify-between">
                         <span className={theme.textSecondary}>الرصيد بعد الفاتورة:</span>
@@ -427,7 +452,7 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
 
       {/* Archive Sale Confirmation Modal (replaces window.confirm) */}
       {archiveSaleId !== null && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto" role="dialog" aria-modal="true">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain" role="dialog" aria-modal="true">
           <div className={`${theme.cardBg} w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border ${theme.borderColor} p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 shadow-2xl`}>
             <h3 className="font-bold text-sm">أرشفة الفاتورة #{archiveSaleId}</h3>
             <p className={`text-xs ${theme.textSecondary}`}>

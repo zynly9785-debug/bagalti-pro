@@ -679,7 +679,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
 
       {/* Modal: Send Reminder (in-app + WhatsApp link, no window.open) */}
       {remindTarget && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/70 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain">
           <div className="w-full max-w-sm rounded-2xl bg-white p-4 space-y-3 text-gray-900">
             <div className="flex justify-between items-center">
               <b className="text-sm">تذكير متجر: {remindTarget.store_name}</b>
@@ -738,7 +738,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
 
       {/* Modal: Send Broadcast Message to All Users */}
       {broadcastOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/70 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain">
           <form onSubmit={handleSendBroadcast} className="w-full max-w-sm rounded-2xl bg-white p-4 space-y-3 text-gray-900">
             <div className="flex justify-between items-center">
               <b className="text-sm flex items-center gap-1.5 text-[#0B3D2E]">
@@ -801,7 +801,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
 
       {/* Modal: Send Private Message */}
       {messageTarget && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/70 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -860,7 +860,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
       )}
 
       {editing && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/70 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain">
           <form onSubmit={save} className="w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-4 space-y-3 text-gray-900">
             <div className="flex justify-between">
               <b className="text-sm">اشتراك {editing.store_name}</b>
@@ -913,7 +913,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
       )}
 
       {resetTarget && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/70 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain">
           <form onSubmit={resetMerchantPassword} className="w-full max-w-sm rounded-2xl bg-white p-4 space-y-3 text-gray-900">
             <div className="flex justify-between items-center">
               <b className="text-sm">إعادة تعيين كلمة مرور {resetTarget.store_name}</b>
@@ -967,7 +967,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
       )}
 
       {ownerPasswordOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+        <div data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain">
           <form
             noValidate
             onSubmit={handleChangeOwnerPassword}
