@@ -33,6 +33,15 @@ export type SyncRow = {
   deleted_at?: string | null;
 };
 
+/**
+ * Local-First Architecture (v1.5.0):
+ * Daily store operations stay strictly in local SQLite.
+ * Backups & full restores run exclusively through Google Drive v3.
+ * Supabase is reserved for Auth, Subscriptions, Admin Owner & FCM Push.
+ * Flip to false only if reverting to legacy operational sync (legacy tables preserved intact).
+ */
+export const OPERATIONAL_SYNC_DISABLED = true;
+
 export type SyncResult = {
   uploaded: number;
   downloaded: number;
@@ -609,6 +618,9 @@ export function estimateLocalStoreStorageUsage(state: DatabaseState = db.getRawS
 }
 
 export async function fetchCloudStorageUsage(): Promise<StoreStorageUsageReport> {
+  if (OPERATIONAL_SYNC_DISABLED) {
+    return estimateLocalStoreStorageUsage();
+  }
   const prefs = db.getSharedPreferences();
   if (supabase && prefs.cloud_store_id && (typeof navigator === 'undefined' || navigator.onLine)) {
     try {
@@ -642,6 +654,9 @@ let activeSync: Promise<SyncResult> | null = null;
 export type CloudSnapshotResult = { id: string; createdAt: string; recordCount: number };
 
 export async function createCloudSnapshot(): Promise<CloudSnapshotResult> {
+  if (OPERATIONAL_SYNC_DISABLED) {
+    throw new Error('تم إيقاف النسخ داخل قاعدة البيانات للحفاظ على الخطة المجانية. استخدم النسخ الاحتياطي عبر Google Drive بالأسفل.');
+  }
   if (!supabase) throw new Error('الاتصال السحابي غير مهيأ.');
   const prefs = db.getSharedPreferences();
   if (!prefs.cloud_store_id) throw new Error('سجّل دخول المتجر وسجّل المزامنة السحابية أولاً.');
@@ -689,6 +704,9 @@ export async function createCloudSnapshot(): Promise<CloudSnapshotResult> {
 }
 
 export async function restoreCloudSnapshot(): Promise<CloudSnapshotResult> {
+  if (OPERATIONAL_SYNC_DISABLED) {
+    throw new Error('تم إيقاف الاستعادة من قاعدة البيانات للحفاظ على الخطة المجانية. استخدم الاستعادة عبر Google Drive بالأسفل.');
+  }
   if (!supabase) throw new Error('الاتصال السحابي غير مهيأ.');
   const prefs = db.getSharedPreferences();
   if (!prefs.cloud_store_id) throw new Error('سجّل دخول المتجر وسجّل المزامنة السحابية أولاً.');
@@ -726,6 +744,15 @@ export function isSyncPausedForRestore(): boolean {
 }
 
 export async function synchronizeStore(options?: { forceFullSync?: boolean }): Promise<SyncResult> {
+  if (OPERATIONAL_SYNC_DISABLED) {
+    return {
+      uploaded: 0,
+      downloaded: 0,
+      queuedRemaining: 0,
+      incremental: true,
+      completedAt: new Date().toISOString(),
+    };
+  }
   if (syncPausedForRestore) {
     throw new Error('المزامنة متوقفة مؤقتاً أثناء استعادة النسخة الاحتياطية.');
   }
@@ -873,6 +900,9 @@ export async function synchronizeStore(options?: { forceFullSync?: boolean }): P
 }
 
 export function startAutoSync(onResult?: (result: SyncResult | null, error?: Error) => void, intervalMs = 60_000) {
+  if (OPERATIONAL_SYNC_DISABLED) {
+    return () => undefined;
+  }
   let running = false;
   const run = async (ignoreBackoff = false) => {
     const prefs = db.getSharedPreferences();

@@ -150,12 +150,23 @@ export async function registerDevicePushToken(params: {
     appVersion: params.appVersion,
   });
 
+  const tokenSignature = `${userId}:${storeId}:${validToken.slice(-24)}:${params.appVersion || ''}`;
+  const syncedAt = Number(prefs.push_token_synced_at || 0);
+  const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+  if (prefs.push_token_synced_hash === tokenSignature && syncedAt > 0 && Date.now() - syncedAt < SEVEN_DAYS_MS) {
+    return { saved: true, reason: 'cached_unchanged' };
+  }
+
   const { error } = await supabase
     .from('device_push_tokens')
     .upsert(record, { onConflict: 'user_id,token' });
   if (error) {
     return { saved: false, reason: error.message };
   }
+  db.saveSharedPreferences({
+    push_token_synced_hash: tokenSignature,
+    push_token_synced_at: Date.now(),
+  });
   return { saved: true };
 }
 

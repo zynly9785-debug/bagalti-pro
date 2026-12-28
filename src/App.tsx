@@ -42,7 +42,7 @@ import { CloudOwnerScreen } from './components/simulator/screens/CloudOwnerScree
 import { OwnerScreen } from './components/simulator/screens/OwnerScreen.tsx';
 
 import { db } from './db/sqlite-simulation.ts';
-import { startAutoSync } from './services/syncService.ts';
+import { verifyStoreSubscription } from './services/subscriptionService.ts';
 import { dailyLocalSync } from './services/dailyLocalSyncService.ts';
 import { googleDriveBackup } from './services/googleDriveBackupInstance.ts';
 import { syncCloudStoreNotifications } from './services/notificationsService.ts';
@@ -101,7 +101,20 @@ function AppContent() {
   useEffect(() => {
     const isAuthScreen = currentScreen === 'login' || currentScreen === 'register' || currentScreen === 'owner';
     if (isAuthScreen || !db.getSharedPreferences().cloud_store_id) return;
-    return startAutoSync();
+    // Local-First (v1.5.0): operational SQLite data never auto-syncs to Supabase.
+    // Only check subscription status when the 24-hour TTL cache has expired.
+    void verifyStoreSubscription(activeStoreId).catch(() => undefined);
+    if (Capacitor.isNativePlatform()) {
+      const subHandle = CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) {
+          void verifyStoreSubscription(activeStoreId).catch(() => undefined);
+        }
+      });
+      return () => {
+        void subHandle.then((h) => h.remove()).catch(() => undefined);
+      };
+    }
+    return undefined;
   }, [activeStoreId, currentScreen === 'login' || currentScreen === 'register' || currentScreen === 'owner']);
 
   useEffect(() => {
@@ -117,7 +130,8 @@ function AppContent() {
       localStoreId: activeStoreId,
       appVersion: APP_VERSION,
       onNotificationReceived: () => {
-        void syncCloudStoreNotifications(activeStoreId, cloudStoreId).catch(() => undefined);
+        void syncCloudStoreNotifications(activeStoreId, cloudStoreId, { force: true }).catch(() => undefined);
+        void verifyStoreSubscription(activeStoreId, { force: true }).catch(() => undefined);
       },
       onNavigate: (targetScreen) => {
         if (!active) return;

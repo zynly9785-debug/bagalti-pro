@@ -9,6 +9,7 @@ const corsHeaders = {
 };
 
 const MAX_TOKENS_PER_CALL = 500;
+const MAX_TOTAL_TOKENS = 5000;
 const SEND_CONCURRENCY = 5;
 const SEND_TIMEOUT_MS = 8000;
 
@@ -179,7 +180,7 @@ Deno.serve(async (req: Request) => {
   const targetStoreId = scope === 'store' ? String(body.store_id || '').trim() : null;
   const title = String(body.title || '').trim().slice(0, 120);
   const message = String(body.message || '').trim().slice(0, 500);
-  const kind = body.kind === 'reminder' || body.kind === 'system' ? body.kind : 'message';
+  const kind = body.kind === 'reminder' || body.kind === 'system' || body.kind === 'subscription_updated' ? body.kind : 'message';
   const route = String(body.route || 'notifications').trim().slice(0, 64);
   const providedId = body.notification_id ? String(body.notification_id).trim().slice(0, 80) : '';
   const notificationId = providedId || `${scope}-${targetStoreId || 'all'}-${Date.now()}`;
@@ -240,22 +241,30 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  let tokenQuery = admin
-    .from('device_push_tokens')
-    .select('id, token, store_id, platform')
-    .eq('is_active', true)
-    .limit(MAX_TOKENS_PER_CALL);
-  if (scope === 'store' && targetStoreId) {
-    tokenQuery = tokenQuery.eq('store_id', targetStoreId);
+  // Paginate across pages of 500 so broadcasts reach 1,000+ registered devices reliably.
+  const activeTokens: Array<{ id: unknown; token: string; store_id: unknown; platform?: unknown }> = [];
+  for (let offset = 0; offset < MAX_TOTAL_TOKENS; offset += MAX_TOKENS_PER_CALL) {
+    let tokenQuery = admin
+      .from('device_push_tokens')
+      .select('id, token, store_id, platform')
+      .eq('is_active', true)
+      .order('id', { ascending: true })
+      .range(offset, offset + MAX_TOKENS_PER_CALL - 1);
+    if (scope === 'store' && targetStoreId) {
+      tokenQuery = tokenQuery.eq('store_id', targetStoreId);
+    }
+    const { data: tokenRows, error: tokensError } = await tokenQuery;
+    if (tokensError) {
+      return json(500, { error: 'Failed to load registered device tokens' });
+    }
+    const pageRows = tokenRows || [];
+    for (const row of pageRows) {
+      if (typeof row.token === 'string' && row.token.trim().length > 10) {
+        activeTokens.push(row as { id: unknown; token: string; store_id: unknown; platform?: unknown });
+      }
+    }
+    if (pageRows.length < MAX_TOKENS_PER_CALL) break;
   }
-  const { data: tokenRows, error: tokensError } = await tokenQuery;
-  if (tokensError) {
-    return json(500, { error: 'Failed to load registered device tokens' });
-  }
-
-  const activeTokens = (tokenRows || []).filter(
-    (row) => typeof row.token === 'string' && row.token.trim().length > 10,
-  );
   if (activeTokens.length === 0) {
     await admin.from('notification_delivery_logs').insert({
       scope,

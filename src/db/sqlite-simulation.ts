@@ -780,7 +780,9 @@ export class SQLiteDatabaseHelper {
   }
 
   public getStoreRestriction(storeId: number, now = Date.now()) {
-    return isStoreRestricted(this.findUserById(storeId), now);
+    const serverFloor = Number(this.getSharedPreferences().last_known_server_time_ms || 0);
+    const effectiveNow = Number.isFinite(serverFloor) && serverFloor > now ? serverFloor : now;
+    return isStoreRestricted(this.findUserById(storeId), effectiveNow);
   }
 
   private assertStoreWritable(storeId: number) {

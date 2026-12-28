@@ -400,6 +400,13 @@ export interface SharedPreferences {
   sync_next_retry_at?: number;
   offline_sync_queue_json?: string;
   last_cloud_storage_bytes?: number;
+  last_subscription_check_at?: number;
+  last_known_server_time_ms?: number;
+  subscription_packages_cache_json?: string;
+  subscription_packages_cached_at?: number;
+  last_notification_cursor?: string;
+  push_token_synced_hash?: string;
+  push_token_synced_at?: number;
   google_drive_connected?: boolean;
   google_drive_email?: string;
   google_drive_store_key?: string;

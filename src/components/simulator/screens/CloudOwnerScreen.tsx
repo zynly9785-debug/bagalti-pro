@@ -39,7 +39,14 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
 }) => {
   const { theme, isDarkMode } = useTheme();
   const [tab, setTab] = useState<'stores' | 'packages'>('stores');
+  const STORES_PAGE_SIZE = 50;
   const [stores, setStores] = useState<CloudStore[]>([]);
+  const [storesPage, setStoresPage] = useState(0);
+  const [hasMoreStores, setHasMoreStores] = useState(false);
+  const [loadingMoreStores, setLoadingMoreStores] = useState(false);
+  const [totalStoresCount, setTotalStoresCount] = useState<number | null>(null);
+  const [activeStoresCount, setActiveStoresCount] = useState<number | null>(null);
+  const [suspendedStoresCount, setSuspendedStoresCount] = useState<number | null>(null);
   const [packages, setPackages] = useState<CloudPackage[]>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
@@ -85,6 +92,40 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
   const [ownerPasswordError, setOwnerPasswordError] = useState('');
   const [ownerPasswordBusy, setOwnerPasswordBusy] = useState(false);
 
+  const fetchStoresPage = async (pageIndex: number, append: boolean) => {
+    if (!supabase) return;
+    const from = pageIndex * STORES_PAGE_SIZE;
+    const to = from + STORES_PAGE_SIZE - 1;
+    const extendedCols = 'id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_start,last_renewed_at,subscription_duration_days,subscription_price,suspension_reason,created_at';
+    const legacyCols = 'id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_price,suspension_reason,created_at';
+    const sInitial = await supabase
+      .from('stores')
+      .select(extendedCols, { count: 'exact' })
+      .order('created_at', { ascending: false })
+      .range(from, to);
+    let storesData: CloudStore[] = [];
+    let totalCount = totalStoresCount ?? 0;
+    let storesError: { code?: string; message?: string } | null = sInitial.error;
+    if (!sInitial.error) {
+      storesData = (sInitial.data || []) as CloudStore[];
+      if (typeof sInitial.count === 'number') totalCount = sInitial.count;
+    } else if (sInitial.error.code === '42703' || sInitial.error.code === 'PGRST204') {
+      const sFallback = await supabase
+        .from('stores')
+        .select(legacyCols, { count: 'exact' })
+        .order('created_at', { ascending: false })
+        .range(from, to);
+      storesError = sFallback.error;
+      storesData = (sFallback.data || []) as CloudStore[];
+      if (typeof sFallback.count === 'number') totalCount = sFallback.count;
+    }
+    if (storesError) throw storesError;
+    setTotalStoresCount(totalCount);
+    setStoresPage(pageIndex);
+    setHasMoreStores(to + 1 < totalCount && storesData.length === STORES_PAGE_SIZE);
+    setStores((prev) => (append ? [...prev, ...storesData] : storesData));
+  };
+
   const load = async () => {
     setLoading(true);
     setError('');
@@ -94,37 +135,45 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
       return;
     }
     try {
-      const [sInitial, p] = await Promise.all([
-        supabase
-          .from('stores')
-          .select('id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_start,last_renewed_at,subscription_duration_days,subscription_price,suspension_reason,created_at')
-          .order('created_at', { ascending: false }),
+      const [, p, activeCountRes, suspendedCountRes] = await Promise.all([
+        fetchStoresPage(0, false),
         supabase
           .from('subscription_packages')
           .select('id,name,duration_days,price,description,is_active')
           .not('name', 'like', `${NOTIFICATION_RELAY_PREFIX}%`)
-          .order('created_at', { ascending: false }),
-      ]);
-      let storesData: CloudStore[] = [];
-      let storesError: { code?: string; message?: string } | null = sInitial.error;
-      if (!sInitial.error) {
-        storesData = (sInitial.data || []) as CloudStore[];
-      } else if (sInitial.error.code === '42703' || sInitial.error.code === 'PGRST204') {
-        const sFallback = await supabase
+          .order('created_at', { ascending: false })
+          .limit(30),
+        supabase
           .from('stores')
-          .select('id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_price,suspension_reason,created_at')
-          .order('created_at', { ascending: false });
-        storesError = sFallback.error;
-        storesData = (sFallback.data || []) as CloudStore[];
-      }
-      if (storesError) throw storesError;
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'active')
+          .gt('subscription_end', new Date().toISOString()),
+        supabase
+          .from('stores')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'suspended'),
+      ]);
       if (p.error) throw p.error;
-      setStores(storesData);
+      if (typeof activeCountRes.count === 'number') setActiveStoresCount(activeCountRes.count);
+      if (typeof suspendedCountRes.count === 'number') setSuspendedStoresCount(suspendedCountRes.count);
       setPackages(((p.data || []) as CloudPackage[]).filter((pkg) => !isNotificationRelayPackage(pkg)));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'تعذر تحميل بيانات الإدارة. تحقق من حساب مالك التطبيق.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadMoreStores = async () => {
+    if (loadingMoreStores || !hasMoreStores) return;
+    setLoadingMoreStores(true);
+    setError('');
+    try {
+      await fetchStoresPage(storesPage + 1, true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'تعذر تحميل دفعة إضافية من المتاجر.');
+    } finally {
+      setLoadingMoreStores(false);
     }
   };
 
@@ -451,9 +500,9 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
       <main className="p-3 flex-1 overflow-y-auto space-y-3">
         <section className="grid grid-cols-3 gap-2 text-center">
           {[
-            [stores.length, 'كل المتاجر'],
-            [active, 'نشطة'],
-            [suspended, 'موقوفة'],
+            [totalStoresCount ?? stores.length, 'كل المتاجر'],
+            [activeStoresCount ?? active, 'نشطة'],
+            [suspendedStoresCount ?? suspended, 'موقوفة'],
           ].map(([n, l]) => (
             <div key={String(l)} className={`${theme.cardBg} border ${theme.borderColor} rounded-xl p-2`}>
               <b className="block text-lg">{n}</b>
@@ -509,7 +558,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
               className="w-full rounded-2xl bg-gradient-to-l from-[#0B3D2E] to-[#145943] text-white border border-[#C9A961]/70 py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-2 shadow-sm hover:opacity-95 transition"
             >
               <Megaphone className="w-4 h-4 text-[#C9A961] shrink-0" />
-              <span>إرسال رسالة جماعية لكل مستخدمي بقالتي برو ({stores.length})</span>
+              <span>إرسال رسالة جماعية لكل مستخدمي بقالتي برو ({totalStoresCount ?? stores.length})</span>
             </button>
 
             <div className="relative">
@@ -633,6 +682,16 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
               );
             })}
             {!filtered.length && <p className={`${theme.cardBg} border ${theme.borderColor} rounded-xl p-4 text-center text-xs`}>لا توجد متاجر مطابقة.</p>}
+            {hasMoreStores && (
+              <button
+                type="button"
+                disabled={loadingMoreStores}
+                onClick={() => void loadMoreStores()}
+                className="w-full min-h-[48px] rounded-xl border border-[#0B3D2E] bg-emerald-50 text-[#0B3D2E] py-2.5 text-xs font-bold disabled:opacity-50"
+              >
+                {loadingMoreStores ? 'جارٍ تحميل المزيد…' : `تحميل المزيد من المتاجر (${stores.length} من ${totalStoresCount ?? stores.length})`}
+              </button>
+            )}
           </>
         ) : (
           <>
@@ -750,7 +809,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
               </button>
             </div>
             <p className="text-[11px] text-gray-600 bg-emerald-50 border border-emerald-200 rounded-xl p-2">
-              ستصل هذه الرسالة إلى قسم «رسائل إدارة التطبيق» لدى جميع مستخدمي بقالتي برو ({stores.length} متجر مسجل).
+              ستصل هذه الرسالة إلى قسم «رسائل إدارة التطبيق» لدى جميع مستخدمي بقالتي برو ({totalStoresCount ?? stores.length} متجر مسجل).
             </p>
             {modalError && (
               <div role="alert" className="bg-red-50 border border-red-200 text-red-800 p-2.5 rounded-xl text-[11px] space-y-2">

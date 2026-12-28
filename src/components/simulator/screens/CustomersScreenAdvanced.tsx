@@ -40,7 +40,6 @@ import {
   formatPaymentReminderShareText,
   formatStatementShareText,
 } from '../../../utils/customerLogic.ts';
-import { synchronizeStore } from '../../../services/syncService.ts';
 import { useTheme } from '../../../context/ThemeContext.tsx';
 import { ShareDispatchModal } from '../ShareDispatchModal.tsx';
 import { CustomerFormModal } from '../customers/CustomerFormModal.tsx';
@@ -132,21 +131,6 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
   useEffect(() => {
     load();
   }, [load]);
-
-  // Automatic background cloud sync when online (sharing and all local actions stay 100% offline-first)
-  useEffect(() => {
-    const handleOnline = () => {
-      if (db.getSharedPreferences().cloud_store_id) {
-        void synchronizeStore()
-          .then(() => load())
-          .catch(() => undefined);
-      }
-    };
-    window.addEventListener('online', handleOnline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-    };
-  }, [storeId, load]);
 
   const storeName = db.findUserById(storeId)?.store_name || 'بقالتي برو';
   const products = useMemo(() => db.getProducts(storeId), [storeId, customers]);

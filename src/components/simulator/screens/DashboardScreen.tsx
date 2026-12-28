@@ -30,8 +30,8 @@ import {
 import { db } from '../../../db/sqlite-simulation.ts';
 import { formatCurrency, checkItemExpiryStatus } from '../../../utils/pureLogic.ts';
 import { evaluateCalculatorExpression, OWNER_SUPPORT_WHATSAPP_DIGITS } from '../../../utils/appRules.ts';
-import { synchronizeStore } from '../../../services/syncService.ts';
-import { subscribeToStoreNotifications, syncCloudStoreNotifications } from '../../../services/notificationsService.ts';
+import { verifyStoreSubscription } from '../../../services/subscriptionService.ts';
+import { subscribeToStoreNotifications } from '../../../services/notificationsService.ts';
 import { Product } from '../../../types/index.ts';
 import { useTheme } from '../../../context/ThemeContext.tsx';
 import { createLocalBackup, formatShareOutcomeToast, shareTextEverywhere } from '../../../utils/nativeServices.ts';
@@ -89,9 +89,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   useEffect(() => {
     loadData();
     const prefs = db.getSharedPreferences();
-    void syncCloudStoreNotifications(storeId, prefs.cloud_store_id).then((list) => {
-      setUnreadNotificationsCount(list.filter((n) => !n.read_at).length);
-    });
     return subscribeToStoreNotifications(storeId, prefs.cloud_store_id, (list) => {
       setUnreadNotificationsCount(list.filter((n) => !n.read_at).length);
     });
@@ -124,12 +121,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     if (refreshing) return;
     setRefreshing(true);
     try {
-      const prefs = db.getSharedPreferences();
-      if (prefs.cloud_store_id) {
-        await synchronizeStore().catch(() => undefined);
-      } else {
-        await syncCloudStoreNotifications(storeId, prefs.cloud_store_id, { force: true }).catch(() => undefined);
-      }
+      // Local-First: refresh reads SQLite locally; subscription RPC runs only if 24h TTL expired.
+      await verifyStoreSubscription(storeId).catch(() => undefined);
       loadData();
       setBackupNotice('تم تحديث بيانات المتجر بنجاح');
       window.setTimeout(() => setBackupNotice(null), 3000);

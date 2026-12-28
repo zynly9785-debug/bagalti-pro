@@ -54,11 +54,10 @@ import {
   updateCloudStoreProfile,
 } from '../../../services/authService.ts';
 import {
-  createCloudSnapshot,
   fetchCloudStorageUsage,
-  restoreCloudSnapshot,
   type StoreStorageUsageReport,
 } from '../../../services/syncService.ts';
+import { getCachedOrFetchSubscriptionPackages } from '../../../services/subscriptionService.ts';
 import {
   NOTIFICATION_RELAY_PREFIX,
   isNotificationRelayPackage,
@@ -250,30 +249,15 @@ export const SettingsScreen: React.FC<Props> = ({
     load();
     // Sync cloud notifications & subscription packages when online
     const prefs = db.getSharedPreferences();
-    if (supabase && prefs.cloud_store_id) {
-      void supabase.auth.getSession().then(({ data: sessionData }) => {
-        if (!sessionData.session || !supabase) return;
-        void supabase
-          .from('subscription_packages')
-          .select('id,name,duration_days,price,description,is_active')
-          .eq('is_active', true)
-          .not('name', 'like', `${NOTIFICATION_RELAY_PREFIX}%`)
-          .then(({ data }) => {
-            const visiblePackages = (data || []).filter((pkg: any) => !isNotificationRelayPackage(pkg));
-            if (visiblePackages.length) {
-              setPackages(
-                visiblePackages.map((pkg: any, idx: number) => ({
-                  id: Number(pkg.id) || idx + 1,
-                  name: String(pkg.name),
-                  duration_days: Number(pkg.duration_days),
-                  price: Number(pkg.price),
-                  description: pkg.description || '',
-                  is_active: 1,
-                })),
-              );
-            }
-          });
-      });
+    if (prefs.cloud_store_id) {
+      void getCachedOrFetchSubscriptionPackages({ relayPrefix: NOTIFICATION_RELAY_PREFIX })
+        .then((cachedPackages) => {
+          const visiblePackages = cachedPackages.filter((pkg) => !isNotificationRelayPackage(pkg));
+          if (visiblePackages.length) {
+            setPackages(visiblePackages);
+          }
+        })
+        .catch(() => undefined);
     }
     void refreshNotifications(false);
     return subscribeToStoreNotifications(storeId, prefs.cloud_store_id, (updatedList) => {
@@ -1290,35 +1274,13 @@ export const SettingsScreen: React.FC<Props> = ({
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  onClick={async () => {
-                    try {
-                      const r = await createCloudSnapshot();
-                      notify(`تم نسخ بياناتي سحابياً: ${r.recordCount} سجل في النسخة ${r.createdAt.slice(0, 10)}`);
-                    } catch (e) {
-                      notify(e instanceof Error ? e.message : 'تعذر نسخ البيانات سحابياً');
-                    }
-                  }}
-                  className="min-h-[48px] rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-3 py-3 text-xs font-bold text-emerald-800 transition"
-                >
-                  نسخ بياناتي سحابياً
-                </button>
-
-                <button
-                  disabled={isRestricted}
-                  onClick={async () => {
-                    try {
-                      const r = await restoreCloudSnapshot();
-                      notify(`تمت استعادة بياناتي السحابية: ${r.recordCount} سجل من النسخة ${r.createdAt.slice(0, 10)}`);
-                    } catch (e) {
-                      notify(e instanceof Error ? e.message : 'تعذر استعادة البيانات السحابية');
-                    }
-                  }}
-                  className="min-h-[48px] rounded-xl border border-blue-300 bg-blue-50 hover:bg-blue-100 px-3 py-3 text-xs font-bold text-blue-800 transition disabled:opacity-40"
-                >
-                  استعادة بياناتي سحابياً
-                </button>
+              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs leading-relaxed">
+                <p className="font-bold text-emerald-800 dark:text-emerald-200">
+                  تعمل بيانات المتجر محلياً بالكامل (Local-First)
+                </p>
+                <p className="mt-1 opacity-80">
+                  تُحفظ المنتجات والمبيعات والعملاء والديون والمصروفات في SQLite على الجهاز فقط، بينما يتم النسخ الاحتياطي والاستعادة الكاملة عبر <b>Google Drive</b> بالأسفل.
+                </p>
               </div>
 
               <button

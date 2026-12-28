@@ -219,6 +219,8 @@ export function syncLocalProfileFromCloudStore(
     cloud_store_id: store.id,
     status: store.status,
     is_suspended_flag: store.status === 'suspended',
+    last_subscription_check_at: Date.now(),
+    last_known_server_time_ms: Math.max(Number(prefs.last_known_server_time_ms || 0), Date.now()),
     last_phone: phone,
     must_change_password: mustChange,
     must_change_password_phones: normalized

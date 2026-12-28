@@ -607,15 +607,8 @@ export async function sendCloudBroadcastNotification(params: {
     throw new CloudNotificationError('عنوان الرسالة ونصها مطلوبان.');
   }
 
-  // Always load the authoritative cloud stores list if available so filtered UI views never skip a user
+  // admin_broadcast_store_notification inserts across all stores server-side without pulling 1,000 rows.
   let targetStores: Array<{ id: string; phone?: string }> = params.stores || [];
-  const freshStoresRes = await client.from('stores').select('id,phone');
-  if (!freshStoresRes.error && Array.isArray(freshStoresRes.data)) {
-    targetStores = freshStoresRes.data.map((row) => ({
-      id: String(row.id),
-      phone: row.phone ? String(row.phone) : undefined,
-    }));
-  }
 
   const createdAt = new Date().toISOString();
 
@@ -780,7 +773,7 @@ export async function resolveCloudStoreId(localStoreId?: number): Promise<string
   return null;
 }
 
-const NOTIFICATIONS_MIN_INTERVAL_MS = 30_000;
+const NOTIFICATIONS_MIN_INTERVAL_MS = 5 * 60_000;
 const lastNotificationsSyncAt = new Map<string, number>();
 
 export async function syncCloudStoreNotifications(
@@ -811,13 +804,19 @@ export async function syncCloudStoreNotifications(
   }
   lastNotificationsSyncAt.set(syncKey, Date.now());
 
+  const lastCursor = options?.force ? '' : (db.getSharedPreferences().last_notification_cursor || '');
+  let primarySucceeded = false;
   let rows: Record<string, unknown>[] = [];
-  const canonicalSelect = await supabase
+  let canonicalQuery = supabase
     .from('store_notifications')
     .select('id,store_id,title,message,kind,sender,read_at,created_at')
     .eq('store_id', resolvedCloudStoreId)
     .order('created_at', { ascending: false })
-    .limit(50);
+    .limit(20);
+  if (lastCursor) {
+    canonicalQuery = canonicalQuery.gt('created_at', lastCursor);
+  }
+  const canonicalSelect = await canonicalQuery;
 
   if (canonicalSelect.error) {
     const info = extractCloudErrorInfo(canonicalSelect.error);
@@ -842,28 +841,41 @@ export async function syncCloudStoreNotifications(
       throw formatCloudNotificationError(canonicalSelect.error);
     }
   } else if (canonicalSelect.data) {
+    primarySucceeded = true;
     rows = canonicalSelect.data as Record<string, unknown>[];
+    let newestCursor = lastCursor;
+    for (const row of rows) {
+      const ts = typeof row.created_at === 'string' ? row.created_at : '';
+      if (ts && ts > newestCursor) newestCursor = ts;
+    }
+    if (newestCursor && newestCursor !== lastCursor) {
+      db.saveSharedPreferences({ last_notification_cursor: newestCursor });
+    }
   }
 
-  const relaySelect = await supabase
-    .from('subscription_packages')
-    .select('id,name,description,is_active,created_at')
-    .eq('is_active', true)
-    .in('name', [RELAY_BROADCAST_NAME, buildRelayPackageName('store', resolvedCloudStoreId)])
-    .order('created_at', { ascending: false })
-    .limit(30);
+  // Only query legacy subscription_packages relay when store_notifications table is unavailable.
+  let mappedRelay: ReturnType<typeof mapCloudNotificationRow>[] = [];
+  if (!primarySucceeded) {
+    const relaySelect = await supabase
+      .from('subscription_packages')
+      .select('id,name,description,is_active,created_at')
+      .eq('is_active', true)
+      .in('name', [RELAY_BROADCAST_NAME, buildRelayPackageName('store', resolvedCloudStoreId)])
+      .order('created_at', { ascending: false })
+      .limit(10);
+    mappedRelay = (!relaySelect.error && Array.isArray(relaySelect.data) ? relaySelect.data : [])
+      .map((row, idx) =>
+        parseRelayNotificationPackage(
+          row as Record<string, unknown>,
+          resolvedCloudStoreId,
+          localStoreId,
+          950000 + idx,
+        ),
+      )
+      .filter((item): item is ReturnType<typeof mapCloudNotificationRow> => Boolean(item));
+  }
 
   const mappedPrimary = rows.map((row, idx) => mapCloudNotificationRow(row, localStoreId, 900000 + idx));
-  const mappedRelay = (!relaySelect.error && Array.isArray(relaySelect.data) ? relaySelect.data : [])
-    .map((row, idx) =>
-      parseRelayNotificationPackage(
-        row as Record<string, unknown>,
-        resolvedCloudStoreId,
-        localStoreId,
-        950000 + idx,
-      ),
-    )
-    .filter((item): item is ReturnType<typeof mapCloudNotificationRow> => Boolean(item));
 
   const combined = [...mappedPrimary, ...mappedRelay];
   if (!combined.length) {
@@ -943,31 +955,13 @@ export function subscribeToStoreNotifications(
     window.addEventListener('bagalati:notifications-changed', handleLocalEvent);
   }
 
-  let channel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
-  if (supabase && cloudStoreId) {
-    channel = supabase
-      .channel(`store-notifications-${cloudStoreId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'store_notifications',
-          filter: `store_id=eq.${cloudStoreId}`,
-        },
-        () => {
-          void syncCloudStoreNotifications(localStoreId, cloudStoreId, { force: true }).then(onNotificationsChanged).catch(() => undefined);
-        },
-      )
-      .subscribe();
-  }
+  // Free-Plan / 1,000-user scale design: avoid permanent Realtime WebSockets (200 concurrent limit).
+  // Push alerts arrive via Firebase FCM and trigger delta fetches + local 'bagalati:notifications-changed'.
+  void cloudStoreId;
 
   return () => {
     if (typeof window !== 'undefined') {
       window.removeEventListener('bagalati:notifications-changed', handleLocalEvent);
-    }
-    if (channel && supabase) {
-      void supabase.removeChannel(channel);
     }
   };
 }
