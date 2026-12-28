@@ -2027,7 +2027,7 @@ export class SQLiteDatabaseHelper {
     const lineGross = soldItems.reduce((sum, item) => sum + item.qty * item.price, 0);
     const invoiceGross = this.state.sale_items.filter((item) => item.sale_id === params.sale_id).reduce((sum, item) => sum + item.qty * item.price, 0);
     if (!(invoiceGross > 0) || !Number.isFinite(sale.total_amount) || sale.total_amount < 0) throw new Error('تعذر حساب قيمة المرتجع من بيانات الفاتورة');
-    const priorReturns = this.state.returns.filter(r => r.type === 'invoice' && r.sale_id === params.sale_id && r.product_id === params.product_id);
+    const priorReturns = this.state.returns.filter(r => r.store_id === params.store_id && r.type === 'invoice' && r.sale_id === params.sale_id && r.product_id === params.product_id);
     const alreadyReturned = priorReturns.reduce((sum, item) => sum + item.qty, 0);
     if (params.qty > soldQty - alreadyReturned + 1e-9) throw new Error(`الكمية المتاحة للإرجاع هي ${Math.max(0, soldQty - alreadyReturned)}`);
     const lineNet = lineGross * (sale.total_amount / invoiceGross);
@@ -2132,7 +2132,7 @@ export class SQLiteDatabaseHelper {
     if (params.customer_id && creditRestoredAmount > 0) ledger.unshift({ id: nextLedgerId(),
       store_id: params.store_id, customer_id: params.customer_id, date: dateStr, reference: `RET-${returnRecord.id}`,
       description: 'إعادة رصيد دائن من مرتجع فاتورة', debit: 0, credit: creditRestoredAmount, kind: 'credit_restored', source_id: returnRecord.id });
-    const updatedSales = this.state.sales.map((item) => item.id === sale.id && item.store_id === params.store_id
+    const updatedSales = this.state.sales.map((item) => item.id === sale.id
       ? { ...item, remaining_amount: roundMoney(Math.max(0, item.remaining_amount - debtCreditAmount)) }
       : item);
     this.persist({
@@ -2166,6 +2166,7 @@ export class SQLiteDatabaseHelper {
     const now = new Date();
     const dateStr = `${now.toISOString().split('T')[0]} ${now.toTimeString().split(' ')[0]}`;
 
+    const cleanAmount = roundMoney(params.amount);
     const returnRecord: ReturnItem = {
       id: newId,
       store_id: params.store_id,
@@ -2173,9 +2174,9 @@ export class SQLiteDatabaseHelper {
       customer_id: params.customer_id,
       product_id: params.product_id,
       qty: params.qty || 1,
-      amount: params.amount,
+      amount: cleanAmount,
       cash_refund_amount: 0,
-      debt_credit_amount: params.amount,
+      debt_credit_amount: cleanAmount,
       type: 'credit',
       created_at: dateStr,
       operator_name: activeShift?.operator_name,
@@ -2185,7 +2186,7 @@ export class SQLiteDatabaseHelper {
     // Deduct from customer's debt
     const updatedCustomers = this.state.customers.map((c) => {
       if (c.id === params.customer_id && c.store_id === params.store_id) {
-        return { ...c, total_debt: Math.max(0, c.total_debt - params.amount) };
+        return { ...c, total_debt: roundMoney(Math.max(0, c.total_debt - cleanAmount)) };
       }
       return c;
     });
@@ -2193,7 +2194,7 @@ export class SQLiteDatabaseHelper {
     const ledger = [...(this.state.customer_ledger || [])];
     ledger.unshift({ id: ledger.length ? Math.max(...ledger.map((e) => e.id)) + 1 : 1,
       store_id: params.store_id, customer_id: params.customer_id, date: dateStr, reference: `RET-${returnRecord.id}`,
-      description: 'مرتجع معتمد', debit: 0, credit: params.amount, kind: 'return', source_id: returnRecord.id });
+      description: 'مرتجع معتمد', debit: 0, credit: cleanAmount, kind: 'return', source_id: returnRecord.id });
     this.persist({
       ...this.state,
       returns: [returnRecord, ...this.state.returns],
