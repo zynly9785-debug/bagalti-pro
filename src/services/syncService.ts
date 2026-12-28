@@ -762,9 +762,11 @@ export async function synchronizeStore(options?: { forceFullSync?: boolean }): P
           .select('store_id,entity,record_id,record_data,device_id,updated_at,deleted_at')
           .eq('store_id', cloudStoreId)
           .order('updated_at', { ascending: true })
+          .order('record_id', { ascending: true })
           .range(offset, offset + pageSize - 1);
         if (lastCursor) {
-          query = query.gte('updated_at', lastCursor);
+          // Strict greater-than cursor avoids re-downloading the boundary row every 60s.
+          query = query.gt('updated_at', lastCursor);
         }
         const { data, error } = await query;
         if (error) throw error;
@@ -806,9 +808,10 @@ export async function synchronizeStore(options?: { forceFullSync?: boolean }): P
         if (remote) {
           return localTs > syncTime(remote.record_data, remote.updated_at);
         }
-        // On incremental sync, upload rows modified since cursor (or never synced before).
+        // On incremental sync, only upload rows strictly newer than lastCursor
+        // (avoids re-upserting boundary rows every 60s and eliminates wasted UPDATE churn).
         if (isIncremental && lastCursor) {
-          return localTs >= lastCursor;
+          return localTs > lastCursor;
         }
         return true;
       });
@@ -844,6 +847,7 @@ export async function synchronizeStore(options?: { forceFullSync?: boolean }): P
         sync_next_retry_at: 0,
       });
 
+      await syncCloudStoreNotifications(localStoreId, cloudStoreId).catch(() => undefined);
       return {
         uploaded,
         downloaded: downloadedRows.length,
@@ -859,8 +863,6 @@ export async function synchronizeStore(options?: { forceFullSync?: boolean }): P
         sync_next_retry_at: Date.now() + computeSyncBackoffMs(nextRetries),
       });
       throw err;
-    } finally {
-      await syncCloudStoreNotifications(localStoreId, cloudStoreId).catch(() => undefined);
     }
   })();
   try {

@@ -127,8 +127,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       const prefs = db.getSharedPreferences();
       if (prefs.cloud_store_id) {
         await synchronizeStore().catch(() => undefined);
+      } else {
+        await syncCloudStoreNotifications(storeId, prefs.cloud_store_id, { force: true }).catch(() => undefined);
       }
-      await syncCloudStoreNotifications(storeId, prefs.cloud_store_id).catch(() => undefined);
       loadData();
       setBackupNotice('تم تحديث بيانات المتجر بنجاح');
       window.setTimeout(() => setBackupNotice(null), 3000);

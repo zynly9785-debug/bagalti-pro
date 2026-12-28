@@ -780,10 +780,13 @@ export async function resolveCloudStoreId(localStoreId?: number): Promise<string
   return null;
 }
 
+const NOTIFICATIONS_MIN_INTERVAL_MS = 30_000;
+const lastNotificationsSyncAt = new Map<string, number>();
+
 export async function syncCloudStoreNotifications(
   localStoreId: number,
   cloudStoreId?: string | null,
-  options?: { throwOnError?: boolean },
+  options?: { throwOnError?: boolean; force?: boolean },
 ): Promise<StoreNotification[]> {
   if (!supabase || (typeof navigator !== 'undefined' && !navigator.onLine)) {
     if (options?.throwOnError && supabase && typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -797,17 +800,24 @@ export async function syncCloudStoreNotifications(
     return db.getStoreNotifications(localStoreId);
   }
 
+  const syncKey = `${localStoreId}:${resolvedCloudStoreId}`;
+  const lastSyncMs = lastNotificationsSyncAt.get(syncKey) || 0;
+  if (!options?.throwOnError && !options?.force && Date.now() - lastSyncMs < NOTIFICATIONS_MIN_INTERVAL_MS) {
+    return db.getStoreNotifications(localStoreId);
+  }
   const { data: sessionData } = await supabase.auth.getSession();
   if (!sessionData.session) {
     return db.getStoreNotifications(localStoreId);
   }
+  lastNotificationsSyncAt.set(syncKey, Date.now());
 
   let rows: Record<string, unknown>[] = [];
   const canonicalSelect = await supabase
     .from('store_notifications')
     .select('id,store_id,title,message,kind,sender,read_at,created_at')
     .eq('store_id', resolvedCloudStoreId)
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false })
+    .limit(50);
 
   if (canonicalSelect.error) {
     const info = extractCloudErrorInfo(canonicalSelect.error);
@@ -818,7 +828,8 @@ export async function syncCloudStoreNotifications(
         .from('store_notifications')
         .select('id,store_id,title,message,sender_role,is_read,created_at')
         .eq('store_id', resolvedCloudStoreId)
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false })
+        .limit(50);
       if (legacySelect.error) {
         const legacyInfo = extractCloudErrorInfo(legacySelect.error);
         if (!isMissingTableError(legacyInfo) && options?.throwOnError) {
@@ -839,7 +850,8 @@ export async function syncCloudStoreNotifications(
     .select('id,name,description,is_active,created_at')
     .eq('is_active', true)
     .in('name', [RELAY_BROADCAST_NAME, buildRelayPackageName('store', resolvedCloudStoreId)])
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false })
+    .limit(30);
 
   const mappedPrimary = rows.map((row, idx) => mapCloudNotificationRow(row, localStoreId, 900000 + idx));
   const mappedRelay = (!relaySelect.error && Array.isArray(relaySelect.data) ? relaySelect.data : [])
@@ -944,18 +956,7 @@ export function subscribeToStoreNotifications(
           filter: `store_id=eq.${cloudStoreId}`,
         },
         () => {
-          void syncCloudStoreNotifications(localStoreId, cloudStoreId).then(onNotificationsChanged).catch(() => undefined);
-        },
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'subscription_packages',
-        },
-        () => {
-          void syncCloudStoreNotifications(localStoreId, cloudStoreId).then(onNotificationsChanged).catch(() => undefined);
+          void syncCloudStoreNotifications(localStoreId, cloudStoreId, { force: true }).then(onNotificationsChanged).catch(() => undefined);
         },
       )
       .subscribe();
