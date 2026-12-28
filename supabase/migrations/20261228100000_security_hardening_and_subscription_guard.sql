@@ -5,7 +5,10 @@
 -- ============================================================================
 -- 1. P0: Prevent authenticated users from escalating profiles.platform_role
 -- ============================================================================
+revoke update on public.profiles from authenticated, anon;
 revoke update (platform_role) on public.profiles from authenticated;
+grant update (phone, display_name, updated_at) on public.profiles to authenticated;
+revoke insert on public.profiles from authenticated, anon;
 revoke truncate, references, trigger on table public.profiles from authenticated, anon;
 revoke delete on public.profiles from authenticated;
 
@@ -64,7 +67,10 @@ revoke update (
 ) on public.stores from authenticated;
 
 revoke insert, update, delete on public.subscription_events from authenticated;
-revoke delete on public.stores from authenticated;
+revoke update on public.stores from authenticated, anon;
+grant update (store_name, owner_name, phone, governorate, district, neighborhood, updated_at) on public.stores to authenticated;
+revoke delete on public.stores from authenticated, anon;
+revoke insert on public.stores from anon;
 
 create or replace function public.set_default_store_subscription_start()
 returns trigger
@@ -183,6 +189,7 @@ begin
     raise exception 'Authentication required';
   end if;
   if not (select private.is_store_member(p_store_id))
+     and not exists (select 1 from public.stores s where s.id = p_store_id and s.owner_user_id = (select auth.uid()))
      and not (select private.is_platform_owner()) then
     raise exception 'Store access denied';
   end if;
@@ -311,6 +318,18 @@ begin
   end if;
 end $$;
 
+-- Tighten store_notifications UPDATE privilege to read_at column only if table exists
+do $$
+begin
+  if exists (
+    select 1 from information_schema.tables
+    where table_schema = 'public' and table_name = 'store_notifications'
+  ) then
+    revoke update on public.store_notifications from authenticated, anon;
+    grant update (read_at) on public.store_notifications to authenticated;
+  end if;
+end $$;
+
 -- Add idempotency key to notification_delivery_logs if present
 do $$
 begin
@@ -325,3 +344,5 @@ begin
       where idempotency_key is not null;
   end if;
 end $$;
+
+notify pgrst, 'reload schema';
