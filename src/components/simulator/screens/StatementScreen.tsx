@@ -256,7 +256,7 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
                   ? 'bg-[#0B3D2E] text-white border-[#C9A961]'
                   : isDarkMode
                     ? 'bg-[#121B17] text-gray-200 border-emerald-900'
-                    : 'bg-white text-gray-800 border-gray-300'
+                    : 'bg-white dark:bg-[#121D19] text-gray-800 dark:text-gray-100 border-gray-300 dark:border-emerald-800/70'
               }`}
             >
               {label}

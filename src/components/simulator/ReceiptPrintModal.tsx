@@ -11,6 +11,7 @@ import { SaleItem } from '../../types/index.ts';
 import { db } from '../../db/sqlite-simulation.ts';
 import { printReceiptOverBluetooth } from '../../services/bluetoothPrinter.ts';
 import { formatShareOutcomeToast, shareTextEverywhere } from '../../utils/nativeServices.ts';
+import { useTheme } from '../../context/ThemeContext.tsx';
 
 interface ReceiptPrintModalProps {
   isOpen: boolean;
@@ -39,6 +40,7 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
   customerName,
   dateStr,
 }) => {
+  const { theme, isDarkMode } = useTheme();
   const [printing, setPrinting] = useState(false);
   const [printError, setPrintError] = useState('');
   const [shareNotice, setShareNotice] = useState('');
@@ -115,7 +117,7 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
 
   return (
     <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-xs overflow-y-auto overscroll-contain">
-      <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl border border-gray-300 flex flex-col max-h-[92dvh] pb-[env(safe-area-inset-bottom)]">
+      <div className={`${theme.cardBg} rounded-t-3xl sm:rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl border flex flex-col max-h-[92dvh] pb-[env(safe-area-inset-bottom)]`}>
         {/* Modal Top Bar */}
         <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -128,7 +130,7 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
         </div>
 
         {/* Thermal Receipt Paper representation */}
-        <div className="p-4 overflow-y-auto flex-1 bg-gray-100 flex justify-center">
+        <div className={`p-4 overflow-y-auto flex-1 flex justify-center ${isDarkMode ? 'bg-[#0A110F]' : 'bg-gray-100'}`}>
           <div
             id="thermal-receipt"
             className="w-full bg-white p-4 shadow-md border-t-4 border-[#0B3D2E] text-gray-800 text-xs font-mono select-text"
@@ -205,7 +207,7 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
         {/* Footer Actions */}
         {printError && <p role="alert" className="px-3 py-2 text-xs text-red-700">{printError}</p>}
         {shareNotice && <p role="status" className="px-3 py-2 text-xs font-bold text-emerald-700 bg-emerald-50">{shareNotice}</p>}
-        <div className="p-3 bg-white border-t border-gray-200 flex gap-2">
+        <div className={`p-3 border-t flex gap-2 ${theme.cardBg} ${theme.borderColor}`}>
           <button
             type="button"
             onClick={() => void handleShareOffline()}
@@ -224,7 +226,7 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
           </button>
           <button
             onClick={onClose}
-            className="px-3 py-2.5 rounded-xl border border-gray-300 text-xs font-bold text-gray-700 hover:bg-gray-100"
+            className={`px-3 py-2.5 rounded-xl border text-xs font-bold ${theme.borderColor} ${theme.textPrimary} ${isDarkMode ? 'hover:bg-white/10' : 'hover:bg-gray-100'}`}
           >
             إغلاق
           </button>

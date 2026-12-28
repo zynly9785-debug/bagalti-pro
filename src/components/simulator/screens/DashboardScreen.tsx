@@ -604,21 +604,21 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
       {isOpenShiftModal && (
         <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 overflow-y-auto overscroll-contain">
-          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-sm p-5 border-2 border-[#C9A961] space-y-3 text-gray-900">
-            <h3 className="font-bold text-sm text-[#0B3D2E]">فتح الدرج وبدء وردية عمل</h3>
+          <div className={`${theme.cardBg} rounded-3xl w-full max-w-sm p-5 border-2 border-[#C9A961] space-y-3`}>
+            <h3 className={`font-bold text-sm ${isDarkMode ? 'text-[#E5C878]' : 'text-[#0B3D2E]'}`}>فتح الدرج وبدء وردية عمل</h3>
             <div>
-              <label className="block text-xs font-bold mb-1 text-gray-700">اسم المستخدم / الكاشير:</label>
-              <input value={shiftUserName} onChange={(e) => setShiftUserName(e.target.value)} placeholder="اكتب اسم الموظف" className="w-full rounded-xl border border-gray-300 p-2.5 text-sm" required />
+              <label className={`block text-xs font-bold mb-1 ${theme.textSecondary}`}>اسم المستخدم / الكاشير:</label>
+              <input value={shiftUserName} onChange={(e) => setShiftUserName(e.target.value)} placeholder="اكتب اسم الموظف" className={`w-full rounded-xl border p-2.5 text-sm ${theme.inputBg}`} required />
             </div>
             <div>
-              <label className="block text-xs font-bold mb-1 text-gray-700">قيمة النقد عند فتح الوردية:</label>
-              <input type="number" min="0" value={openingCash} onChange={(e) => setOpeningCash(e.target.value)} placeholder="مثال: 5000" className="w-full rounded-xl border border-gray-300 p-2.5 text-sm font-mono" required />
+              <label className={`block text-xs font-bold mb-1 ${theme.textSecondary}`}>قيمة النقد عند فتح الوردية:</label>
+              <input type="number" min="0" value={openingCash} onChange={(e) => setOpeningCash(e.target.value)} placeholder="مثال: 5000" className={`w-full rounded-xl border p-2.5 text-sm font-mono font-bold ${theme.inputBg}`} required />
             </div>
             <div className="flex gap-2">
               <button onClick={confirmOpenDrawer} disabled={isRestricted} className="flex-1 bg-[#0B3D2E] text-white py-2.5 rounded-xl text-xs font-bold">
                 فتح الدرج وبدء الوردية
               </button>
-              <button onClick={() => setIsOpenShiftModal(false)} className="px-4 border border-gray-300 rounded-xl text-xs">
+              <button onClick={() => setIsOpenShiftModal(false)} className={`px-4 border rounded-xl text-xs font-bold ${theme.borderColor} ${theme.textPrimary}`}>
                 إلغاء
               </button>
             </div>
@@ -629,52 +629,52 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       {/* Daily Shift Closing / Z-Report Modal */}
       {isZReportOpen && zReportData && (
         <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-xs overflow-y-auto overscroll-contain">
-          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-sm p-5 shadow-2xl border-2 border-[#C9A961] space-y-3 text-gray-900">
-            <div className="flex items-center justify-between border-b border-gray-200 pb-2">
+          <div className={`${theme.cardBg} rounded-3xl w-full max-w-sm p-5 shadow-2xl border-2 border-[#C9A961] space-y-3`}>
+            <div className={`flex items-center justify-between border-b pb-2 ${theme.borderColor}`}>
               <div className="flex items-center gap-2">
-                <FileSpreadsheet className="w-5 h-5 text-[#0B3D2E]" />
-                <h3 className="font-bold text-sm text-[#0B3D2E]">تقرير إغلاق الوردية والدرج (Z-Report)</h3>
+                <FileSpreadsheet className={`w-5 h-5 ${isDarkMode ? 'text-[#E5C878]' : 'text-[#0B3D2E]'}`} />
+                <h3 className={`font-bold text-sm ${isDarkMode ? 'text-[#E5C878]' : 'text-[#0B3D2E]'}`}>تقرير إغلاق الوردية والدرج (Z-Report)</h3>
               </div>
-              <button onClick={() => setIsZReportOpen(false)} className="text-xs font-bold text-gray-500 hover:text-gray-800">
+              <button onClick={() => setIsZReportOpen(false)} className={`text-xs font-bold ${theme.textSecondary}`}>
                 ✕
               </button>
             </div>
 
-            <p className="text-[11px] text-gray-500 font-mono">
+            <p className={`text-[11px] font-mono ${theme.textSecondary}`}>
               المتجر: {storeName} | المستخدم: {zReportData.shift?.operator_name || '-'}
               <br />
               فتح الوردية: {zReportData.shift?.opening_at?.replace('T', ' ').slice(0, 19) || '-'} | قيمة البداية: {formatCurrency(zReportData.openingAmount)}
             </p>
 
-            <div className="bg-white rounded-2xl p-3 border border-gray-200 space-y-2 text-xs font-mono">
-              <div className="flex justify-between items-center text-emerald-800">
+            <div className={`rounded-2xl p-3 border space-y-2 text-xs font-mono ${theme.secondaryBox} ${theme.borderColor}`}>
+              <div className={`flex justify-between items-center ${isDarkMode ? 'text-emerald-300' : 'text-emerald-800'}`}>
                 <span className="font-bold">المقبوض نقداً (كاش الدرج):</span>
                 <span className="font-bold">{formatCurrency(zReportData.totalCashSales)}</span>
               </div>
-              <div className="flex justify-between items-center text-[#8B2E2E]">
+              <div className={`flex justify-between items-center ${isDarkMode ? 'text-red-300' : 'text-[#8B2E2E]'}`}>
                 <span>المبيعات الآجلة (المتبقي ديون):</span>
                 <span>{formatCurrency(zReportData.totalCreditSales)}</span>
               </div>
-              <div className="flex justify-between items-center text-amber-800">
+              <div className={`flex justify-between items-center ${isDarkMode ? 'text-amber-300' : 'text-amber-800'}`}>
                 <span>مرتجعات نقدية مخصومة:</span>
                 <span>{formatCurrency(zReportData.totalReturnsAmount)}</span>
               </div>
-              <div className="flex justify-between items-center text-gray-700 pt-1 border-t border-gray-100 font-bold">
+              <div className={`flex justify-between items-center pt-1 border-t font-bold ${theme.textPrimary} ${theme.borderColor}`}>
                 <span>إجمالي حجم المبيعات الكامل:</span>
                 <span>{formatCurrency(zReportData.totalSalesVolume)}</span>
               </div>
-              <div className="flex justify-between items-center text-gray-500">
+              <div className={`flex justify-between items-center ${theme.textSecondary}`}>
                 <span>عدد العمليات المنفذة:</span>
                 <span>{zReportData.totalSalesCount} فاتورة</span>
               </div>
-              <div className="pt-2 border-t-2 border-[#0B3D2E] flex justify-between items-center text-[#0B3D2E] text-sm font-bold">
+              <div className={`pt-2 border-t-2 flex justify-between items-center text-sm font-bold ${isDarkMode ? 'border-[#C9A961] text-[#F3F4F6]' : 'border-[#0B3D2E] text-[#0B3D2E]'}`}>
                 <span>النقدية الفعلية الواجب توفرها بالدرج:</span>
-                <span className="text-base text-emerald-700">{formatCurrency(zReportData.netCashInDrawer)}</span>
+                <span className={`text-base ${isDarkMode ? 'text-emerald-300' : 'text-emerald-700'}`}>{formatCurrency(zReportData.netCashInDrawer)}</span>
               </div>
             </div>
 
-            <div className="max-h-32 overflow-y-auto rounded-xl border border-gray-200 bg-white p-2 text-[10px] space-y-1">
-              <p className="font-bold text-[#0B3D2E]">عمليات الوردية</p>
+            <div className={`max-h-32 overflow-y-auto rounded-xl border p-2 text-[10px] space-y-1 ${theme.secondaryBox} ${theme.borderColor}`}>
+              <p className={`font-bold ${isDarkMode ? 'text-[#E5C878]' : 'text-[#0B3D2E]'}`}>عمليات الوردية</p>
               {zReportData.sales?.length ? (
                 zReportData.sales.map((sale: any) => (
                   <div key={`sale-${sale.id}`} className="flex justify-between">
@@ -702,14 +702,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-bold mb-1 text-gray-700">النقدية الفعلية عند الإغلاق:</label>
+              <label className={`block text-xs font-bold mb-1 ${theme.textSecondary}`}>النقدية الفعلية عند الإغلاق:</label>
               <input
                 type="number"
                 min="0"
                 value={closingCash}
                 onChange={(e) => setClosingCash(e.target.value)}
                 placeholder={`المتوقع: ${zReportData.expectedCash || 0}`}
-                className="w-full rounded-xl border border-gray-300 p-2.5 text-sm font-mono"
+                className={`w-full rounded-xl border p-2.5 text-sm font-mono font-bold ${theme.inputBg}`}
               />
             </div>
 
@@ -762,10 +762,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
       {isArchiveOpen && (
         <div data-modal-overlay="true" className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 overflow-y-auto overscroll-contain">
-          <div className="w-full max-w-md max-h-[92dvh] overflow-hidden rounded-t-3xl sm:rounded-3xl border border-[#C9A961] bg-[#FAF8F3] shadow-2xl flex flex-col pb-[env(safe-area-inset-bottom)] text-gray-900">
+          <div className={`w-full max-w-md max-h-[92dvh] overflow-hidden rounded-t-3xl sm:rounded-3xl border border-[#C9A961] shadow-2xl flex flex-col pb-[env(safe-area-inset-bottom)] ${theme.cardBg}`}>
             <div className="flex items-center justify-between border-b p-4">
               <div>
-                <h3 className="font-bold text-sm text-[#0B3D2E]">الأرشيف والبيانات المخفية</h3>
+                <h3 className={`font-bold text-sm ${isDarkMode ? 'text-[#E5C878]' : 'text-[#0B3D2E]'}`}>الأرشيف والبيانات المخفية</h3>
                 <p className="text-[10px] text-gray-500">الفواتير والعملاء والأصناف المؤرشفة</p>
               </div>
               <button onClick={() => setIsArchiveOpen(false)} className="rounded-full px-2 py-1 text-lg text-gray-500">
@@ -792,7 +792,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <div className="flex-1 overflow-y-auto space-y-2 p-3">
               {archiveTab === 'sales' &&
                 db.getArchivedSales(storeId).map((sale) => (
-                  <div key={sale.id} className="rounded-xl border bg-white p-3 flex items-center justify-between">
+                  <div key={sale.id} className={`rounded-xl border p-3 flex items-center justify-between ${theme.secondaryBox} ${theme.borderColor}`}>
                     <div>
                       <b className="text-xs">فاتورة #{sale.id}</b>
                       <p className="text-[10px] text-gray-500">
@@ -806,7 +806,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                         setIsArchiveOpen(false);
                         loadData();
                       }}
-                      className="rounded-lg border border-emerald-300 px-3 py-1.5 text-[10px] font-bold text-emerald-700"
+                      className={`rounded-lg border px-3 py-1.5 text-[10px] font-bold ${isDarkMode ? "border-emerald-500/60 text-emerald-300" : "border-emerald-300 text-emerald-700"}`}
                     >
                       استعادة
                     </button>
@@ -817,7 +817,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               )}
               {archiveTab === 'customers' &&
                 db.getArchivedCustomers(storeId).map((customer) => (
-                  <div key={customer.id} className="rounded-xl border bg-white p-3 flex items-center justify-between">
+                  <div key={customer.id} className={`rounded-xl border p-3 flex items-center justify-between ${theme.secondaryBox} ${theme.borderColor}`}>
                     <div>
                       <b className="text-xs">{customer.name}</b>
                       <p className="text-[10px] text-gray-500">
@@ -830,7 +830,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                         db.restoreCustomer(storeId, customer.id);
                         loadData();
                       }}
-                      className="rounded-lg border border-emerald-300 px-3 py-1.5 text-[10px] font-bold text-emerald-700"
+                      className={`rounded-lg border px-3 py-1.5 text-[10px] font-bold ${isDarkMode ? "border-emerald-500/60 text-emerald-300" : "border-emerald-300 text-emerald-700"}`}
                     >
                       استعادة
                     </button>
@@ -841,7 +841,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               )}
               {archiveTab === 'products' &&
                 db.getArchivedProducts(storeId).map((product) => (
-                  <div key={product.id} className="rounded-xl border bg-white p-3 flex items-center justify-between">
+                  <div key={product.id} className={`rounded-xl border p-3 flex items-center justify-between ${theme.secondaryBox} ${theme.borderColor}`}>
                     <div>
                       <b className="text-xs">{product.name}</b>
                       <p className="text-[10px] text-gray-500">باركود {product.barcode}</p>
@@ -852,7 +852,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                         db.restoreProduct(storeId, product.id);
                         loadData();
                       }}
-                      className="rounded-lg border border-emerald-300 px-3 py-1.5 text-[10px] font-bold text-emerald-700"
+                      className={`rounded-lg border px-3 py-1.5 text-[10px] font-bold ${isDarkMode ? "border-emerald-500/60 text-emerald-300" : "border-emerald-300 text-emerald-700"}`}
                     >
                       استعادة
                     </button>
@@ -867,7 +867,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       )}
 
       {showBottomNavigation && (
-      <div className="bg-white border-t border-gray-200 px-2 py-1.5 flex items-center justify-around shadow-lg">
+      <div className={`border-t px-2 py-1.5 flex items-center justify-around shadow-lg ${theme.cardBg} ${theme.borderColor}`}>
         <button onClick={() => onNavigate('dashboard')} className="flex flex-col items-center p-1 text-[#0B3D2E]">
           <div className="w-5 h-5 flex items-center justify-center">
             <TrendingUp className="w-4 h-4" />

@@ -761,7 +761,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
               addProductDirectly(p, 1);
               setKeypadProduct(p);
             }}
-            className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-bold border bg-white border-emerald-200 text-[#0B3D2E]"
+            className={`shrink-0 rounded-lg px-2 py-1 text-[11px] font-bold border ${isDarkMode ? "bg-[#121D19] border-emerald-600/60 text-emerald-200" : "bg-white border-emerald-200 text-[#0B3D2E]"}`}
           >
             {p.name}
           </button>
@@ -1100,8 +1100,8 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
 
       {showQuickManager && (
         <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 overflow-y-auto overscroll-contain">
-          <div className="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-sm p-4 space-y-3 text-gray-900 max-h-[90dvh] overflow-y-auto pb-[max(1rem,env(safe-area-inset-bottom))]">
-            <h3 className="font-bold text-[#0B3D2E]">حدد أصنافك السريعة</h3>
+          <div className={`${theme.cardBg} rounded-t-2xl sm:rounded-2xl w-full max-w-sm p-4 space-y-3 max-h-[90dvh] overflow-y-auto pb-[max(1rem,env(safe-area-inset-bottom))]`}>
+            <h3 className={`font-bold ${isDarkMode ? 'text-[#E5C878]' : 'text-[#0B3D2E]'}`}>حدد أصنافك السريعة</h3>
             <p className="text-xs text-gray-500">اضغط الصنف لإضافته أو إزالته من شريط البيع.</p>
             <div className="max-h-72 overflow-auto space-y-1">
               {db.getProducts(storeId).map((p) => (
@@ -1109,7 +1109,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
                   key={p.id}
                   onClick={() => setQuickProducts(db.toggleQuickProduct(storeId, p.id))}
                   className={`w-full text-right p-2 rounded-lg border ${
-                    quickProducts.some((q) => q.id === p.id) ? 'bg-emerald-50 border-emerald-500' : 'border-gray-200'
+                    quickProducts.some((q) => q.id === p.id) ? (isDarkMode ? 'bg-emerald-950/60 border-emerald-400 text-emerald-100' : 'bg-emerald-50 border-emerald-500 text-gray-900') : `${theme.secondaryBox} ${theme.borderColor}`
                   }`}
                 >
                   {quickProducts.some((q) => q.id === p.id) ? '✓ ' : '+ '}
@@ -1127,13 +1127,13 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
       {/* Parked Sales Modal */}
       {isParkedModalOpen && (
         <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-xs overflow-y-auto overscroll-contain">
-          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-sm p-5 shadow-2xl border border-[#C9A961] space-y-3">
+          <div className={`${theme.cardBg} rounded-3xl w-full max-w-sm p-5 shadow-2xl border border-[#C9A961] space-y-3`}>
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-sm text-[#0B3D2E] flex items-center gap-1.5">
+              <h3 className={`font-bold text-sm flex items-center gap-1.5 ${isDarkMode ? 'text-[#E5C878]' : 'text-[#0B3D2E]'}`}>
                 <PauseCircle className="w-4 h-4 text-amber-600" />
                 <span>الفواتير المعلقة ({parkedSales.length})</span>
               </h3>
-              <button onClick={() => setIsParkedModalOpen(false)} className="text-xs text-gray-500 hover:text-gray-800 font-bold">
+              <button onClick={() => setIsParkedModalOpen(false)} className={`text-xs font-bold ${theme.textSecondary}`}>
                 إغلاق
               </button>
             </div>
@@ -1146,9 +1146,9 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
                   const itemsCount = ps.cart.reduce((a, b) => a + b.qty, 0);
                   const total = ps.cart.reduce((a, b) => a + b.subtotal, 0) - (ps.discount || 0);
                   return (
-                    <div key={ps.id} className="p-3 bg-white rounded-xl border border-gray-200 flex items-center justify-between text-xs">
+                    <div key={ps.id} className={`p-3 rounded-xl border flex items-center justify-between text-xs ${theme.secondaryBox} ${theme.borderColor}`}>
                       <div>
-                        <p className="font-bold text-gray-800">{ps.customer_name || 'زبون عام (بدون اسم)'}</p>
+                        <p className={`font-bold ${theme.textPrimary}`}>{ps.customer_name || 'زبون عام (بدون اسم)'}</p>
                         <p className="text-[10px] text-gray-400 font-mono">
                           {Number.isFinite(Date.parse(ps.created_at)) ? new Date(ps.created_at).toLocaleTimeString('ar-YE', { hour: '2-digit', minute: '2-digit' }) : ps.created_at} | {itemsCount} قطع | {formatCurrency(total)}
                         </p>
@@ -1177,16 +1177,16 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
       {/* Post-Sale Completion Modal */}
       {completedSaleData && (
         <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-xs overflow-y-auto overscroll-contain">
-          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-xs p-5 shadow-2xl border-2 border-emerald-700 text-center space-y-3">
-            <div className="w-12 h-12 rounded-full bg-emerald-100 text-[#0B3D2E] flex items-center justify-center mx-auto">
+          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border-2 border-emerald-600 text-center space-y-3`}>
+            <div className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto ${isDarkMode ? 'bg-emerald-950/70 text-emerald-300' : 'bg-emerald-100 text-[#0B3D2E]'}`}>
               <CheckCircle2 className="w-7 h-7 text-[#0B3D2E]" />
             </div>
-            <h3 className="font-bold text-base text-[#0B3D2E]">تم حفظ الفاتورة بنجاح!</h3>
+            <h3 className={`font-bold text-base ${isDarkMode ? 'text-emerald-300' : 'text-[#0B3D2E]'}`}>تم حفظ الفاتورة بنجاح!</h3>
             <p className="text-xs text-gray-600 font-mono">رقم الفاتورة: #{completedSaleData.saleId}</p>
             {completedSaleData.customerName && (
               <p className="text-xs font-bold text-emerald-800 bg-emerald-50 py-1 rounded-lg">العميل: {completedSaleData.customerName}</p>
             )}
-            <div className="p-3 bg-white rounded-xl border border-gray-200 text-xs space-y-1 font-mono">
+            <div className={`p-3 rounded-xl border text-xs space-y-1 font-mono ${theme.secondaryBox} ${theme.borderColor}`}>
               <div className="flex justify-between">
                 <span>الإجمالي:</span>
                 <span className="font-bold">{completedSaleData.total} ر.ي</span>
@@ -1196,7 +1196,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
                 <span>{completedSaleData.paid} ر.ي</span>
               </div>
               {completedSaleData.remaining > 0 && (
-                <div className="flex justify-between text-[#8B2E2E] font-bold">
+                <div className={`flex justify-between font-bold ${isDarkMode ? 'text-red-300' : 'text-[#8B2E2E]'}`}>
                   <span>المتبقي (دين مقيد):</span>
                   <span>{completedSaleData.remaining} ر.ي</span>
                 </div>
@@ -1218,7 +1218,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
                 <span>طباعة</span>
               </button>
             </div>
-            <button onClick={() => setCompletedSaleData(null)} className="w-full text-xs text-gray-500 hover:text-gray-800 font-bold py-1.5">
+            <button onClick={() => setCompletedSaleData(null)} className={`w-full text-xs font-bold py-1.5 ${theme.textSecondary}`}>
               بدء فاتورة جديدة
             </button>
           </div>

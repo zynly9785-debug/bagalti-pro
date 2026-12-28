@@ -680,7 +680,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
       {/* Modal: Send Reminder (in-app + WhatsApp link, no window.open) */}
       {remindTarget && (
         <div data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/70 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain">
-          <div className="w-full max-w-sm rounded-2xl bg-white p-4 space-y-3 text-gray-900">
+          <div className={`w-full max-w-sm rounded-2xl border p-4 space-y-3 ${theme.cardBg}`}>
             <div className="flex justify-between items-center">
               <b className="text-sm">تذكير متجر: {remindTarget.store_name}</b>
               <button type="button" onClick={() => setRemindTarget(null)} aria-label="إغلاق">
@@ -739,7 +739,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
       {/* Modal: Send Broadcast Message to All Users */}
       {broadcastOpen && (
         <div data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/70 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain">
-          <form onSubmit={handleSendBroadcast} className="w-full max-w-sm rounded-2xl bg-white p-4 space-y-3 text-gray-900">
+          <form onSubmit={handleSendBroadcast} className={`w-full max-w-sm rounded-2xl border p-4 space-y-3 ${theme.cardBg}`}>
             <div className="flex justify-between items-center">
               <b className="text-sm flex items-center gap-1.5 text-[#0B3D2E]">
                 <Megaphone className="w-4 h-4 text-[#C9A961]" />
@@ -770,7 +770,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
             <input
               value={broadcastTitle}
               onChange={(e) => setBroadcastTitle(e.target.value)}
-              className="w-full border rounded-lg p-2 text-xs"
+              className={`w-full border rounded-lg p-2 text-xs ${theme.inputBg}`}
               required
               placeholder="عنوان الرسالة الجماعية"
             />
@@ -778,7 +778,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
               rows={4}
               value={broadcastBody}
               onChange={(e) => setBroadcastBody(e.target.value)}
-              className="w-full border rounded-lg p-2 text-xs"
+              className={`w-full border rounded-lg p-2 text-xs ${theme.inputBg}`}
               required
               placeholder="اكتب نص الرسالة التي ستصل لجميع مستخدمي بقالتي برو..."
             />
@@ -790,7 +790,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
                 type="button"
                 disabled={busy}
                 onClick={() => setBroadcastOpen(false)}
-                className="px-4 border border-gray-300 rounded-xl py-2.5 text-xs font-bold text-gray-700"
+                className={`px-4 border rounded-xl py-2.5 text-xs font-bold ${theme.borderColor} ${theme.textPrimary}`}
               >
                 إلغاء
               </button>
@@ -817,7 +817,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
                 setMsgBody('');
               }
             }}
-            className="w-full max-w-sm rounded-2xl bg-white p-4 space-y-3 text-gray-900"
+            className={`w-full max-w-sm rounded-2xl border p-4 space-y-3 ${theme.cardBg}`}
           >
             <div className="flex justify-between items-center">
               <b className="text-sm">إرسال رسالة خاصة إلى {messageTarget.store_name}</b>
@@ -840,8 +840,8 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
                 )}
               </div>
             )}
-            <input value={msgTitle} onChange={(e) => setMsgTitle(e.target.value)} className="w-full border rounded-lg p-2 text-xs" required placeholder="العنوان" />
-            <textarea rows={3} value={msgBody} onChange={(e) => setMsgBody(e.target.value)} className="w-full border rounded-lg p-2 text-xs" required placeholder="نص الرسالة..." />
+            <input value={msgTitle} onChange={(e) => setMsgTitle(e.target.value)} className={`w-full border rounded-lg p-2 text-xs ${theme.inputBg}`} required placeholder="العنوان" />
+            <textarea rows={3} value={msgBody} onChange={(e) => setMsgBody(e.target.value)} className={`w-full border rounded-lg p-2 text-xs ${theme.inputBg}`} required placeholder="نص الرسالة..." />
             <div className="flex gap-2">
               <button disabled={busy} className="flex-1 bg-[#0B3D2E] text-white rounded-xl py-2.5 text-xs font-bold disabled:opacity-60">
                 {busy ? 'جارٍ الإرسال…' : 'إرسال للمستخدم فقط'}
@@ -850,7 +850,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
                 type="button"
                 disabled={busy}
                 onClick={() => setMessageTarget(null)}
-                className="px-4 border border-gray-300 rounded-xl py-2.5 text-xs font-bold text-gray-700"
+                className={`px-4 border rounded-xl py-2.5 text-xs font-bold ${theme.borderColor} ${theme.textPrimary}`}
               >
                 إلغاء
               </button>
@@ -861,7 +861,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
 
       {editing && (
         <div data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/70 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain">
-          <form onSubmit={save} className="w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-4 space-y-3 text-gray-900">
+          <form onSubmit={save} className={`w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl border p-4 space-y-3 ${theme.cardBg}`}>
             <div className="flex justify-between">
               <b className="text-sm">اشتراك {editing.store_name}</b>
               <button type="button" onClick={() => setEditing(null)}>
@@ -870,22 +870,22 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
             </div>
             <label className="block text-xs">
               الأيام
-              <input required type="number" min="1" max="36500" value={days} onChange={(e) => setDays(e.target.value)} className="mt-1 w-full border rounded-lg p-2" />
+              <input required type="number" min="1" max="36500" value={days} onChange={(e) => setDays(e.target.value)} className={`mt-1 w-full border rounded-lg p-2 font-semibold ${theme.inputBg}`} />
             </label>
             <label className="block text-xs">
               احتساب المدة
-              <select value={mode} onChange={(e) => setMode(e.target.value as 'reset' | 'append')} className="mt-1 w-full border rounded-lg p-2">
+              <select value={mode} onChange={(e) => setMode(e.target.value as 'reset' | 'append')} className={`mt-1 w-full border rounded-lg p-2 font-semibold ${theme.inputBg}`}>
                 <option value="reset">بدء المدة من اليوم</option>
                 <option value="append">إضافة فوق الرصيد الحالي</option>
               </select>
             </label>
             <label className="block text-xs">
               السعر
-              <input required type="number" min="0" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} className="mt-1 w-full border rounded-lg p-2" />
+              <input required type="number" min="0" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} className={`mt-1 w-full border rounded-lg p-2 font-semibold ${theme.inputBg}`} />
             </label>
             <label className="block text-xs">
               الحالة
-              <select value={status} onChange={(e) => setStatus(e.target.value as 'active' | 'suspended')} className="mt-1 w-full border rounded-lg p-2">
+              <select value={status} onChange={(e) => setStatus(e.target.value as 'active' | 'suspended')} className={`mt-1 w-full border rounded-lg p-2 font-semibold ${theme.inputBg}`}>
                 <option value="active">نشط</option>
                 <option value="suspended">موقوف</option>
               </select>
@@ -893,12 +893,12 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
             {status === 'suspended' && (
               <label className="block text-xs">
                 سبب الإيقاف
-                <input value={reason} onChange={(e) => setReason(e.target.value)} className="mt-1 w-full border rounded-lg p-2" />
+                <input value={reason} onChange={(e) => setReason(e.target.value)} className={`mt-1 w-full border rounded-lg p-2 font-semibold ${theme.inputBg}`} />
               </label>
             )}
             <label className="block text-xs">
               ملاحظة سجل الإدارة
-              <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} className="mt-1 w-full border rounded-lg p-2" />
+              <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} className={`mt-1 w-full border rounded-lg p-2 font-semibold ${theme.inputBg}`} />
             </label>
             {error && (
               <p role="alert" className="text-xs text-red-700">
@@ -914,7 +914,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
 
       {resetTarget && (
         <div data-modal-overlay="true" className="fixed inset-0 z-[80] bg-black/70 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain">
-          <form onSubmit={resetMerchantPassword} className="w-full max-w-sm rounded-2xl bg-white p-4 space-y-3 text-gray-900">
+          <form onSubmit={resetMerchantPassword} className={`w-full max-w-sm rounded-2xl border p-4 space-y-3 ${theme.cardBg}`}>
             <div className="flex justify-between items-center">
               <b className="text-sm">إعادة تعيين كلمة مرور {resetTarget.store_name}</b>
               <button
@@ -933,11 +933,11 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
             <p className="text-xs text-gray-600">ستتغير كلمة مرور حساب المتجر في Supabase. أبلغ صاحب المتجر بكلمة المرور عبر قناة خاصة وآمنة.</p>
             <label className="block text-xs">
               كلمة المرور الجديدة
-              <input required minLength={8} maxLength={72} type="password" autoComplete="new-password" value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} className="mt-1 w-full border rounded-lg p-2" />
+              <input required minLength={8} maxLength={72} type="password" autoComplete="new-password" value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} className={`mt-1 w-full border rounded-lg p-2 font-semibold ${theme.inputBg}`} />
             </label>
             <label className="block text-xs">
               تأكيد كلمة المرور
-              <input required minLength={8} maxLength={72} type="password" autoComplete="new-password" value={confirmResetPassword} onChange={(e) => setConfirmResetPassword(e.target.value)} className="mt-1 w-full border rounded-lg p-2" />
+              <input required minLength={8} maxLength={72} type="password" autoComplete="new-password" value={confirmResetPassword} onChange={(e) => setConfirmResetPassword(e.target.value)} className={`mt-1 w-full border rounded-lg p-2 font-semibold ${theme.inputBg}`} />
             </label>
             {error && (
               <p role="alert" className="text-xs text-red-700">
@@ -971,7 +971,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
           <form
             noValidate
             onSubmit={handleChangeOwnerPassword}
-            className="w-full max-w-sm max-h-[90vh] overflow-y-auto overflow-x-hidden rounded-2xl bg-[#FAF8F3] border-2 border-[#C9A961] shadow-2xl text-gray-900"
+            className={`w-full max-w-sm max-h-[90vh] overflow-y-auto overflow-x-hidden rounded-2xl border-2 border-[#C9A961] shadow-2xl ${theme.cardBg}`}
           >
             <div className="bg-[#0B3D2E] text-white px-4 py-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -994,7 +994,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
                 أدخل كلمة المرور الحالية ثم كلمة المرور الجديدة لتحديث بيانات الدخول إلى شاشة إدارة المنصة والاشتراكات.
               </p>
 
-              <label className="block text-xs font-bold text-gray-700">
+              <label className={`block text-xs font-bold ${theme.textSecondary}`}>
                 كلمة المرور الحالية
                 <input
                   required
@@ -1006,11 +1006,11 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
                     setOwnerPasswordError('');
                   }}
                   placeholder="أدخل كلمة المرور الحالية"
-                  className="mt-1 w-full border border-gray-300 rounded-xl p-2.5 text-xs bg-white focus:outline-none focus:border-[#0B3D2E]"
+                  className={`mt-1 w-full border rounded-xl p-2.5 text-xs font-semibold ${theme.inputBg}`}
                 />
               </label>
 
-              <label className="block text-xs font-bold text-gray-700">
+              <label className={`block text-xs font-bold ${theme.textSecondary}`}>
                 كلمة المرور الجديدة
                 <input
                   required
@@ -1024,11 +1024,11 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
                     setOwnerPasswordError('');
                   }}
                   placeholder="8 أحرف على الأقل"
-                  className="mt-1 w-full border border-gray-300 rounded-xl p-2.5 text-xs bg-white focus:outline-none focus:border-[#0B3D2E]"
+                  className={`mt-1 w-full border rounded-xl p-2.5 text-xs font-semibold ${theme.inputBg}`}
                 />
               </label>
 
-              <label className="block text-xs font-bold text-gray-700">
+              <label className={`block text-xs font-bold ${theme.textSecondary}`}>
                 تأكيد كلمة المرور الجديدة
                 <input
                   required
@@ -1042,7 +1042,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
                     setOwnerPasswordError('');
                   }}
                   placeholder="أعد كتابة كلمة المرور الجديدة"
-                  className="mt-1 w-full border border-gray-300 rounded-xl p-2.5 text-xs bg-white focus:outline-none focus:border-[#0B3D2E]"
+                  className={`mt-1 w-full border rounded-xl p-2.5 text-xs font-semibold ${theme.inputBg}`}
                 />
               </label>
 
@@ -1066,7 +1066,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
                   type="button"
                   disabled={ownerPasswordBusy}
                   onClick={closeOwnerPasswordModal}
-                  className="rounded-xl border border-gray-300 bg-white py-2.5 text-xs font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+                  className={`rounded-xl border py-2.5 text-xs font-bold disabled:opacity-60 ${theme.borderColor} ${theme.textPrimary}`}
                 >
                   إلغاء
                 </button>

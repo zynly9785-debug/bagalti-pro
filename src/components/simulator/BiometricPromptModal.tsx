@@ -5,6 +5,7 @@
 
 import React, { useState } from 'react';
 import { Fingerprint, CheckCircle, X, ShieldAlert } from 'lucide-react';
+import { useTheme } from '../../context/ThemeContext.tsx';
 
 interface BiometricPromptModalProps {
   isOpen: boolean;
@@ -21,6 +22,7 @@ export const BiometricPromptModal: React.FC<BiometricPromptModalProps> = ({
   title = 'تأكيد البصمة البيومترية',
   subtitle = 'المس مستشعر البصمة للمتابعة والتحقق',
 }) => {
+  const { theme } = useTheme();
   const [isScanning, setIsScanning] = useState(false);
   const [success, setSuccess] = useState(false);
 
@@ -40,9 +42,9 @@ export const BiometricPromptModal: React.FC<BiometricPromptModalProps> = ({
 
   return (
     <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-xs overflow-y-auto overscroll-contain">
-      <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-xs max-h-[90dvh] overflow-y-auto shadow-2xl border border-gray-200 flex flex-col items-center p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-center animate-in zoom-in-95 duration-200">
-        <h3 className="font-bold text-gray-900 text-sm">{title}</h3>
-        <p className="text-xs text-gray-500 mt-1">{subtitle}</p>
+      <div className={`${theme.cardBg} rounded-t-3xl sm:rounded-3xl w-full max-w-xs max-h-[90dvh] overflow-y-auto shadow-2xl border flex flex-col items-center p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-center animate-in zoom-in-95 duration-200`}>
+        <h3 className={`font-bold text-sm ${theme.textPrimary}`}>{title}</h3>
+        <p className={`text-xs mt-1 ${theme.textSecondary}`}>{subtitle}</p>
 
         <div className="my-6">
           <button
@@ -74,7 +76,7 @@ export const BiometricPromptModal: React.FC<BiometricPromptModalProps> = ({
 
         <button
           onClick={onClose}
-          className="text-xs text-gray-600 hover:text-gray-900 font-bold px-4 py-1.5 rounded-lg border border-gray-300"
+          className={`text-xs font-bold px-4 py-1.5 rounded-lg border ${theme.borderColor} ${theme.textPrimary}`}
         >
           إلغاء
         </button>

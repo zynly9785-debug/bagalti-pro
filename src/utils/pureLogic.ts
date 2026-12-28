@@ -194,21 +194,23 @@ export function getThemeClasses(isDark: boolean) {
     // Screen container
     screenBg: isDark ? 'bg-[#0F1715] text-[#F3F4F6]' : 'bg-[#FAF8F3] text-gray-900',
     // Cards & Panels
-    cardBg: isDark ? 'bg-[#18221E] border-emerald-900/60 text-gray-100 shadow-sm' : 'bg-white border-gray-200 text-gray-900 shadow-xs',
-    cardBorder: isDark ? 'border-emerald-900/60' : 'border-gray-200',
-    borderColor: isDark ? 'border-emerald-900/60' : 'border-gray-200',
-    // Inputs & Selects
-    inputBg: isDark ? 'bg-[#121B17] border-emerald-800/80 text-white placeholder-gray-500' : 'bg-[#FAF8F3] border-gray-300 text-gray-900',
+    cardBg: isDark ? 'bg-[#18221E] border-emerald-800/70 text-[#F3F4F6] shadow-sm' : 'bg-white border-gray-200 text-gray-900 shadow-xs',
+    cardBorder: isDark ? 'border-emerald-700/60' : 'border-gray-200',
+    borderColor: isDark ? 'border-emerald-700/60' : 'border-gray-200',
+    // Inputs & Selects (high-contrast inset surface, crisp borders, bright text & placeholders)
+    inputBg: isDark
+      ? 'bg-[#0D1613] border-emerald-500/55 text-[#F9FAFB] placeholder:text-[#A3B1AC] focus:border-[#C9A961] focus:ring-2 focus:ring-[#C9A961]/30 focus:outline-none'
+      : 'bg-[#FAF8F3] border-gray-300 text-gray-900 placeholder:text-gray-500 focus:border-[#0B3D2E] focus:ring-2 focus:ring-[#0B3D2E]/20 focus:outline-none',
     // Secondary subtle box
-    secondaryBox: isDark ? 'bg-[#141F1A] border-emerald-900/50 text-gray-200' : 'bg-[#FAF8F3] border-gray-200 text-gray-800',
+    secondaryBox: isDark ? 'bg-[#121D19] border-emerald-800/60 text-gray-100' : 'bg-[#FAF8F3] border-gray-200 text-gray-800',
     // Text labels
-    textPrimary: isDark ? 'text-[#F3F4F6]' : 'text-gray-900',
-    textSecondary: isDark ? 'text-gray-400' : 'text-gray-600',
-    textMuted: isDark ? 'text-gray-500' : 'text-gray-400',
-    textBrand: isDark ? 'text-[#C9A961]' : 'text-[#0B3D2E]',
+    textPrimary: isDark ? 'text-[#F9FAFB]' : 'text-gray-900',
+    textSecondary: isDark ? 'text-gray-300' : 'text-gray-600',
+    textMuted: isDark ? 'text-gray-400' : 'text-gray-500',
+    textBrand: isDark ? 'text-[#E5C878]' : 'text-[#0B3D2E]',
     // Status Bar & Bottom Nav
     statusBar: isDark ? 'bg-[#081813] text-emerald-200 border-b border-emerald-950' : 'bg-[#0B3D2E] text-white',
-    bottomNav: isDark ? 'bg-[#050D0A] text-gray-400 border-t border-emerald-950/80' : 'bg-[#06231A] text-gray-300 border-t border-emerald-950/40',
+    bottomNav: isDark ? 'bg-[#050D0A] text-gray-300 border-t border-emerald-950/80' : 'bg-[#06231A] text-gray-300 border-t border-emerald-950/40',
   };
 }
 

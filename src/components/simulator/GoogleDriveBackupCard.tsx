@@ -657,7 +657,7 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
                 type="button"
                 disabled={busy}
                 onClick={handleRunIntegrityAudit}
-                className="flex-1 rounded-lg border border-amber-400 bg-white px-2.5 py-2 text-[11px] font-bold"
+                className="flex-1 rounded-lg border border-amber-400 bg-white dark:bg-[#0D1613] text-amber-900 dark:text-amber-200 px-2.5 py-2 text-[11px] font-bold"
               >
                 فحص قاعدة البيانات
               </button>
@@ -896,14 +896,14 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
       )}
 
       {conflicts.length > 0 && (
-        <div className={`${cardClass} border border-amber-300 bg-amber-50/70`}>
-          <div className="flex items-center gap-2 text-xs font-bold text-amber-900">
+        <div className={`${cardClass} border border-amber-300 dark:border-amber-500/50 bg-amber-50/70 dark:bg-amber-950/35`}>
+          <div className="flex items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-200">
             <AlertTriangle className="w-4 h-4" />
             <span>تعارضات تحتاج إلى معالجة يدوية ({conflicts.length})</span>
           </div>
           <div className="space-y-2">
             {conflicts.map((conflict) => (
-              <div key={conflict.conflict_id} className="rounded-xl bg-white p-2.5 border border-amber-200 text-[11px] space-y-1.5">
+              <div key={conflict.conflict_id} className="rounded-xl bg-white dark:bg-[#121D19] p-2.5 border border-amber-200 dark:border-amber-700/50 text-[11px] text-gray-900 dark:text-gray-100 space-y-1.5">
                 <div className="font-bold">
                   {conflict.entity} · {conflict.record_id}
                 </div>

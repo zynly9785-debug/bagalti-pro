@@ -6,6 +6,7 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, LockKeyhole, Phone, ShieldCheck, X } from 'lucide-react';
 import { supabase } from '../../supabaseClient.ts';
+import { useTheme } from '../../context/ThemeContext.tsx';
 import { normalizePhoneForAuth } from '../../utils/phoneAuth.ts';
 
 interface OwnerSecretDialogProps {
@@ -15,6 +16,7 @@ interface OwnerSecretDialogProps {
 }
 
 export const OwnerSecretDialog: React.FC<OwnerSecretDialogProps> = ({ isOpen, onClose, onSuccess }) => {
+  const { theme, isDarkMode } = useTheme();
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -92,7 +94,7 @@ export const OwnerSecretDialog: React.FC<OwnerSecretDialogProps> = ({ isOpen, on
 
   return (
     <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto overscroll-contain">
-      <div className="bg-[#FAF8F3] rounded-t-3xl sm:rounded-3xl w-full max-w-sm max-h-[90dvh] overflow-y-auto pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-2xl border-2 border-[#C9A961]">
+      <div className={`${theme.cardBg} rounded-t-3xl sm:rounded-3xl w-full max-w-sm max-h-[90dvh] overflow-y-auto pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-2xl border-2 border-[#C9A961]`}>
         <div className="bg-[#0B3D2E] text-white p-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-5 h-5 text-[#C9A961]" />
@@ -108,16 +110,16 @@ export const OwnerSecretDialog: React.FC<OwnerSecretDialogProps> = ({ isOpen, on
             الدخول مخصص لحساب المنصة الموثق، وتُحدد الصلاحية من خدمة الإدارة الآمنة.
           </p>
           <div>
-            <label htmlFor="owner-phone" className="block text-xs font-bold text-gray-700 mb-1">رقم هاتف حساب الإدارة</label>
+            <label htmlFor="owner-phone" className={`block text-xs font-bold mb-1 ${theme.textSecondary}`}>رقم هاتف حساب الإدارة</label>
             <div className="relative">
-              <input id="owner-phone" type="tel" dir="ltr" autoComplete="username" required value={phone} onChange={(event) => { setPhone(event.target.value); setError(null); }} placeholder="+967…" className="w-full border border-gray-300 rounded-xl p-3 pl-10 bg-white focus:outline-none focus:border-[#0B3D2E]" />
+              <input id="owner-phone" type="tel" dir="ltr" autoComplete="username" required value={phone} onChange={(event) => { setPhone(event.target.value); setError(null); }} placeholder="+967…" className={`w-full border rounded-xl p-3 pl-10 font-semibold ${theme.inputBg}`} />
               <Phone className="w-4 h-4 text-[#C9A961] absolute left-3 top-3.5" />
             </div>
           </div>
           <div>
-            <label htmlFor="owner-password" className="block text-xs font-bold text-gray-700 mb-1">كلمة المرور</label>
+            <label htmlFor="owner-password" className={`block text-xs font-bold mb-1 ${theme.textSecondary}`}>كلمة المرور</label>
             <div className="relative">
-              <input id="owner-password" type="password" autoComplete="current-password" required value={password} onChange={(event) => { setPassword(event.target.value); setError(null); }} className="w-full border border-gray-300 rounded-xl p-3 pl-10 bg-white focus:outline-none focus:border-[#0B3D2E]" />
+              <input id="owner-password" type="password" autoComplete="current-password" required value={password} onChange={(event) => { setPassword(event.target.value); setError(null); }} className={`w-full border rounded-xl p-3 pl-10 font-semibold ${theme.inputBg}`} />
               <LockKeyhole className="w-4 h-4 text-[#C9A961] absolute left-3 top-3.5" />
             </div>
           </div>
@@ -131,7 +133,7 @@ export const OwnerSecretDialog: React.FC<OwnerSecretDialogProps> = ({ isOpen, on
             <button type="submit" disabled={busy} className="flex-1 bg-[#0B3D2E] disabled:opacity-60 text-white py-2.5 rounded-xl font-bold text-xs hover:bg-[#06231A] transition shadow-md">
               {busy ? 'جارٍ التحقق…' : 'التحقق والدخول'}
             </button>
-            <button type="button" onClick={close} className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-4 py-2.5 rounded-xl font-bold text-xs transition">إلغاء</button>
+            <button type="button" onClick={close} className={`px-4 py-2.5 rounded-xl font-bold text-xs border transition ${theme.borderColor} ${theme.textPrimary} ${isDarkMode ? 'bg-white/5 hover:bg-white/10' : 'bg-gray-100 hover:bg-gray-200'}`}>إلغاء</button>
           </div>
         </form>
       </div>

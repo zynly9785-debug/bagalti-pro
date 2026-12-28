@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useLayoutEffect } from 'react';
 import { db } from '../db/sqlite-simulation.ts';
 import { getThemeClasses } from '../utils/pureLogic.ts';
 
@@ -14,12 +14,31 @@ interface ThemeContextType {
   theme: ReturnType<typeof getThemeClasses>;
 }
 
+function applyRootTheme(isDark: boolean) {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.classList.toggle('dark', isDark);
+  root.dataset.theme = isDark ? 'dark' : 'light';
+  root.style.colorScheme = isDark ? 'dark' : 'light';
+  if (document.body) {
+    document.body.classList.toggle('dark', isDark);
+    document.body.style.backgroundColor = isDark ? '#0F1715' : '#FAF8F3';
+    document.body.style.color = isDark ? '#F3F4F6' : '#111827';
+  }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute('content', isDark ? '#081813' : '#1E3A2F');
+  }
+}
+
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isDarkMode, setIsDarkModeState] = useState<boolean>(() => {
     const prefs = db.getSharedPreferences();
-    return !!prefs.dark_mode;
+    const enabled = !!prefs.dark_mode;
+    applyRootTheme(enabled);
+    return enabled;
   });
 
   useEffect(() => {
@@ -29,7 +48,12 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, []);
 
+  useLayoutEffect(() => {
+    applyRootTheme(isDarkMode);
+  }, [isDarkMode]);
+
   const setDarkMode = (enabled: boolean) => {
+    applyRootTheme(enabled);
     setIsDarkModeState(enabled);
     db.saveSharedPreferences({ dark_mode: enabled });
   };

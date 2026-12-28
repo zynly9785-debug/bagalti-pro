@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Camera, X, Scan, AlertCircle, Flashlight, Volume2, VolumeX } from 'lucide-react';
 import { db } from '../../db/sqlite-simulation.ts';
+import { useTheme } from '../../context/ThemeContext.tsx';
 import {
   decodeBarcodeFromImageFile,
   playScanBeep,
@@ -21,6 +22,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   onClose,
   onBarcodeDetected,
 }) => {
+  const { theme, isDarkMode } = useTheme();
   const [manualCode, setManualCode] = useState('');
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -168,7 +170,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
 
   return (
     <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-xs overflow-y-auto overscroll-contain">
-      <div className="bg-[#FAF8F3] rounded-t-3xl sm:rounded-3xl w-full max-w-sm max-h-[92dvh] overflow-y-auto pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-2xl border border-[#C9A961]/40 flex flex-col">
+      <div className={`${theme.cardBg} rounded-t-3xl sm:rounded-3xl w-full max-w-sm max-h-[92dvh] overflow-y-auto pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-2xl border border-[#C9A961]/40 flex flex-col`}>
         <div className="bg-[#0B3D2E] text-white p-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Scan className="w-5 h-5 text-[#C9A961]" />
@@ -251,7 +253,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             </div>
           )}
 
-          <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#0B3D2E] bg-white py-2 text-xs font-bold text-[#0B3D2E]">
+          <label className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border py-2 text-xs font-bold ${isDarkMode ? 'border-[#C9A961]/60 bg-[#0D1613] text-[#E5C878]' : 'border-[#0B3D2E] bg-white text-[#0B3D2E]'}`}>
             {readingPhoto ? 'جارٍ تحليل الصورة…' : 'التقاط صورة للباركود (بديل)'}
             <input
               type="file"
@@ -274,7 +276,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                     stopCamera();
                     onBarcodeDetected(p.barcode);
                   }}
-                  className="w-full text-right p-2 rounded-lg bg-white border text-xs"
+                  className={`w-full text-right p-2 rounded-lg border text-xs ${theme.secondaryBox} ${theme.borderColor}`}
                 >
                   {p.name} — <span className="font-mono">{p.barcode}</span>
                 </button>
@@ -292,7 +294,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') submitManualCode();
               }}
-              className="flex-1 text-xs border border-gray-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:border-[#0B3D2E]"
+              className={`flex-1 text-xs border rounded-xl px-3 py-2 font-mono font-bold ${theme.inputBg}`}
             />
             <button
               type="button"

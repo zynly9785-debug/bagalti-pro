@@ -313,8 +313,8 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
       {/* Edit Dialog */}
       {editingProduct && (
         <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto overscroll-contain">
-          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-xs p-5 shadow-2xl border border-[#C9A961] space-y-3">
-            <h3 className="font-bold text-sm text-[#0B3D2E]">
+          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border border-[#C9A961] space-y-3`}>
+            <h3 className={`font-bold text-sm ${isDarkMode ? 'text-[#E5C878]' : 'text-[#0B3D2E]'}`}>
               تعديل بيانات: {editingProduct.name}
             </h3>
             {errorMessage && (
@@ -325,46 +325,46 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
 
             <div className="space-y-2 text-xs">
               <div>
-                <label className="block font-bold text-gray-700 mb-0.5">سعر البيع (ر.ي):</label>
+                <label className={`block font-bold mb-0.5 ${theme.textSecondary}`}>سعر البيع (ر.ي):</label>
                 <input
                   type="number"
                   value={editSalePrice}
                   disabled={isRestricted}
                   onChange={(e) => setEditSalePrice(e.target.value)}
-                  className="w-full bg-white border border-gray-300 rounded-xl p-2 font-mono font-bold"
+                  className={`w-full border rounded-xl p-2 font-mono font-bold ${theme.inputBg}`}
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-gray-700 mb-0.5">سعر التكلفة (ر.ي):</label>
+                <label className={`block font-bold mb-0.5 ${theme.textSecondary}`}>سعر التكلفة (ر.ي):</label>
                 <input
                   type="number"
                   value={editCostPrice}
                   disabled={isRestricted}
                   onChange={(e) => setEditCostPrice(e.target.value)}
-                  className="w-full bg-white border border-gray-300 rounded-xl p-2 font-mono"
+                  className={`w-full border rounded-xl p-2 font-mono ${theme.inputBg}`}
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-gray-700 mb-0.5">الكمية في المخزن {editingProduct.base_units_per_sale_unit && editingProduct.base_units_per_sale_unit > 1 ? `(بوحدة ${editingProduct.base_unit_name || 'الحبة الأساسية'})` : ''}:</label>
+                <label className={`block font-bold mb-0.5 ${theme.textSecondary}`}>الكمية في المخزن {editingProduct.base_units_per_sale_unit && editingProduct.base_units_per_sale_unit > 1 ? `(بوحدة ${editingProduct.base_unit_name || 'الحبة الأساسية'})` : ''}:</label>
                 <input
                   type="number"
                   value={editQuantity}
                   disabled={isRestricted}
                   onChange={(e) => setEditQuantity(e.target.value)}
-                  className="w-full bg-white border border-gray-300 rounded-xl p-2 font-mono"
+                  className={`w-full border rounded-xl p-2 font-mono ${theme.inputBg}`}
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-gray-700 mb-0.5">تاريخ انتهاء الصلاحية:</label>
+                <label className={`block font-bold mb-0.5 ${theme.textSecondary}`}>تاريخ انتهاء الصلاحية:</label>
                 <input
                   type="date"
                   value={editExpiryDate}
                   disabled={isRestricted}
                   onChange={(e) => setEditExpiryDate(e.target.value)}
-                  className="w-full bg-white border border-gray-300 rounded-xl p-2 font-mono text-xs"
+                  className={`w-full border rounded-xl p-2 font-mono text-xs ${theme.inputBg}`}
                 />
               </div>
             </div>
@@ -379,7 +379,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
               </button>
               <button
                 onClick={() => setEditingProduct(null)}
-                className="px-3 py-2 border border-gray-300 rounded-xl text-xs font-bold text-gray-700 hover:bg-gray-100"
+                className={`px-3 py-2 border rounded-xl text-xs font-bold ${theme.borderColor} ${theme.textPrimary} ${isDarkMode ? "hover:bg-white/10" : "hover:bg-gray-100"}`}
               >
                 إلغاء
               </button>
@@ -391,12 +391,12 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
       {/* Delete Confirmation Dialog */}
       {deleteCandidate && (
         <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto overscroll-contain">
-          <div className="bg-[#FAF8F3] rounded-3xl w-full max-w-xs p-5 shadow-2xl border border-red-300 text-center space-y-3">
-            <div className="w-10 h-10 rounded-full bg-red-100 text-[#8B2E2E] flex items-center justify-center mx-auto">
+          <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border ${isDarkMode ? 'border-red-500/50' : 'border-red-300'} text-center space-y-3`}>
+            <div className={`w-10 h-10 rounded-full flex items-center justify-center mx-auto ${isDarkMode ? 'bg-red-950/60 text-red-300' : 'bg-red-100 text-[#8B2E2E]'}`}>
               <AlertTriangle className="w-5 h-5" />
             </div>
-            <h3 className="font-bold text-sm text-gray-900">تعطيل / حذف الصنف؟</h3>
-            <p className="text-xs text-gray-600">
+            <h3 className={`font-bold text-sm ${theme.textPrimary}`}>تعطيل / حذف الصنف؟</h3>
+            <p className={`text-xs ${theme.textSecondary}`}>
               هل أنت متأكد من رغبتك في حذف الصنف "{deleteCandidate.name}" من قائمة البيع النشطة؟
             </p>
             {errorMessage && (
@@ -414,7 +414,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
               </button>
               <button
                 onClick={() => setDeleteCandidate(null)}
-                className="px-3 py-2 border border-gray-300 rounded-xl text-xs font-bold text-gray-700 hover:bg-gray-100"
+                className={`px-3 py-2 border rounded-xl text-xs font-bold ${theme.borderColor} ${theme.textPrimary} ${isDarkMode ? "hover:bg-white/10" : "hover:bg-gray-100"}`}
               >
                 إلغاء
               </button>

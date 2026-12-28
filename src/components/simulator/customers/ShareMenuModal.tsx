@@ -90,7 +90,7 @@ export const ShareMenuModal: React.FC<ShareMenuModalProps> = ({
                 className={`w-full text-right p-3 rounded-2xl border flex items-center justify-between gap-2 transition disabled:opacity-45 ${
                   isDarkMode
                     ? 'bg-[#121B17] border-emerald-800 text-gray-100 hover:bg-emerald-950/60'
-                    : 'bg-[#FAF8F3] border-gray-200 text-gray-900 hover:bg-emerald-50'
+                    : 'bg-[#FAF8F3] dark:bg-[#121D19] border-gray-200 dark:border-emerald-800/70 text-gray-900 dark:text-gray-100 hover:bg-emerald-50 dark:hover:bg-emerald-950/60'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
@@ -113,7 +113,7 @@ export const ShareMenuModal: React.FC<ShareMenuModalProps> = ({
                 className={`w-full text-right p-3 rounded-2xl border flex items-center justify-between gap-2 transition disabled:opacity-45 ${
                   isDarkMode
                     ? 'bg-[#121B17] border-emerald-800 text-gray-100 hover:bg-emerald-950/60'
-                    : 'bg-[#FAF8F3] border-gray-200 text-gray-900 hover:bg-emerald-50'
+                    : 'bg-[#FAF8F3] dark:bg-[#121D19] border-gray-200 dark:border-emerald-800/70 text-gray-900 dark:text-gray-100 hover:bg-emerald-50 dark:hover:bg-emerald-950/60'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
@@ -136,7 +136,7 @@ export const ShareMenuModal: React.FC<ShareMenuModalProps> = ({
                 className={`w-full text-right p-3 rounded-2xl border flex items-center justify-between gap-2 transition disabled:opacity-45 ${
                   isDarkMode
                     ? 'bg-[#121B17] border-emerald-800 text-gray-100 hover:bg-emerald-950/60'
-                    : 'bg-[#FAF8F3] border-gray-200 text-gray-900 hover:bg-emerald-50'
+                    : 'bg-[#FAF8F3] dark:bg-[#121D19] border-gray-200 dark:border-emerald-800/70 text-gray-900 dark:text-gray-100 hover:bg-emerald-50 dark:hover:bg-emerald-950/60'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
@@ -156,7 +156,7 @@ export const ShareMenuModal: React.FC<ShareMenuModalProps> = ({
                 className={`w-full text-right p-3 rounded-2xl border flex items-center justify-between gap-2 transition ${
                   isDarkMode
                     ? 'bg-[#121B17] border-emerald-800 text-gray-100 hover:bg-emerald-950/60'
-                    : 'bg-[#FAF8F3] border-gray-200 text-gray-900 hover:bg-emerald-50'
+                    : 'bg-[#FAF8F3] dark:bg-[#121D19] border-gray-200 dark:border-emerald-800/70 text-gray-900 dark:text-gray-100 hover:bg-emerald-50 dark:hover:bg-emerald-950/60'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
@@ -180,7 +180,7 @@ export const ShareMenuModal: React.FC<ShareMenuModalProps> = ({
                   className={`w-full text-right p-2.5 rounded-xl border flex items-center justify-between gap-2 ${
                     isDarkMode
                       ? 'bg-[#121B17] border-emerald-800 text-gray-100 hover:bg-emerald-950/60'
-                      : 'bg-[#FAF8F3] border-gray-200 text-gray-900 hover:bg-emerald-50'
+                      : 'bg-[#FAF8F3] dark:bg-[#121D19] border-gray-200 dark:border-emerald-800/70 text-gray-900 dark:text-gray-100 hover:bg-emerald-50 dark:hover:bg-emerald-950/60'
                   }`}
                 >
                   <div>

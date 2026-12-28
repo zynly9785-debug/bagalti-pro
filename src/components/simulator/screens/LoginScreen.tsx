@@ -103,7 +103,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate, onOpenOwne
     : 'border-emerald-950/10 bg-white/95 text-slate-900';
   const mutedText = isDarkMode ? 'text-emerald-50/65' : 'text-slate-500';
   const fieldSurface = isDarkMode
-    ? 'border-white/10 bg-[#0C1712] text-white placeholder:text-white/35 focus:border-[#C9A961] focus:ring-4 focus:ring-[#C9A961]/15'
+    ? 'border-emerald-500/50 bg-[#0D1613] text-[#F9FAFB] placeholder:text-[#A3B1AC] focus:border-[#C9A961] focus:ring-4 focus:ring-[#C9A961]/20'
     : 'border-slate-200 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:border-[#0B3D2E] focus:ring-4 focus:ring-[#0B3D2E]/10';
 
   if (showPasswordHelp) {

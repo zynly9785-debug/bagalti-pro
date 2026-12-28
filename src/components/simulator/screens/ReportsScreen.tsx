@@ -201,11 +201,11 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
     }
   };
 
-  const card = 'rounded-2xl border border-[#e8e4d9] bg-white p-3 shadow-sm';
-  const dateInput = 'mt-1 w-full rounded-xl border border-[#ddd8ca] bg-white px-3 py-2 text-xs text-gray-800 outline-none focus:border-[#0B3D2E]';
+  const card = 'rounded-2xl border border-[#e8e4d9] dark:border-emerald-800/70 bg-white dark:bg-[#18221E] text-gray-900 dark:text-gray-100 p-3 shadow-sm';
+  const dateInput = 'mt-1 w-full rounded-xl border border-[#ddd8ca] dark:border-emerald-500/55 bg-white dark:bg-[#0D1613] px-3 py-2 text-xs font-mono font-semibold text-gray-900 dark:text-gray-100 outline-none focus:border-[#0B3D2E] dark:focus:border-[#C9A961]';
 
   return (
-    <div dir="rtl" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#f7f6f1] text-gray-900">
+    <div dir="rtl" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#f7f6f1] dark:bg-[#0F1715] text-gray-900 dark:text-gray-100">
       <header className="flex items-center justify-between border-b border-[#C9A961]/30 bg-[#0B3D2E] px-3 py-3 text-white shadow-md">
         <div className="flex items-center gap-2">
           <button onClick={() => onNavigate('dashboard')} aria-label="عودة" className="rounded-full p-1 hover:bg-white/10">
@@ -229,7 +229,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
       )}
 
       {/* Report Tabs */}
-      <div className="grid grid-cols-2 gap-2 p-3 bg-white border-b border-[#e8e4d9]">
+      <div className="grid grid-cols-2 gap-2 p-3 bg-white dark:bg-[#121D19] border-b border-[#e8e4d9] dark:border-emerald-800/70">
         <button
           type="button"
           onClick={() => setActiveTab('summary')}
@@ -260,11 +260,11 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
       {activeTab === 'summary' ? (
         <main className="flex-1 space-y-3 overflow-y-auto p-3 pb-5">
           <section className={`${card} grid grid-cols-2 gap-3`}>
-            <label className="text-[11px] font-bold text-gray-600">
+            <label className="text-[11px] font-bold text-gray-600 dark:text-gray-300">
               من تاريخ
               <input aria-label="من تاريخ" type="date" value={fromDate} max={toDate} onChange={(event) => setFromDate(event.target.value)} className={dateInput} />
             </label>
-            <label className="text-[11px] font-bold text-gray-600">
+            <label className="text-[11px] font-bold text-gray-600 dark:text-gray-300">
               إلى تاريخ
               <input aria-label="إلى تاريخ" type="date" value={toDate} min={fromDate} onChange={(event) => setToDate(event.target.value)} className={dateInput} />
             </label>
@@ -278,26 +278,26 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
           </section>
           <div className="grid grid-cols-2 gap-2">
             <div className={`${card} flex items-center justify-between`}>
-              <span className="text-[11px] font-semibold text-gray-600">عدد الفواتير</span>
-              <span className="text-lg font-extrabold text-[#0B3D2E]">{totals.count}</span>
+              <span className="text-[11px] font-semibold text-gray-600 dark:text-gray-300">عدد الفواتير</span>
+              <span className="text-lg font-extrabold font-mono text-[#0B3D2E] dark:text-[#E5C878]">{totals.count}</span>
             </div>
             <div className={`${card} flex items-center justify-between`}>
-              <span className="text-[11px] font-semibold text-gray-600">قيمة المديونيات</span>
-              <span className="text-sm font-extrabold text-[#8B2E2E]">{formatCurrency(debtTotal)}</span>
+              <span className="text-[11px] font-semibold text-gray-600 dark:text-gray-300">قيمة المديونيات</span>
+              <span className="text-sm font-extrabold font-mono text-[#8B2E2E] dark:text-red-300">{formatCurrency(debtTotal)}</span>
             </div>
           </div>
 
           <section className={card}>
             <SectionTitle icon={<Package className="h-4 w-4" />} title="أكثر المنتجات مبيعاً" subtitle="مرتبة حسب الكمية المباعة" />
             {bestSellers.length ? (
-              <div className="mt-2 divide-y divide-gray-100">
+              <div className="mt-2 divide-y divide-gray-100 dark:divide-emerald-900/50">
                 {bestSellers.map((item, index) => (
                   <div key={item.id} className="flex items-center gap-2 py-2">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#edf4ef] text-[10px] font-extrabold text-[#0B3D2E]">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#edf4ef] text-[10px] font-extrabold text-[#0B3D2E] dark:text-[#E5C878]">
                       {index + 1}
                     </span>
                     <span className="min-w-0 flex-1 truncate text-xs font-semibold">{item.name}</span>
-                    <span className="text-left text-[10px] text-gray-500">{item.qty} وحدة</span>
+                    <span className="text-left text-[10px] text-gray-500 dark:text-gray-400">{item.qty} وحدة</span>
                     <span className="min-w-[68px] text-left text-[10px] font-bold">{formatCurrency(item.revenue)}</span>
                   </div>
                 ))}
@@ -312,9 +312,9 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
             {lowStock.length ? (
               <div className="mt-2 space-y-1.5">
                 {lowStock.slice(0, 8).map((product) => (
-                  <div key={product.id} className="flex items-center justify-between rounded-xl bg-amber-50 px-2.5 py-2">
+                  <div key={product.id} className="flex items-center justify-between rounded-xl bg-amber-50 dark:bg-amber-950/45 border border-amber-200/70 dark:border-amber-700/50 px-2.5 py-2">
                     <span className="truncate text-xs font-semibold">{product.name}</span>
-                    <span className="mr-2 shrink-0 text-[10px] font-bold text-amber-800">
+                    <span className="mr-2 shrink-0 text-[10px] font-bold text-amber-800 dark:text-amber-300">
                       {product.quantity} / {product.min_stock} {product.unit_type}
                     </span>
                   </div>
@@ -328,7 +328,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
           <section className={card}>
             <SectionTitle icon={<Users className="h-4 w-4" />} title="مديونيات العملاء" subtitle={`${debtors.length} عملاء لديهم رصيد مستحق`} />
             {debtors.length ? (
-              <div className="mt-2 divide-y divide-gray-100">
+              <div className="mt-2 divide-y divide-gray-100 dark:divide-emerald-900/50">
                 {debtors.slice(0, 10).map((customer) => (
                   <div key={customer.id} className="flex items-center justify-between py-2">
                     <span className="truncate text-xs font-semibold">{customer.name}</span>
@@ -345,7 +345,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
             <button
               onClick={() => void handleCopy()}
               disabled={isWorking}
-              className="flex items-center justify-center gap-2 rounded-xl border border-[#0B3D2E] bg-white px-3 py-2.5 text-xs font-bold text-[#0B3D2E] disabled:opacity-40"
+              className="flex items-center justify-center gap-2 rounded-xl border border-[#0B3D2E] dark:border-[#C9A961]/70 bg-white dark:bg-[#18221E] px-3 py-2.5 text-xs font-bold text-[#0B3D2E] dark:text-[#E5C878] disabled:opacity-40"
             >
               <Clipboard className="h-4 w-4" />
               نسخ التقرير
@@ -359,7 +359,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
               مشاركة التقرير
             </button>
           </div>
-          <p className="text-center text-[10px] leading-relaxed text-gray-500">
+          <p className="text-center text-[10px] leading-relaxed text-gray-500 dark:text-gray-400">
             <CalendarDays className="ml-1 inline h-3 w-3" />
             الربح تقديري؛ يعتمد سجلات التكلفة التاريخية المتاحة، ويخصم مصروفات الفترة والمرتجعات. السجلات القديمة التي لا تتضمن تكلفة وقت البيع تستخدم التكلفة الحالية.
           </p>
@@ -369,7 +369,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
           {drawerReports.length === 0 ? (
             <div className={`${card} py-10 text-center`}>
               <FileSpreadsheet className="w-10 h-10 text-gray-400 mx-auto mb-2" />
-              <p className="text-xs font-bold text-gray-500">لا توجد تقارير إغلاق درج محفوظة بعد.</p>
+              <p className="text-xs font-bold text-gray-500 dark:text-gray-400">لا توجد تقارير إغلاق درج محفوظة بعد.</p>
               <p className="text-[11px] text-gray-400 mt-1">عند إغلاق أي وردية من الرئيسية يُحفظ التقرير هنا تلقائياً بصورة ثابتة.</p>
             </div>
           ) : (
@@ -381,14 +381,14 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
                     type="button"
                     onClick={() => setSelectedDrawerReport(rep)}
                     className={`w-full text-right rounded-2xl border p-3 transition ${
-                      selectedDrawerReport?.id === rep.id ? 'border-[#0B3D2E] bg-emerald-50/70' : 'border-[#e8e4d9] bg-white'
+                      selectedDrawerReport?.id === rep.id ? 'border-[#0B3D2E] dark:border-[#C9A961] bg-emerald-50/70 dark:bg-emerald-950/50' : 'border-[#e8e4d9] dark:border-emerald-800/70 bg-white dark:bg-[#18221E]'
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-extrabold text-[#0B3D2E]">
+                      <span className="text-xs font-extrabold text-[#0B3D2E] dark:text-[#E5C878]">
                         تقرير إغلاق وردية #{rep.shift_id} — {rep.operator_name}
                       </span>
-                      <span className="text-[10px] font-mono text-gray-500">{rep.closing_at.replace('T', ' ').slice(0, 16)}</span>
+                      <span className="text-[10px] font-mono text-gray-500 dark:text-gray-400">{rep.closing_at.replace('T', ' ').slice(0, 16)}</span>
                     </div>
                     <div className="mt-1 flex items-center justify-between text-[11px] font-mono">
                       <span>المبيعات: {formatCurrency(rep.total_sales_volume)}</span>
@@ -402,7 +402,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
                 <section className={`${card} space-y-3 border-2 border-[#C9A961]`}>
                   <div className="flex items-center justify-between border-b pb-2">
                     <div>
-                      <h3 className="text-xs font-extrabold text-[#0B3D2E]">
+                      <h3 className="text-xs font-extrabold text-[#0B3D2E] dark:text-[#E5C878]">
                         نسخة التقرير الثابتة (للقراءة فقط) — وردية #{selectedDrawerReport.shift_id}
                       </h3>
                       <p className="text-[10px] text-gray-500 font-mono">
@@ -420,7 +420,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 text-xs font-mono bg-[#f7f6f1] rounded-xl p-2.5">
+                  <div className="grid grid-cols-2 gap-2 text-xs font-mono bg-[#f7f6f1] dark:bg-[#0D1613] border border-transparent dark:border-emerald-800/60 rounded-xl p-2.5">
                     <div>رصيد الفتح: {formatCurrency(selectedDrawerReport.opening_amount)}</div>
                     <div>مقبوض نقدي: {formatCurrency(selectedDrawerReport.total_cash_sales)}</div>
                     <div>مبيعات آجلة: {formatCurrency(selectedDrawerReport.total_credit_sales)}</div>
@@ -433,7 +433,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
                     </div>
                   </div>
 
-                  <pre className="whitespace-pre-wrap text-[11px] font-mono bg-gray-50 border rounded-xl p-2.5 leading-relaxed">
+                  <pre className="whitespace-pre-wrap text-[11px] font-mono bg-gray-50 dark:bg-[#0D1613] border dark:border-emerald-800/60 text-gray-900 dark:text-gray-100 rounded-xl p-2.5 leading-relaxed">
                     {selectedDrawerReport.report_text}
                   </pre>
                 </section>
@@ -453,28 +453,28 @@ const MetricCard: React.FC<{ title: string; value: string; icon: React.ReactNode
   tone,
 }) => {
   const styles = {
-    green: 'bg-emerald-50 text-emerald-800',
-    red: 'bg-rose-50 text-rose-800',
-    blue: 'bg-sky-50 text-sky-800',
-    gold: 'bg-amber-50 text-amber-800',
+    green: 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300',
+    red: 'bg-rose-50 dark:bg-rose-950/70 text-rose-800 dark:text-rose-300',
+    blue: 'bg-sky-50 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300',
+    gold: 'bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300',
   };
   return (
-    <div className="rounded-2xl border border-[#e8e4d9] bg-white p-3 shadow-sm">
+    <div className="rounded-2xl border border-[#e8e4d9] dark:border-emerald-800/70 bg-white dark:bg-[#18221E] p-3 shadow-sm">
       <div className="flex items-center justify-between">
-        <span className="text-[10px] font-semibold text-gray-500">{title}</span>
+        <span className="text-[10px] font-semibold text-gray-500 dark:text-gray-400">{title}</span>
         <span className={`rounded-lg p-1.5 ${styles[tone]}`}>{icon}</span>
       </div>
-      <div className="mt-2 text-sm font-extrabold text-gray-900">{value}</div>
+      <div className="mt-2 text-sm font-extrabold font-mono text-gray-900 dark:text-gray-100">{value}</div>
     </div>
   );
 };
 
 const SectionTitle: React.FC<{ icon: React.ReactNode; title: string; subtitle: string }> = ({ icon, title, subtitle }) => (
   <div className="flex items-center gap-2">
-    <span className="rounded-lg bg-[#f3f0e7] p-1.5 text-[#0B3D2E]">{icon}</span>
+    <span className="rounded-lg bg-[#f3f0e7] dark:bg-emerald-950/70 p-1.5 text-[#0B3D2E] dark:text-[#E5C878]">{icon}</span>
     <div>
       <h2 className="text-xs font-extrabold">{title}</h2>
-      <p className="text-[10px] text-gray-500">{subtitle}</p>
+      <p className="text-[10px] text-gray-500 dark:text-gray-400">{subtitle}</p>
     </div>
   </div>
 );
