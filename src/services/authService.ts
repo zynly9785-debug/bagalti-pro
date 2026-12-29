@@ -5,6 +5,7 @@ import { supabase } from '../supabaseClient.ts';
 import { authAliasForPhone, normalizePhoneForAuth } from '../utils/phoneAuth.ts';
 import { validateFullNameParts } from '../utils/appRules.ts';
 import { clearBiometricCredentials } from '../utils/nativeServices.ts';
+import { dailyLocalSync } from './dailyLocalSyncService.ts';
 
 export type StoreProfile = {
   id: string;
@@ -400,6 +401,19 @@ export async function signOutMerchantSession(): Promise<void> {
   if (supabase) {
     await supabase.auth.signOut().catch(() => undefined);
   }
+  // Clear active-session Drive/cache pointers so the next account on this phone
+  // never inherits previous store caches or folder keys. Local SQLite data is preserved.
+  dailyLocalSync.resetActiveAccountCache();
+  db.saveSharedPreferences({
+    google_drive_connected: false,
+    google_drive_email: '',
+    google_drive_store_key: '',
+    google_drive_root_folder_id: '',
+    google_drive_backups_folder_id: '',
+    google_drive_store_folder_id: '',
+    last_notification_cursor: '',
+    last_subscription_check_at: 0,
+  });
 }
 
 export async function changeMerchantPassword(

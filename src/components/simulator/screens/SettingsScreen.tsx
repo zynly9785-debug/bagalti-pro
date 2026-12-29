@@ -31,6 +31,7 @@ import {
 import JSZip from 'jszip';
 import { db } from '../../../db/sqlite-simulation.ts';
 import { getSubscriptionStatus, formatCurrency } from '../../../utils/pureLogic.ts';
+import { DEFAULT_PAYMENT_REMINDER_TEMPLATE, renderCustomPaymentReminderTemplate } from '../../../utils/customerLogic.ts';
 import {
   APP_VERSION,
   OWNER_SUPPORT_PHONE,
@@ -131,6 +132,8 @@ export const SettingsScreen: React.FC<Props> = ({
   const [receiptWidth, setReceiptWidth] = useState<'58' | '80'>('58');
   const [receiptFooter, setReceiptFooter] = useState('شكراً لتسوقكم معنا');
   const [lowStock, setLowStock] = useState(true);
+  const [showReminderEditor, setShowReminderEditor] = useState(false);
+  const [reminderDraft, setReminderDraft] = useState(DEFAULT_PAYMENT_REMINDER_TEMPLATE);
   const [biometric, setBiometric] = useState(false);
   const [mustChangePassword, setMustChangePassword] = useState(false);
   const [autoLock, setAutoLock] = useState<1 | 5 | 15 | 30 | 60>(5);
@@ -214,6 +217,7 @@ export const SettingsScreen: React.FC<Props> = ({
     setReceiptWidth(p.receipt_width_mm || '58');
     setReceiptFooter(p.receipt_footer || 'شكراً لتسوقكم معنا');
     setLowStock(p.low_stock_alerts_enabled !== false);
+    setReminderDraft(p.custom_payment_reminder_template && p.custom_payment_reminder_template.trim() ? p.custom_payment_reminder_template : DEFAULT_PAYMENT_REMINDER_TEMPLATE);
     setBiometric(!!p.biometric_enabled);
     setMustChangePassword(!!p.must_change_password);
     setAutoLock(p.auto_lock_minutes || 5);
@@ -889,6 +893,23 @@ export const SettingsScreen: React.FC<Props> = ({
               <button disabled={isRestricted} onClick={saveSales} className="w-full min-h-[48px] rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] py-3 text-sm font-bold text-white shadow-xs transition disabled:opacity-40">
                 حفظ إعدادات البيع والإيصالات
               </button>
+              <div className="border-t pt-3 space-y-2 border-black/10 dark:border-white/10">
+                <p className={`text-xs ${theme.textSecondary}`}>
+                  يمكنك تخصيص نص رسالة تذكير الديون التي تُرسل للعملاء من شاشة العملاء والديون.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const current = db.getSharedPreferences().custom_payment_reminder_template;
+                    setReminderDraft(current && current.trim() ? current : DEFAULT_PAYMENT_REMINDER_TEMPLATE);
+                    setShowReminderEditor(true);
+                  }}
+                  className="w-full min-h-[48px] rounded-xl border border-emerald-700/40 dark:border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/40 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/50 py-2.5 px-3 text-sm font-bold text-emerald-900 dark:text-emerald-100 flex items-center justify-center gap-2 transition"
+                >
+                  <MessageSquare className="h-4 w-4 shrink-0" />
+                  <span>تعديل رسالة تذكير الديون</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -1696,6 +1717,100 @@ export const SettingsScreen: React.FC<Props> = ({
               </button>
               <button type="button" onClick={() => setShowDeleteAccountConfirm(false)} className="min-h-[46px] rounded-xl border py-2.5 text-sm font-bold hover:bg-black/5 dark:hover:bg-white/5 transition">
                 إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showReminderEditor && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reminder-editor-title"
+        >
+          <div className={`w-full max-w-md max-h-[90vh] overflow-y-auto space-y-3 rounded-2xl border p-5 shadow-2xl ${theme.cardBg} ${theme.borderColor}`}>
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="reminder-editor-title" className="text-base font-bold">
+                تعديل رسالة تذكير الديون
+              </h3>
+              <button
+                type="button"
+                aria-label="إغلاق"
+                onClick={() => setShowReminderEditor(false)}
+                className="min-h-[44px] min-w-[44px] rounded-xl border flex items-center justify-center text-xs font-bold hover:bg-black/5 dark:hover:bg-white/5"
+              >
+                ✕
+              </button>
+            </div>
+            <p className={`text-xs leading-relaxed ${theme.textSecondary}`}>
+              اضغط على أي متغير لإدراجه تلقائياً داخل الرسالة عند الإرسال:
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {([
+                ['{customer_name}', 'اسم العميل'],
+                ['{store_name}', 'اسم المتجر'],
+                ['{total_debt}', 'إجمالي الدين'],
+                ['{due_date_line}', 'سطر موعد السداد'],
+              ] as const).map(([token, labelText]) => (
+                <button
+                  key={token}
+                  type="button"
+                  onClick={() => setReminderDraft((prev) => `${prev}${prev && !prev.endsWith(' ') && !prev.endsWith('\n') ? ' ' : ''}${token}`)}
+                  className="min-h-[40px] rounded-lg border border-emerald-700/35 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-1 text-[11px] font-bold text-emerald-900 dark:text-emerald-100"
+                >
+                  + {labelText}
+                </button>
+              ))}
+            </div>
+            <textarea
+              value={reminderDraft}
+              onChange={(e) => setReminderDraft(e.target.value)}
+              rows={7}
+              className={`${input} text-xs leading-relaxed`}
+              placeholder="اكتب نص رسالة التذكير هنا..."
+            />
+            <div className={`rounded-xl border p-3 space-y-1 text-xs ${isDarkMode ? 'bg-[#0E1613] border-emerald-900/60 text-gray-200' : 'bg-gray-50 border-gray-200 text-gray-800'}`}>
+              <p className="text-[11px] font-bold opacity-75">معاينة الرسالة:</p>
+              <p className="whitespace-pre-wrap leading-relaxed">
+                {renderCustomPaymentReminderTemplate(
+                  reminderDraft.trim() ? reminderDraft : DEFAULT_PAYMENT_REMINDER_TEMPLATE,
+                  {
+                    storeName: storeName || 'متجرك',
+                    customerName: 'أحمد محمد',
+                    totalDebtText: formatCurrency(5000),
+                    formattedDue: '2026-12-30',
+                  },
+                )}
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const trimmed = reminderDraft.trim();
+                  db.saveSharedPreferences({
+                    custom_payment_reminder_template: trimmed && trimmed !== DEFAULT_PAYMENT_REMINDER_TEMPLATE ? trimmed : '',
+                  });
+                  setShowReminderEditor(false);
+                  notify('تم حفظ رسالة تذكير الديون');
+                }}
+                className="min-h-[48px] rounded-xl bg-emerald-700 hover:bg-emerald-800 py-2.5 text-sm font-bold text-white transition"
+              >
+                حفظ الرسالة
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setReminderDraft(DEFAULT_PAYMENT_REMINDER_TEMPLATE);
+                  db.saveSharedPreferences({ custom_payment_reminder_template: '' });
+                  notify('تمت إعادة ضبط رسالة التذكير للوضع الافتراضي');
+                }}
+                className="min-h-[48px] rounded-xl border py-2.5 text-xs font-bold hover:bg-black/5 dark:hover:bg-white/5 transition"
+              >
+                إعادة الضبط للرسالة الافتراضية
               </button>
             </div>
           </div>

@@ -521,6 +521,10 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
           onChange={(e) => void handleFileInputChange(e)}
         />
 
+        <div className="rounded-xl border border-emerald-700/20 dark:border-emerald-500/25 bg-emerald-50/70 dark:bg-emerald-950/35 px-3 py-2 text-[11px] leading-relaxed text-emerald-950 dark:text-emerald-100">
+          سياسة الحماية v1.5.0: لا تُحذف النسخ اليومية أو الأسبوعية تلقائياً بعد الرفع، وتُعزل بيانات كل متجر في مجلده الخاص.
+        </div>
+
         <div className="grid grid-cols-1 gap-2">
           <button
             type="button"
@@ -533,7 +537,7 @@ export const GoogleDriveBackupCard: React.FC<Props> = ({
             ) : (
               <Download className="w-4 h-4" />
             )}
-            <span>استعادة بياناتي من Google Drive</span>
+            <span>استعادة آخر نسخة وعملياتها</span>
           </button>
 
           {!status.connected ? (

@@ -1041,6 +1041,13 @@ export function createDailyLocalSyncManager(deps?: DailyLocalSyncDeps) {
       };
     });
 
+  const resetActiveAccountCache = () => {
+    cachedIndex = null;
+    cachedDocs.clear();
+    lastSyncedState = undefined;
+    folderReady = false;
+  };
+
   return {
     initialize,
     syncDatabaseChange,
@@ -1053,6 +1060,7 @@ export function createDailyLocalSyncManager(deps?: DailyLocalSyncDeps) {
     subscribeStatus,
     startLifecycle,
     emitStatus,
+    resetActiveAccountCache,
   };
 }
 

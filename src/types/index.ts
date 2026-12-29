@@ -407,6 +407,13 @@ export interface SharedPreferences {
   last_notification_cursor?: string;
   push_token_synced_hash?: string;
   push_token_synced_at?: number;
+  custom_payment_reminder_template?: string;
+  google_drive_prompt_shown_keys?: string[];
+  google_drive_deferred_keys?: string[];
+  weekly_backup_last_created_at?: string;
+  weekly_backup_history_json?: string;
+  active_restore_marker_json?: string;
+  local_operation_seq?: number;
   google_drive_connected?: boolean;
   google_drive_email?: string;
   google_drive_store_key?: string;

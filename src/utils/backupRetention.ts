@@ -1,4 +1,10 @@
 /**
+ * Policy (v1.5.0): Automatic deletion of daily or weekly backups is strictly disabled.
+ * Users retain full control over deleting their own backup files after explicit confirmation.
+ */
+export const AUTO_DELETE_BACKUPS_DISABLED = true;
+
+/**
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */

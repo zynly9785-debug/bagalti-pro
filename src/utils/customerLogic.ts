@@ -521,34 +521,54 @@ export const formatStatementShareText = (params: {
   return lines.join('\n');
 };
 
+export const DEFAULT_PAYMENT_REMINDER_TEMPLATE = [
+  'السلام عليكم ورحمة الله وبركاته',
+  'أخونا الكريم / {customer_name}، تحية طيبة وبعد 🌹',
+  '',
+  'نقدّر كثيراً تعاملكم الطيب وثقتكم الدائمة بـ *{store_name}*، ونسأل الله أن يبارك في رزقكم ويسعد أيامكم.',
+  '',
+  'نود تذكيركم بكل ودّ واحترام بأن إجمالي المديونية المستحقة في حسابكم هو:',
+  '💰 *{total_debt}*',
+  '{due_date_line}',
+  '',
+  'نرجو منكم التكرم بالمبادرة إلى السداد حسب استطاعتكم في أقرب وقت مناسب، فالتزامكم الكريم يساعدنا على الاستمرار في خدمتكم وتوفير جميع احتياجاتكم بأفضل صورة.',
+  '',
+  'مع خالص الود والتقدير،',
+  '*{store_name}*',
+].join('\n');
+
+export const renderCustomPaymentReminderTemplate = (
+  template: string,
+  vars: { storeName: string; customerName: string; totalDebtText: string; formattedDue: string },
+): string => {
+  const dueDateLine = vars.formattedDue ? `📅 موعد السداد المسجل: ${vars.formattedDue}` : '';
+  return template
+    .replace(/\{store_name\}/g, () => vars.storeName)
+    .replace(/\{customer_name\}/g, () => vars.customerName)
+    .replace(/\{total_debt\}/g, () => vars.totalDebtText)
+    .replace(/\{due_date_line\}/g, () => dueDateLine)
+    .replace(/\{due_date\}/g, () => vars.formattedDue)
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+};
+
 export const formatPaymentReminderShareText = (params: {
   storeName: string;
   customer: Customer;
   dueDate?: string;
+  customTemplate?: string;
 }): string => {
   const { storeName, customer } = params;
   const due = params.dueDate || customer.next_due_at;
   const formattedDue = due ? due.slice(0, 10) : '';
   const totalDebtText = formatCurrency(customer.total_debt);
-  const lines = [
-    `السلام عليكم ورحمة الله وبركاته`,
-    `أخونا الكريم / ${customer.name}، تحية طيبة وبعد 🌹`,
-    '',
-    `نقدّر كثيراً تعاملكم الطيب وثقتكم الدائمة بـ *${storeName}*، ونسأل الله أن يبارك في رزقكم ويسعد أيامكم.`,
-    '',
-    `نود تذكيركم بكل ودّ واحترام بأن إجمالي المديونية المستحقة في حسابكم هو:`,
-    `💰 *${totalDebtText}*`,
-  ];
-  if (formattedDue) {
-    lines.push(`📅 موعد السداد المسجل: ${formattedDue}`);
-  }
-  lines.push(
-    '',
-    `نرجو منكم التكرم بالمبادرة إلى السداد حسب استطاعتكم في أقرب وقت مناسب، فالتزامكم الكريم يساعدنا على الاستمرار في خدمتكم وتوفير جميع احتياجاتكم بأفضل صورة.`,
-    `وإذا كنتم قد قمتم بالسداد مسبقاً، فنرجو تجاهل هذه الرسالة ولكم منّا جزيل الشكر والتقدير.`,
-    '',
-    `مع خالص الود والتقدير،`,
-    `*${storeName}*`,
-  );
-  return lines.join('\n');
+  const template = params.customTemplate && params.customTemplate.trim().length > 0
+    ? params.customTemplate
+    : DEFAULT_PAYMENT_REMINDER_TEMPLATE;
+  return renderCustomPaymentReminderTemplate(template, {
+    storeName,
+    customerName: customer.name,
+    totalDebtText,
+    formattedDue,
+  });
 };

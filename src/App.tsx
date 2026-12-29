@@ -21,6 +21,7 @@ import {
 import { AndroidPhoneFrame } from './components/simulator/AndroidPhoneFrame.tsx';
 import { StoreBottomNavigation } from './components/simulator/StoreBottomNavigation.tsx';
 import { OwnerSecretDialog } from './components/simulator/OwnerSecretDialog.tsx';
+import { GoogleDriveOnboardingModal } from './components/simulator/GoogleDriveOnboardingModal.tsx';
 import { AndroidCodeInspector } from './components/code-inspector/AndroidCodeInspector.tsx';
 import { PublishModal } from './components/PublishModal.tsx';
 import { ThemeProvider, useTheme } from './context/ThemeContext.tsx';
@@ -60,6 +61,7 @@ function AppContent() {
   const [activeStoreId, setActiveStoreId] = useState<number>(1);
   const [isOwnerDoorOpen, setIsOwnerDoorOpen] = useState(false);
   const [isPublishModalOpen, setIsPublishModalOpen] = useState(false);
+  const [drivePromptTick, setDrivePromptTick] = useState(0);
   const [sqliteWriteError, setSqliteWriteError] = useState<string | null>(null);
 
   const isNativeApp =
@@ -373,6 +375,28 @@ function AppContent() {
     }
   };
 
+  const currentPrefsForDrive = db.getSharedPreferences();
+  const driveAccountScopeKey = currentPrefsForDrive.cloud_store_id || String(currentPrefsForDrive.store_id || activeStoreId || '');
+  const isAuthScreenNow = currentScreen === 'login' || currentScreen === 'register' || currentScreen === 'owner';
+  const drivePromptShownKeys = Array.isArray(currentPrefsForDrive.google_drive_prompt_shown_keys)
+    ? currentPrefsForDrive.google_drive_prompt_shown_keys
+    : [];
+  const shouldShowDriveOnboarding = Boolean(
+    drivePromptTick >= 0 &&
+    !isAuthScreenNow &&
+    driveAccountScopeKey &&
+    !currentPrefsForDrive.google_drive_connected &&
+    !drivePromptShownKeys.includes(driveAccountScopeKey)
+  );
+  const driveOnboardingModal = (
+    <GoogleDriveOnboardingModal
+      isOpen={shouldShowDriveOnboarding}
+      accountScopeKey={driveAccountScopeKey}
+      onDismiss={() => setDrivePromptTick((t) => t + 1)}
+      onConnected={() => setDrivePromptTick((t) => t + 1)}
+    />
+  );
+
   if (isNativeApp) {
     return (
       <div
@@ -412,6 +436,7 @@ function AppContent() {
             navigateTo('owner');
           }}
         />
+        {driveOnboardingModal}
       </div>
     );
   }
@@ -666,6 +691,8 @@ function AppContent() {
           navigateTo('owner');
         }}
       />
+
+      {driveOnboardingModal}
 
       {/* Publish & APK Modal */}
       <PublishModal

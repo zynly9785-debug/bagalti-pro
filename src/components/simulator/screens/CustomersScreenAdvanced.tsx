@@ -414,6 +414,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
     const text = formatPaymentReminderShareText({
       storeName,
       customer,
+      customTemplate: db.getSharedPreferences().custom_payment_reminder_template,
     });
     openShareDispatchForText({
       customer,

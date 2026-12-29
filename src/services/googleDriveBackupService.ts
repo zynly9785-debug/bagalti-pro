@@ -452,24 +452,22 @@ export function buildStoreDriveKey(prefs: SharedPreferences): string {
  * so restore & folder resolution find existing backups created before or after cloud login.
  */
 export function getCandidateStoreKeys(prefs: SharedPreferences): { primary: string; alternates: string[] } {
-  const set = new Set<string>();
-  const primary = prefs.google_drive_store_key?.trim() || buildStoreDriveKey(prefs);
-  set.add(primary);
-
-  const cloudKey = prefs.cloud_store_id?.trim()
-    ? `store_${prefs.cloud_store_id.trim().replace(/[^a-zA-Z0-9_-]/g, '_')}`
-    : null;
-  if (cloudKey) set.add(cloudKey);
-
-  const localId = prefs.store_id || 1;
-  set.add(`store_local_${localId}`);
-  if (prefs.google_drive_store_key?.trim() && buildStoreDriveKey(prefs) !== prefs.google_drive_store_key.trim()) {
-    set.add(buildStoreDriveKey(prefs));
+  const cloudId = prefs.cloud_store_id?.trim();
+  if (cloudId) {
+    // STRICT STORE ISOLATION (v1.5.0): when a store has a cloud_store_id, NEVER scan
+    // generic store_local_1 folders (which could belong to a different merchant on this
+    // or another phone sharing the same Google account).
+    const authoritativeCloudKey = `store_${cloudId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    return {
+      primary: authoritativeCloudKey,
+      alternates: [],
+    };
   }
-
+  const localId = prefs.store_id || 1;
+  const localKey = `store_local_${localId}`;
   return {
-    primary,
-    alternates: Array.from(set).filter((k) => k !== primary),
+    primary: localKey,
+    alternates: [],
   };
 }
 
@@ -1014,54 +1012,12 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
   };
 
   const runSafeRetentionPruning = async (storeFolderId: string, storeKey: string, newlyUploadedFileId: string) => {
-    if (typeof plugin.deleteFile !== 'function' || syncing === false) return 0;
-    try {
-      const prefs = deps.getPrefs();
-      const { dailyRetainCount, fullCheckpointRetainCount } = normalizeDriveRetentionConfig({
-        dailyRetainCount: prefs.google_drive_retention_daily_count,
-        fullCheckpointRetainCount: prefs.google_drive_retention_full_count,
-      });
-      const listRes = await plugin.listFiles({ storeFolderId });
-      const metas = (listRes.files || [])
-        .filter((f) => isSupportedDriveBackupFileName(f.name))
-        .map((f) => mapDriveFileInfo(f, storeFolderId, storeKey))
-        .map((f) => ({
-          fileId: f.fileId,
-          name: f.name,
-          dateKey: f.dateKey,
-          sizeBytes: f.sizeBytes,
-          modifiedTime: f.modifiedTime,
-          backupKind: f.backupKind || inferBackupKindFromName(f.name),
-          baseSnapshotFileName: f.baseSnapshotFileName || null,
-          baseSnapshotId: f.baseSnapshotId || null,
-          isHealthy: true,
-        }));
-      const plan = computeSafeDriveRetentionPlan({
-        files: metas,
-        newlyUploadedFileId,
-        dailyRetainCount,
-        fullCheckpointRetainCount,
-        isBusy: false,
-      });
-      let pruned = 0;
-      for (const obsolete of plan.pruneFiles) {
-        try {
-          await plugin.deleteFile({ fileId: obsolete.fileId });
-          pruned += 1;
-        } catch {
-          // Non-fatal; never fail a confirmed upload because pruning skipped an old file
-        }
-      }
-      if (pruned > 0) {
-        await deps.savePrefs({
-          google_drive_last_pruned_count: pruned,
-          google_drive_last_pruned_at: nowFn().toISOString(),
-        });
-      }
-      return pruned;
-    } catch {
-      return 0;
-    }
+    // Zero auto-deletion policy (v1.5.0): NEVER automatically delete daily or weekly backups.
+    // Older backups remain preserved until the user explicitly selects and confirms deletion.
+    void storeFolderId;
+    void storeKey;
+    void newlyUploadedFileId;
+    return 0;
   };
 
   const performUpload = async (options?: {
@@ -1560,9 +1516,20 @@ export function createGoogleDriveBackupService(deps: DriveBackupServiceDeps) {
     lastErrorKind = null;
     lastDuplicateFolderCount = 0;
     lastKnownAlternateFolders = [];
+    const prevStoreKey = deps.getPrefs().google_drive_store_key;
+    if (prevStoreKey) {
+      baseCacheMemory.delete(prevStoreKey);
+      try {
+        localStorage.removeItem(getBaseCacheKey(prevStoreKey));
+      } catch {
+        // ignore storage errors
+      }
+    }
+    baseCacheMemory.clear();
     await deps.savePrefs({
       google_drive_connected: false,
       google_drive_email: '',
+      google_drive_store_key: '',
       google_drive_root_folder_id: '',
       google_drive_backups_folder_id: '',
       google_drive_store_folder_id: '',
