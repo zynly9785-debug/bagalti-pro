@@ -22,6 +22,8 @@ import { AndroidPhoneFrame } from './components/simulator/AndroidPhoneFrame.tsx'
 import { StoreBottomNavigation } from './components/simulator/StoreBottomNavigation.tsx';
 import { OwnerSecretDialog } from './components/simulator/OwnerSecretDialog.tsx';
 import { GoogleDriveOnboardingModal } from './components/simulator/GoogleDriveOnboardingModal.tsx';
+import { ForceUpdateScreen, OptionalUpdateBanner } from './components/simulator/ForceUpdateScreen.tsx';
+import { checkAppUpdate, UPDATE_RESUME_MIN_INTERVAL_MS, type AppUpdateDecision } from './services/appUpdateService.ts';
 import { AndroidCodeInspector } from './components/code-inspector/AndroidCodeInspector.tsx';
 import { PublishModal } from './components/PublishModal.tsx';
 import { ThemeProvider, useTheme } from './context/ThemeContext.tsx';
@@ -62,6 +64,9 @@ function AppContent() {
   const [isOwnerDoorOpen, setIsOwnerDoorOpen] = useState(false);
   const [isPublishModalOpen, setIsPublishModalOpen] = useState(false);
   const [drivePromptTick, setDrivePromptTick] = useState(0);
+  const [updateDecision, setUpdateDecision] = useState<AppUpdateDecision | null>(null);
+  const [optionalBannerDismissed, setOptionalBannerDismissed] = useState(false);
+  const lastUpdateCheckAtRef = React.useRef<number>(0);
   const [sqliteWriteError, setSqliteWriteError] = useState<string | null>(null);
 
   const isNativeApp =
@@ -203,6 +208,43 @@ function AppContent() {
     };
   }, []);
 
+  const runCentralUpdateCheck = useCallback(async (force = false): Promise<boolean> => {
+    const nowMs = Date.now();
+    if (!force && lastUpdateCheckAtRef.current > 0 && nowMs - lastUpdateCheckAtRef.current < UPDATE_RESUME_MIN_INTERVAL_MS) {
+      return updateDecision?.status === 'force';
+    }
+    lastUpdateCheckAtRef.current = nowMs;
+    try {
+      const decision = await checkAppUpdate();
+      setUpdateDecision(decision);
+      if (decision.status === 'optional') {
+        setOptionalBannerDismissed(false);
+      }
+      return decision.status === 'force';
+    } catch {
+      return updateDecision?.status === 'force';
+    }
+  }, [updateDecision?.status]);
+
+  useEffect(() => {
+    void runCentralUpdateCheck(true);
+    if (!Capacitor.isNativePlatform()) return;
+    let handle: { remove: () => Promise<void> } | null = null;
+    CapApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) {
+        void runCentralUpdateCheck(false);
+      }
+    }).then((h) => {
+      handle = h;
+    });
+    return () => {
+      if (handle) {
+        void handle.remove();
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     const onWriteError = (event: Event) => {
       const detail = (event as CustomEvent<{ message?: string }>).detail;
@@ -213,6 +255,7 @@ function AppContent() {
   }, []);
 
   const navigateTo = (screen: string, params: Record<string, any> = {}, replaceHistory = false) => {
+    if (updateDecision?.status === 'force') return;
     const prefs = db.getSharedPreferences();
     if (prefs.store_id) {
       setActiveStoreId(prefs.store_id);
@@ -227,6 +270,10 @@ function AppContent() {
   };
 
   const handleBack = useCallback(() => {
+    if (updateDecision?.status === 'force') {
+      if (isNativeApp) CapApp.exitApp();
+      return;
+    }
     setScreenHistory((prev) => {
       if (prev.length > 1) {
         const nextHistory = [...prev];
@@ -242,7 +289,7 @@ function AppContent() {
       setCurrentScreen('dashboard');
       return prev;
     });
-  }, [currentScreen, isNativeApp]);
+  }, [currentScreen, isNativeApp, updateDecision?.status]);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
@@ -397,11 +444,30 @@ function AppContent() {
     />
   );
 
+  if (updateDecision?.status === 'force') {
+    return (
+      <ForceUpdateScreen
+        config={updateDecision.config}
+        installedVersionCode={updateDecision.installedVersionCode}
+        onRetry={() => runCentralUpdateCheck(true)}
+      />
+    );
+  }
+
+  const optionalUpdateBanner =
+    updateDecision?.status === 'optional' && !optionalBannerDismissed ? (
+      <OptionalUpdateBanner
+        config={updateDecision.config}
+        onDismiss={() => setOptionalBannerDismissed(true)}
+      />
+    ) : null;
+
   if (isNativeApp) {
     return (
       <div
         className={`h-[100dvh] w-full flex flex-col overflow-hidden selection:bg-[#C9A961]/30 transition-colors duration-200 ${theme.screenBg}`}
       >
+        {optionalUpdateBanner}
         {sqliteWriteError && (
           <div
             role="alert"
@@ -540,6 +606,7 @@ function AppContent() {
                 onHome={handleHome}
                 onRecents={handleRecents}
               >
+                {optionalUpdateBanner}
                 {renderActiveScreen()}
               </AndroidPhoneFrame>
             </div>

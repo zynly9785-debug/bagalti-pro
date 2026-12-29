@@ -1,0 +1,10 @@
+{
+  "configVersion": 1,
+  "enabled": true,
+  "forceUpdate": true,
+  "latestVersionCode": 98,
+  "minimumVersionCode": 98,
+  "downloadUrl": "https://github.com/zynly9785-debug/bagalti-pro/releases/latest/download/baqalaty.apk",
+  "message": "يتوفر تحديث جديد إلزامي لبقالتي برو. يرجى تحديث التطبيق للاستمرار في العمل وحماية بيانات متجرك.",
+  "releaseNotes": "تحسينات مهمة في النسخ الاحتياطي المعزول لمتجرك، وميزات استعادة البيانات، وإصلاحات لاستقرار التطبيق."
+}
