@@ -4,8 +4,9 @@
  */
 
 import { Capacitor } from '@capacitor/core';
-import { User, Product, Customer, CustomerPayment, CustomerLedgerEntry, CustomerPaymentPlan, CustomerCommunication, CustomerMergeRecord, CustomerCreditTransaction, DrawerShift, DrawerCloseReportSnapshot, StoreNotification, Sale, SaleItem, ReturnItem, SubscriptionPackage, SharedPreferences, ParkedSale, Expense, ShareOutboxItem } from '../types/index.ts';
+import { User, Product, Customer, CustomerPayment, CustomerLedgerEntry, CustomerPaymentPlan, CustomerCommunication, CustomerMergeRecord, CustomerCreditTransaction, DrawerShift, DrawerCloseReportSnapshot, StoreNotification, Sale, SaleItem, ReturnItem, SubscriptionPackage, SharedPreferences, ParkedSale, Expense, ShareOutboxItem, PaymentMethod, PaymentSplit, ReturnRefundMethod, ReturnProductCondition } from '../types/index.ts';
 import { calculateZReportBreakdown, formatCurrency } from '../utils/pureLogic.ts';
+import { calculateUnifiedDrawerSummary, calculateUnifiedProfitReport, isBankTransferMethod, isNetworkPaymentMethod, resolveReturnSettlementBreakdown, resolveSalePaymentBreakdown, type UnifiedProfitReport } from '../utils/accountingEngine.ts';
 import { isStoreRestricted, validateFullNameParts } from '../utils/appRules.ts';
 import { NativeSqliteStore, type OutboxStatus, type SyncOutboxEvent } from './NativeSqliteStore.ts';
 
@@ -1059,10 +1060,11 @@ export class SQLiteDatabaseHelper {
     const paid = roundMoney(Number(amount));
     if (!Number.isFinite(paid) || paid <= 0) throw new Error('مبلغ السداد غير صالح');
     const payments = this.state.customer_payments || [];
-    const receiptNumber = options.idempotencyKey || `RCPT-${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}-${store_id}-${customerId}`;
-    const existingPayment = payments.find(
-      (p) => p.store_id === store_id && (p.receipt_number === receiptNumber || (options.idempotencyKey && p.idempotency_key === options.idempotencyKey)),
-    );
+    const nextSeqId = payments.length ? Math.max(...payments.map((p) => p.id)) + 1 : 1;
+    const receiptNumber = options.idempotencyKey || `RCPT-${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}-${store_id}-${customerId}-${nextSeqId}`;
+    const existingPayment = options.idempotencyKey
+      ? payments.find((p) => p.store_id === store_id && (p.receipt_number === receiptNumber || p.idempotency_key === options.idempotencyKey))
+      : undefined;
     if (existingPayment) {
       return existingPayment;
     }
@@ -1753,7 +1755,8 @@ export class SQLiteDatabaseHelper {
     discount_amount?: number;
     paid_amount: number;
     remaining_amount: number;
-    payment_type: 'نقداً' | 'آجل' | 'شبكة';
+    payment_type: PaymentMethod;
+    payment_splits?: PaymentSplit[];
     credit_override?: { approved: boolean; approver: string; reason: string };
     items: { product_id: number; product_name?: string; qty: number; price: number }[];
   }): { sale: Sale; items: SaleItem[]; customerCreated?: Customer } {
@@ -1777,7 +1780,28 @@ export class SQLiteDatabaseHelper {
     if (!Number.isFinite(params.paid_amount) || params.paid_amount < 0 || params.paid_amount > params.total_amount + 0.01) throw new Error('المبلغ المدفوع يجب أن يكون بين صفر وإجمالي الفاتورة');
     const expectedRemaining = Math.round(Math.max(0, params.total_amount - params.paid_amount) * 100) / 100;
     if (!Number.isFinite(params.remaining_amount) || params.remaining_amount < 0 || Math.abs(params.remaining_amount - expectedRemaining) > 0.01) throw new Error('المبلغ المتبقي غير متوافق مع الإجمالي والمدفوع');
-    if (params.payment_type === 'نقداً' && expectedRemaining > 0.01) throw new Error('الفاتورة ذات المبلغ المتبقي يجب تسجيلها كبيع آجل');
+    if ((params.payment_type === 'نقداً' || params.payment_type === 'شبكة' || params.payment_type === 'تحويل بنكي') && expectedRemaining > 0.01) {
+      throw new Error('الفاتورة ذات المبلغ المتبقي يجب تسجيلها كبيع آجل أو دفع مختلط');
+    }
+    let normalizedSplits: PaymentSplit[] | undefined;
+    if (params.payment_type === 'دفع مختلط') {
+      if (!params.payment_splits || !params.payment_splits.length) {
+        throw new Error('يرجى إدخال تفاصيل تقسيم الدفع المختلط');
+      }
+      const splitResult = resolveSalePaymentBreakdown({
+        total_amount: params.total_amount,
+        paid_amount: params.paid_amount,
+        remaining_amount: params.remaining_amount,
+        payment_type: params.payment_type,
+        payment_splits: params.payment_splits,
+        validateStrict: true,
+      });
+      const nonCreditPaid = roundMoney(splitResult.cashPaid + splitResult.networkPaid + splitResult.bankPaid);
+      if (Math.abs(nonCreditPaid - roundMoney(params.paid_amount)) > 0.01) {
+        throw new Error('مجموع المدفوع في الدفع المختلط لا يطابق المبلغ المدفوع بالفاتورة');
+      }
+      normalizedSplits = splitResult.normalizedSplits;
+    }
     const now = new Date();
     const formattedDate = `${now.toISOString().split('T')[0]} ${now.toTimeString().split(' ')[0]}`;
 
@@ -1857,6 +1881,7 @@ export class SQLiteDatabaseHelper {
       initial_paid_amount: params.paid_amount,
       remaining_amount: posRemainingAfterCredit,
       payment_type: params.payment_type,
+      ...(normalizedSplits ? { payment_splits: normalizedSplits } : {}),
       ...(posCreditUsed > 0 || posCreditBefore > 0 ? { credit_balance_before: posCreditBefore, credit_balance_used: posCreditUsed, credit_balance_after: posCreditAfter } : {}),
       created_at: formattedDate,
       operator_name: activeShift?.operator_name,
@@ -2016,6 +2041,9 @@ export class SQLiteDatabaseHelper {
     product_id: number;
     qty: number;
     amount?: number;
+    refund_method?: ReturnRefundMethod;
+    condition?: ReturnProductCondition;
+    notes?: string;
   }) {
     this.assertStoreWritable(params.store_id);
     if (!Number.isFinite(params.qty) || params.qty <= 0) throw new Error('كمية المرتجع غير صالحة');
@@ -2024,7 +2052,8 @@ export class SQLiteDatabaseHelper {
     if ((sale.customer_id ?? null) !== params.customer_id) throw new Error('العميل المحدد لا يطابق العميل المسجل في الفاتورة');
     const soldItems = this.state.sale_items.filter(i => i.sale_id === params.sale_id && i.product_id === params.product_id);
     if (!soldItems.length) throw new Error('الصنف غير موجود في الفاتورة المحددة');
-    if (!this.state.products.some((product) => product.id === params.product_id && product.store_id === params.store_id)) throw new Error('الصنف لا يتبع هذا المتجر');
+    const targetProduct = this.state.products.find((product) => product.id === params.product_id && product.store_id === params.store_id);
+    if (!targetProduct) throw new Error('الصنف لا يتبع هذا المتجر');
     const soldQty = soldItems.reduce((sum, item) => sum + item.qty, 0);
     const lineGross = soldItems.reduce((sum, item) => sum + item.qty * item.price, 0);
     const invoiceGross = this.state.sale_items.filter((item) => item.sale_id === params.sale_id).reduce((sum, item) => sum + item.qty * item.price, 0);
@@ -2040,10 +2069,125 @@ export class SQLiteDatabaseHelper {
     const amount = params.qty >= remainingQty - 1e-9
       ? Math.round(remainingLineNet * 100) / 100
       : Math.round((lineNet * params.qty / soldQty) * 100) / 100;
+
+    // Preserve historical unit cost captured at the moment of sale
+    const totalLineHistoricalCost = soldItems.reduce((sum, item) => {
+      const unitCost = typeof item.cost_price_at_sale === 'number' && Number.isFinite(item.cost_price_at_sale)
+        ? item.cost_price_at_sale
+        : targetProduct.cost_price;
+      return sum + unitCost * item.qty;
+    }, 0);
+    const costAtReturn = soldQty > 0 ? roundMoney(totalLineHistoricalCost / soldQty) : roundMoney(targetProduct.cost_price);
+
+    const condition: ReturnProductCondition = params.condition === 'damaged' ? 'damaged' : 'resellable';
+    const cleanNotes = params.notes?.trim() ? params.notes.trim().slice(0, 300) : undefined;
     const activeShift = this.getActiveDrawerShift(params.store_id);
     const newId = this.state.returns.length ? Math.max(...this.state.returns.map((r) => r.id)) + 1 : 1;
     const now = new Date();
     const dateStr = `${now.toISOString().split('T')[0]} ${now.toTimeString().split(' ')[0]}`;
+
+    // Resolve customer before calculating settlement so invalid requests fail cleanly before mutation
+    let updatedCustomers = [...this.state.customers];
+    const customer = params.customer_id
+      ? updatedCustomers.find((item) => item.id === params.customer_id && item.store_id === params.store_id)
+      : undefined;
+    if (params.customer_id && !customer) throw new Error('العميل المسجل في الفاتورة غير موجود');
+
+    if (params.refund_method === 'تخفيض دين' && !customer) {
+      throw new Error('لا يمكن اختيار تخفيض الدين لفاتورة غير مرتبطة بعميل');
+    }
+    if (params.refund_method === 'رصيد عميل' && !customer) {
+      throw new Error('لا يمكن إضافة رصيد عميل لفاتورة غير مرتبطة بعميل');
+    }
+
+    const creditTxs = [...(this.state.customer_credit_transactions || [])];
+    const originalCreditUsed = roundMoney(Math.max(0, sale.credit_balance_used || 0));
+    const alreadyRestoredCredit = creditTxs
+      .filter((tx) => tx.store_id === params.store_id && tx.sale_id === sale.id && (tx.kind === 'return_credit_restored' || tx.kind === 'sale_cancel_credit_restored'))
+      .reduce((sum, tx) => sum + (tx.amount || 0), 0);
+    const unrestoredCredit = roundMoney(Math.max(0, originalCreditUsed - alreadyRestoredCredit));
+
+    let debtCreditAmount = 0;
+    let invoiceRemainingReduction = 0;
+    let creditRestoredAmount = 0;
+    let cashRefundAmount = 0;
+    let networkRefundAmount = 0;
+    let bankRefundAmount = 0;
+    let customerCreditAdded = 0;
+    let resolvedRefundMethod: ReturnRefundMethod;
+
+    if (params.refund_method === 'تخفيض دين' && customer) {
+      resolvedRefundMethod = 'تخفيض دين';
+      debtCreditAmount = roundMoney(Math.min(amount, Math.max(0, customer.total_debt)));
+      invoiceRemainingReduction = roundMoney(Math.min(debtCreditAmount, Math.max(0, sale.remaining_amount)));
+      const afterDebt = roundMoney(Math.max(0, amount - debtCreditAmount));
+      customerCreditAdded = afterDebt;
+    } else {
+      // For all other modes, settle unpaid debt on THIS invoice first, then restore credit used on THIS invoice.
+      debtCreditAmount = customer
+        ? roundMoney(Math.min(amount, Math.max(0, sale.remaining_amount), Math.max(0, customer.total_debt)))
+        : 0;
+      invoiceRemainingReduction = debtCreditAmount;
+      const afterDebtCredit = roundMoney(Math.max(0, amount - debtCreditAmount));
+      creditRestoredAmount = customer
+        ? roundMoney(Math.min(afterDebtCredit, unrestoredCredit))
+        : 0;
+      const refundPool = roundMoney(Math.max(0, afterDebtCredit - creditRestoredAmount));
+
+      if (params.refund_method === 'رصيد عميل' && customer) {
+        resolvedRefundMethod = 'رصيد عميل';
+        customerCreditAdded = refundPool;
+      } else if (params.refund_method === 'شبكة') {
+        resolvedRefundMethod = 'شبكة';
+        networkRefundAmount = refundPool;
+      } else if (params.refund_method === 'تحويل بنكي') {
+        resolvedRefundMethod = 'تحويل بنكي';
+        bankRefundAmount = refundPool;
+      } else if (params.refund_method === 'نقداً') {
+        resolvedRefundMethod = 'نقداً';
+        cashRefundAmount = refundPool;
+      } else if (isNetworkPaymentMethod(sale.payment_type)) {
+        resolvedRefundMethod = refundPool > 0 ? 'شبكة' : (debtCreditAmount > 0 ? 'تخفيض دين' : 'رصيد عميل');
+        networkRefundAmount = refundPool;
+      } else if (isBankTransferMethod(sale.payment_type)) {
+        resolvedRefundMethod = refundPool > 0 ? 'تحويل بنكي' : (debtCreditAmount > 0 ? 'تخفيض دين' : 'رصيد عميل');
+        bankRefundAmount = refundPool;
+      } else if (sale.payment_type === 'دفع مختلط' && sale.payment_splits?.length) {
+        // Auto-split refund safely so cash returned never exceeds cash originally collected on this invoice.
+        const saleSplit = resolveSalePaymentBreakdown({
+          total_amount: sale.total_amount,
+          paid_amount: sale.paid_amount,
+          remaining_amount: sale.remaining_amount,
+          payment_type: sale.payment_type,
+          payment_splits: sale.payment_splits,
+        });
+        const salePriorReturns = this.state.returns.filter((r) => r.store_id === params.store_id && r.type === 'invoice' && r.sale_id === sale.id);
+        const priorCashRefunded = salePriorReturns.reduce((s, r) => s + resolveReturnSettlementBreakdown(r, sale).cashRefund, 0);
+        const priorNetRefunded = salePriorReturns.reduce((s, r) => s + resolveReturnSettlementBreakdown(r, sale).networkRefund, 0);
+        const priorBankRefunded = salePriorReturns.reduce((s, r) => s + resolveReturnSettlementBreakdown(r, sale).bankRefund, 0);
+        let left = refundPool;
+        const cashRoom = roundMoney(Math.max(0, saleSplit.cashPaid - priorCashRefunded));
+        cashRefundAmount = roundMoney(Math.min(left, cashRoom));
+        left = roundMoney(Math.max(0, left - cashRefundAmount));
+        const netRoom = roundMoney(Math.max(0, saleSplit.networkPaid - priorNetRefunded));
+        networkRefundAmount = roundMoney(Math.min(left, netRoom));
+        left = roundMoney(Math.max(0, left - networkRefundAmount));
+        const bankRoom = roundMoney(Math.max(0, saleSplit.bankPaid - priorBankRefunded));
+        bankRefundAmount = roundMoney(Math.min(left, bankRoom));
+        left = roundMoney(Math.max(0, left - bankRefundAmount));
+        if (left > 0) cashRefundAmount = roundMoney(cashRefundAmount + left);
+        resolvedRefundMethod = cashRefundAmount >= networkRefundAmount && cashRefundAmount >= bankRefundAmount && cashRefundAmount > 0
+          ? 'نقداً'
+          : networkRefundAmount >= bankRefundAmount && networkRefundAmount > 0
+            ? 'شبكة'
+            : bankRefundAmount > 0
+              ? 'تحويل بنكي'
+              : (debtCreditAmount > 0 ? 'تخفيض دين' : 'رصيد عميل');
+      } else {
+        resolvedRefundMethod = refundPool > 0 ? 'نقداً' : (debtCreditAmount > 0 ? 'تخفيض دين' : 'رصيد عميل');
+        cashRefundAmount = refundPool;
+      }
+    }
 
     const returnRecord: ReturnItem = {
       id: newId,
@@ -2053,49 +2197,37 @@ export class SQLiteDatabaseHelper {
       product_id: params.product_id,
       qty: params.qty,
       amount,
-      cash_refund_amount: 0,
-      debt_credit_amount: 0,
+      cash_refund_amount: cashRefundAmount,
+      network_refund_amount: networkRefundAmount,
+      bank_refund_amount: bankRefundAmount,
+      debt_credit_amount: debtCreditAmount,
+      credit_balance_restored: creditRestoredAmount,
+      customer_credit_added: customerCreditAdded,
+      refund_method: resolvedRefundMethod,
+      condition,
+      cost_at_return: costAtReturn,
+      ...(cleanNotes ? { notes: cleanNotes } : {}),
       type: 'invoice',
       created_at: dateStr,
       operator_name: activeShift?.operator_name,
       shift_id: activeShift?.id,
     };
 
-    // Restore product stock
-    const updatedProducts = this.state.products.map((p) => {
-      if (p.id === params.product_id && p.store_id === params.store_id) {
-        return { ...p, quantity: p.quantity + params.qty };
-      }
-      return p;
-    });
+    // Restore product stock ONLY when the returned item is resellable (never return damaged stock as sellable!).
+    const updatedProducts = condition === 'resellable'
+      ? this.state.products.map((p) => {
+          if (p.id === params.product_id && p.store_id === params.store_id) {
+            return { ...p, quantity: p.quantity + params.qty };
+          }
+          return p;
+        })
+      : this.state.products;
 
-    // Apply the return to this invoice's unpaid balance first; only the excess is a cash refund.
-    let updatedCustomers = [...this.state.customers];
-    const customer = params.customer_id
-      ? updatedCustomers.find((item) => item.id === params.customer_id && item.store_id === params.store_id)
-      : undefined;
-    if (params.customer_id && !customer) throw new Error('العميل المسجل في الفاتورة غير موجود');
-    const creditTxs = [...(this.state.customer_credit_transactions || [])];
-    const debtCreditAmount = customer
-      ? roundMoney(Math.min(amount, Math.max(0, sale.remaining_amount), Math.max(0, customer.total_debt)))
-      : 0;
-    const afterDebtCredit = roundMoney(Math.max(0, amount - debtCreditAmount));
-    const originalCreditUsed = roundMoney(Math.max(0, sale.credit_balance_used || 0));
-    const alreadyRestoredCredit = creditTxs
-      .filter((tx) => tx.store_id === params.store_id && tx.sale_id === sale.id && (tx.kind === 'return_credit_restored' || tx.kind === 'sale_cancel_credit_restored'))
-      .reduce((sum, tx) => sum + (tx.amount || 0), 0);
-    const unrestoredCredit = roundMoney(Math.max(0, originalCreditUsed - alreadyRestoredCredit));
-    const creditRestoredAmount = customer
-      ? roundMoney(Math.min(afterDebtCredit, unrestoredCredit))
-      : 0;
-    const cashRefundAmount = roundMoney(Math.max(0, afterDebtCredit - creditRestoredAmount));
-    returnRecord.debt_credit_amount = debtCreditAmount;
-    returnRecord.credit_balance_restored = creditRestoredAmount;
-    returnRecord.cash_refund_amount = cashRefundAmount;
-
-    if (customer && (debtCreditAmount > 0 || creditRestoredAmount > 0)) {
+    const totalCreditToAdd = roundMoney(creditRestoredAmount + customerCreditAdded);
+    if (customer && (debtCreditAmount > 0 || totalCreditToAdd > 0)) {
       const custCreditBefore = roundMoney(Math.max(0, customer.credit_balance || 0));
-      const custCreditAfter = roundMoney(custCreditBefore + creditRestoredAmount);
+      const custCreditMid = roundMoney(custCreditBefore + creditRestoredAmount);
+      const custCreditAfter = roundMoney(custCreditMid + customerCreditAdded);
       updatedCustomers = updatedCustomers.map((c) => {
         if (c.id === params.customer_id && c.store_id === params.store_id) {
           return {
@@ -2117,10 +2249,28 @@ export class SQLiteDatabaseHelper {
           payment_id: null,
           return_id: returnRecord.id,
           balance_before: custCreditBefore,
-          balance_after: custCreditAfter,
+          balance_after: custCreditMid,
           source: `مرتجع فاتورة رقم INV-${sale.id}`,
           idempotency_key: `RET-${returnRecord.id}:credit_restore`,
           notes: 'إعادة مبلغ مستخدم من الرصيد الدائن بسبب المرتجع',
+        });
+        if (tx) creditTxs.unshift(tx);
+      }
+      if (customerCreditAdded > 0) {
+        const tx = this.buildNextCreditTx(creditTxs, {
+          store_id: params.store_id,
+          customer_id: customer.id,
+          kind: 'return_credit_added',
+          amount: customerCreditAdded,
+          created_at: dateStr,
+          sale_id: sale.id,
+          payment_id: null,
+          return_id: returnRecord.id,
+          balance_before: custCreditMid,
+          balance_after: custCreditAfter,
+          source: `مرتجع فاتورة رقم INV-${sale.id}`,
+          idempotency_key: `RET-${returnRecord.id}:credit_added`,
+          notes: cleanNotes || 'إضافة رصيد دائن للعميل من مرتجع فاتورة',
         });
         if (tx) creditTxs.unshift(tx);
       }
@@ -2130,12 +2280,15 @@ export class SQLiteDatabaseHelper {
     const nextLedgerId = () => ledger.length ? Math.max(...ledger.map((e) => e.id)) + 1 : 1;
     if (params.customer_id && debtCreditAmount > 0) ledger.unshift({ id: nextLedgerId(),
       store_id: params.store_id, customer_id: params.customer_id, date: dateStr, reference: `RET-${returnRecord.id}`,
-      description: 'مرتجع من فاتورة', debit: 0, credit: debtCreditAmount, kind: 'return', source_id: returnRecord.id });
+      description: condition === 'damaged' ? 'مرتجع فاتورة (تالف)' : 'مرتجع من فاتورة', debit: 0, credit: debtCreditAmount, kind: 'return', source_id: returnRecord.id });
     if (params.customer_id && creditRestoredAmount > 0) ledger.unshift({ id: nextLedgerId(),
       store_id: params.store_id, customer_id: params.customer_id, date: dateStr, reference: `RET-${returnRecord.id}`,
       description: 'إعادة رصيد دائن من مرتجع فاتورة', debit: 0, credit: creditRestoredAmount, kind: 'credit_restored', source_id: returnRecord.id });
+    if (params.customer_id && customerCreditAdded > 0) ledger.unshift({ id: nextLedgerId(),
+      store_id: params.store_id, customer_id: params.customer_id, date: dateStr, reference: `RET-${returnRecord.id}`,
+      description: 'إضافة رصيد عميل من مرتجع فاتورة', debit: 0, credit: customerCreditAdded, kind: 'credit_added', source_id: returnRecord.id });
     const updatedSales = this.state.sales.map((item) => item.id === sale.id
-      ? { ...item, remaining_amount: roundMoney(Math.max(0, item.remaining_amount - debtCreditAmount)) }
+      ? { ...item, remaining_amount: roundMoney(Math.max(0, item.remaining_amount - invoiceRemainingReduction)) }
       : item);
     this.persist({
       ...this.state,
@@ -2210,37 +2363,48 @@ export class SQLiteDatabaseHelper {
     return this.state.returns.filter((r) => r.store_id === store_id);
   }
 
+  /** Unified profit report shared by Dashboard, Reports, and Shift Closing. */
+  public getProfitReport(store_id: number, fromDate?: string, toDate?: string): UnifiedProfitReport {
+    const inDateRange = (value: string) => {
+      const day = value.slice(0, 10);
+      if (fromDate && day < fromDate) return false;
+      if (toDate && day > toDate) return false;
+      return true;
+    };
+    const sales = this.getSales(store_id).filter((s) => inDateRange(s.created_at));
+    const returns = this.getReturns(store_id).filter((r) => inDateRange(r.created_at));
+    const expenses = this.getExpenses(store_id).filter((e) => {
+      const day = (e.date || e.created_at || '').slice(0, 10);
+      if (fromDate && day < fromDate) return false;
+      if (toDate && day > toDate) return false;
+      return true;
+    });
+    const relevantSaleIds = new Set<number>([
+      ...sales.map((s) => s.id),
+      ...returns.map((r) => r.sale_id).filter((id): id is number => id !== null),
+    ]);
+    const saleItems = this.state.sale_items.filter((item) => relevantSaleIds.has(item.sale_id));
+    const products = this.state.products.filter((p) => p.store_id === store_id);
+    return calculateUnifiedProfitReport({ sales, saleItems, returns, expenses, products });
+  }
+
   // --- Dashboard Statistics (Enforcing WHERE store_id = ?) ---
   public getDashboardStats(store_id: number) {
     const today = new Date().toISOString().split('T')[0];
-    const storeSales = this.getSales(store_id);
-    const todaySales = storeSales.filter((s) => s.created_at.startsWith(today));
-
-    const todaySalesTotal = todaySales.reduce((acc, s) => acc + s.total_amount, 0);
-    const invoiceCount = todaySales.length;
-
+    const profit = this.getProfitReport(store_id, today, today);
     const customers = this.getCustomers(store_id);
-    const totalDebt = customers.reduce((acc, c) => acc + c.total_debt, 0);
-
-    // Calculate profit for today's sales
-    let netProfit = 0;
-    const storeProducts = this.state.products.filter((p) => p.store_id === store_id);
-    const productCostMap = new Map(storeProducts.map((p) => [p.id, p.cost_price]));
-
-    todaySales.forEach((sale) => {
-      const items = this.getSaleItems(sale.id);
-      items.forEach((item) => {
-        const cost = productCostMap.get(item.product_id) || 0;
-        const profitPerUnit = item.price - cost;
-        netProfit += profitPerUnit * item.qty;
-      });
-    });
+    const totalDebt = roundMoney(customers.reduce((acc, c) => acc + c.total_debt, 0));
 
     return {
-      todaySalesTotal,
+      todaySalesTotal: profit.netSalesRevenue,
+      grossSalesTotal: profit.grossSalesRevenue,
+      todayReturnsTotal: profit.returnsRevenue,
+      todayExpensesTotal: profit.operatingExpenses,
       totalDebt,
-      invoiceCount,
-      netProfit,
+      invoiceCount: profit.invoiceCount,
+      grossProfit: profit.grossProfit,
+      netProfit: profit.netProfit,
+      legacyEstimatedCostItemsCount: profit.legacyEstimatedCostItemsCount,
     };
   }
 
@@ -2784,26 +2948,56 @@ export class SQLiteDatabaseHelper {
     const shiftPayments = payments.filter((p) => p.shift_id === shift.id || (!p.shift_id && inPeriod(p.created_at)));
     const shiftReturns = returns.filter((r) => r.shift_id === shift.id || (!r.shift_id && inPeriod(r.created_at)));
     const shiftExpenses = expenses.filter((e) => e.shift_id === shift.id || (!e.shift_id && inPeriod(e.created_at)));
-    const returnsTotal = shiftReturns.reduce((n, r) => n + r.amount, 0);
-    const cashReturnsTotal = shiftReturns.reduce((n, r) => n + (typeof r.cash_refund_amount === 'number' ? r.cash_refund_amount : r.type === 'invoice' ? r.amount : 0), 0);
-    const expensesTotal = shiftExpenses.reduce((n, e) => n + e.amount, 0);
-    const totals = calculateZReportBreakdown(shiftSales, cashReturnsTotal);
-    const cashPayments = shiftPayments.filter((p) => p.method === 'نقداً').reduce((n, p) => n + p.amount, 0);
-    const expectedCash = shift.opening_amount + totals.totalCashSales + cashPayments - cashReturnsTotal - expensesTotal;
+    const drawer = calculateUnifiedDrawerSummary({
+      openingAmount: shift.opening_amount,
+      sales: shiftSales,
+      allSales: sales,
+      payments: shiftPayments,
+      returns: shiftReturns,
+      expenses: shiftExpenses,
+    });
+    const relevantSaleIds = new Set<number>([
+      ...shiftSales.map((s) => s.id),
+      ...shiftReturns.map((r) => r.sale_id).filter((id): id is number => id !== null),
+    ]);
+    const shiftSaleItems = this.state.sale_items.filter((item) => relevantSaleIds.has(item.sale_id));
+    const storeProducts = this.state.products.filter((p) => p.store_id === storeId);
+    const shiftProfit = calculateUnifiedProfitReport({
+      sales: shiftSales,
+      saleItems: shiftSaleItems,
+      returns: shiftReturns,
+      expenses: shiftExpenses,
+      products: storeProducts,
+    });
     return {
       shift,
       sales: shiftSales,
       payments: shiftPayments,
       returns: shiftReturns,
       expenses: shiftExpenses,
-      openingAmount: shift.opening_amount,
-      ...totals,
-      totalReturnsAmount: returnsTotal,
-      cashReturnsTotal,
-      totalExpensesAmount: expensesTotal,
+      openingAmount: drawer.openingAmount,
+      totalSalesVolume: drawer.totalSalesVolume,
+      totalCashSales: drawer.totalCashSales,
+      totalCreditSales: drawer.totalCreditSales,
+      totalNetworkSales: drawer.totalNetworkSales,
+      totalBankSales: drawer.totalBankSales,
+      netCashInDrawer: drawer.netCashInDrawer,
+      totalReturnsAmount: drawer.totalReturnsAmount,
+      cashReturnsTotal: drawer.cashReturnsTotal,
+      networkReturnsTotal: drawer.networkReturnsTotal,
+      bankReturnsTotal: drawer.bankReturnsTotal,
+      debtCreditReturnsTotal: drawer.debtCreditReturnsTotal,
+      customerCreditReturnsTotal: drawer.customerCreditReturnsTotal,
+      totalExpensesAmount: drawer.totalExpensesAmount,
+      cashExpensesTotal: drawer.cashExpensesTotal,
+      nonCashExpensesTotal: drawer.nonCashExpensesTotal,
       totalSalesCount: shiftSales.length,
-      cashPayments,
-      expectedCash,
+      cashPayments: drawer.cashPayments,
+      nonCashPayments: drawer.nonCashPayments,
+      expectedCash: drawer.expectedCash,
+      grossProfit: shiftProfit.grossProfit,
+      netProfit: shiftProfit.netProfit,
+      legacyEstimatedCostItemsCount: shiftProfit.legacyEstimatedCostItemsCount,
     };
   }
 
@@ -2833,10 +3027,16 @@ export class SQLiteDatabaseHelper {
       `• رصيد البداية: ${formatCurrency(report.openingAmount)}`,
       `• المقبوض نقداً من المبيعات: ${formatCurrency(report.totalCashSales)}`,
       `• تحصيل ديون نقدي: ${formatCurrency(report.cashPayments)}`,
+      `• تحصيل ديون غير نقدي: ${formatCurrency(report.nonCashPayments)}`,
       `• مبيعات شبكة: ${formatCurrency(report.totalNetworkSales)}`,
+      `• مبيعات تحويل بنكي: ${formatCurrency(report.totalBankSales)}`,
       `• مبيعات آجلة (ديون): ${formatCurrency(report.totalCreditSales)}`,
+      `• مرتجعات نقدية (مخصومة من الدرج): ${formatCurrency(report.cashReturnsTotal)}`,
       `• إجمالي المرتجعات: ${formatCurrency(report.totalReturnsAmount)}`,
+      `• مصروفات نقدية (مخصومة من الدرج): ${formatCurrency(report.cashExpensesTotal)}`,
       `• إجمالي المصروفات: ${formatCurrency(report.totalExpensesAmount)}`,
+      `• مجمل الربح: ${formatCurrency(report.grossProfit)}`,
+      `• صافي الربح: ${formatCurrency(report.netProfit)}`,
       `• إجمالي حجم المبيعات: ${formatCurrency(report.totalSalesVolume)} (${report.sales.length} فاتورة)`,
       `• النقد المتوقع بالدرج: ${formatCurrency(report.expectedCash)}`,
       `• النقد الفعلي عند الإغلاق: ${formatCurrency(closingAmount)}`,
@@ -2861,9 +3061,17 @@ export class SQLiteDatabaseHelper {
       total_cash_sales: report.totalCashSales,
       total_credit_sales: report.totalCreditSales,
       total_network_sales: report.totalNetworkSales,
+      total_bank_sales: report.totalBankSales,
       cash_payments: report.cashPayments,
+      non_cash_payments: report.nonCashPayments,
       total_returns_amount: report.totalReturnsAmount,
+      cash_returns_amount: report.cashReturnsTotal,
+      non_cash_returns_amount: roundMoney(report.totalReturnsAmount - report.cashReturnsTotal),
       total_expenses_amount: report.totalExpensesAmount,
+      cash_expenses_amount: report.cashExpensesTotal,
+      non_cash_expenses_amount: report.nonCashExpensesTotal,
+      gross_profit: report.grossProfit,
+      net_profit: report.netProfit,
       sales_count: report.sales.length,
       returns_count: report.returns.length,
       expenses_count: report.expenses.length,
@@ -2892,8 +3100,10 @@ export class SQLiteDatabaseHelper {
     const storeSales = this.getSales(store_id).filter((s) => s.created_at.startsWith(datePrefix));
     const storeReturns = this.getReturns(store_id).filter((r) => r.created_at.startsWith(datePrefix));
 
-    const totalReturnsAmount = storeReturns.reduce((acc, r) => acc + (r.amount || 0), 0);
-    const breakdown = calculateZReportBreakdown(storeSales, totalReturnsAmount);
+    const salesById = new Map(this.getSales(store_id).map((s) => [s.id, s]));
+    const totalReturnsAmount = roundMoney(storeReturns.reduce((acc, r) => acc + (r.amount || 0), 0));
+    const cashReturnsAmount = roundMoney(storeReturns.reduce((acc, r) => acc + resolveReturnSettlementBreakdown(r, r.sale_id ? salesById.get(r.sale_id) : undefined).cashRefund, 0));
+    const breakdown = calculateZReportBreakdown(storeSales, cashReturnsAmount);
 
     return {
       date: datePrefix,
@@ -2904,6 +3114,7 @@ export class SQLiteDatabaseHelper {
       totalCreditSales: breakdown.totalCreditSales,
       totalNetworkSales: breakdown.totalNetworkSales,
       totalReturnsAmount,
+      cashReturnsAmount,
       netCashInDrawer: breakdown.netCashInDrawer,
     };
   }

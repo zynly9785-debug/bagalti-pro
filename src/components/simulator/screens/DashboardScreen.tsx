@@ -54,9 +54,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const { isDarkMode, theme } = useTheme();
   const [stats, setStats] = useState({
     todaySalesTotal: 0,
+    grossSalesTotal: 0,
+    todayReturnsTotal: 0,
+    todayExpensesTotal: 0,
     totalDebt: 0,
     invoiceCount: 0,
+    grossProfit: 0,
     netProfit: 0,
+    legacyEstimatedCostItemsCount: 0,
   });
   const [storeName, setStoreName] = useState('بقالة الأمانة');
   const [recentSales, setRecentSales] = useState<any[]>([]);
@@ -390,10 +395,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               </div>
             </div>
             <div className="mt-2">
-              <p className={`text-sm font-extrabold ${isDarkMode ? 'text-emerald-300' : 'text-[#0B3D2E]'}`}>
+              <p className={`text-sm font-extrabold ${stats.netProfit < 0 ? 'text-red-500' : (isDarkMode ? 'text-emerald-300' : 'text-[#0B3D2E]')}`}>
                 {formatCurrency(stats.netProfit)}
               </p>
-              <p className={`text-[9px] font-semibold mt-0.5 ${isDarkMode ? 'text-emerald-400' : 'text-emerald-800'}`}>هامش الربح التقديري</p>
+              <p className={`text-[9px] font-semibold mt-0.5 ${isDarkMode ? 'text-emerald-400' : 'text-emerald-800'}`}>
+                صافي الربح (مجمل: {formatCurrency(stats.grossProfit)})
+              </p>
             </div>
           </div>
         </div>
@@ -642,8 +649,20 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
             <div className={`rounded-2xl p-3 border space-y-2 text-xs font-mono ${theme.secondaryBox} ${theme.borderColor}`}>
               <div className={`flex justify-between items-center ${isDarkMode ? 'text-emerald-300' : 'text-emerald-800'}`}>
-                <span className="font-bold">المقبوض نقداً (كاش الدرج):</span>
+                <span className="font-bold">المقبوض نقداً (مبيعات):</span>
                 <span className="font-bold">{formatCurrency(zReportData.totalCashSales)}</span>
+              </div>
+              <div className={`flex justify-between items-center ${isDarkMode ? 'text-emerald-300' : 'text-emerald-700'}`}>
+                <span>تحصيل ديون نقدي:</span>
+                <span>{formatCurrency(zReportData.cashPayments || 0)}</span>
+              </div>
+              <div className={`flex justify-between items-center ${isDarkMode ? 'text-indigo-300' : 'text-indigo-800'}`}>
+                <span>شبكة (خارج الدرج):</span>
+                <span>{formatCurrency(zReportData.totalNetworkSales || 0)}</span>
+              </div>
+              <div className={`flex justify-between items-center ${isDarkMode ? 'text-purple-300' : 'text-purple-800'}`}>
+                <span>تحويل بنكي (خارج الدرج):</span>
+                <span>{formatCurrency(zReportData.totalBankSales || 0)}</span>
               </div>
               <div className={`flex justify-between items-center ${isDarkMode ? 'text-red-300' : 'text-[#8B2E2E]'}`}>
                 <span>المبيعات الآجلة (المتبقي ديون):</span>
@@ -651,19 +670,27 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               </div>
               <div className={`flex justify-between items-center ${isDarkMode ? 'text-amber-300' : 'text-amber-800'}`}>
                 <span>مرتجعات نقدية مخصومة:</span>
-                <span>{formatCurrency(zReportData.totalReturnsAmount)}</span>
+                <span>{formatCurrency(zReportData.cashReturnsTotal ?? zReportData.totalReturnsAmount)}</span>
+              </div>
+              <div className={`flex justify-between items-center ${isDarkMode ? 'text-amber-300' : 'text-amber-800'}`}>
+                <span>مصروفات نقدية مخصومة:</span>
+                <span>{formatCurrency(zReportData.cashExpensesTotal || 0)}</span>
               </div>
               <div className={`flex justify-between items-center pt-1 border-t font-bold ${theme.textPrimary} ${theme.borderColor}`}>
                 <span>إجمالي حجم المبيعات الكامل:</span>
                 <span>{formatCurrency(zReportData.totalSalesVolume)}</span>
               </div>
               <div className={`flex justify-between items-center ${theme.textSecondary}`}>
+                <span>مجمل الربح / صافي الربح:</span>
+                <span className="font-bold">{formatCurrency(zReportData.grossProfit || 0)} / {formatCurrency(zReportData.netProfit || 0)}</span>
+              </div>
+              <div className={`flex justify-between items-center ${theme.textSecondary}`}>
                 <span>عدد العمليات المنفذة:</span>
                 <span>{zReportData.totalSalesCount} فاتورة</span>
               </div>
               <div className={`pt-2 border-t-2 flex justify-between items-center text-sm font-bold ${isDarkMode ? 'border-[#C9A961] text-[#F3F4F6]' : 'border-[#0B3D2E] text-[#0B3D2E]'}`}>
-                <span>النقدية الفعلية الواجب توفرها بالدرج:</span>
-                <span className={`text-base ${isDarkMode ? 'text-emerald-300' : 'text-emerald-700'}`}>{formatCurrency(zReportData.netCashInDrawer)}</span>
+                <span>النقدية المتوقعة بالدرج:</span>
+                <span className={`text-base ${isDarkMode ? 'text-emerald-300' : 'text-emerald-700'}`}>{formatCurrency(zReportData.expectedCash ?? zReportData.netCashInDrawer)}</span>
               </div>
             </div>
 
@@ -717,10 +744,16 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     `فتح الوردية: ${zReportData.shift?.opening_at?.replace('T', ' ').slice(0, 19) || '-'}`,
                     `قيمة البداية: ${formatCurrency(zReportData.openingAmount)}`,
                     `المقبوض نقداً: ${formatCurrency(zReportData.totalCashSales)}`,
+                    `تحصيل ديون نقدي: ${formatCurrency(zReportData.cashPayments || 0)}`,
+                    `شبكة: ${formatCurrency(zReportData.totalNetworkSales || 0)}`,
+                    `تحويل بنكي: ${formatCurrency(zReportData.totalBankSales || 0)}`,
                     `المبيعات الآجلة: ${formatCurrency(zReportData.totalCreditSales)}`,
-                    `المرتجعات: ${formatCurrency(zReportData.totalReturnsAmount)}`,
+                    `مرتجعات نقدية: ${formatCurrency(zReportData.cashReturnsTotal ?? zReportData.totalReturnsAmount)}`,
+                    `مصروفات نقدية: ${formatCurrency(zReportData.cashExpensesTotal || 0)}`,
+                    `مجمل الربح: ${formatCurrency(zReportData.grossProfit || 0)}`,
+                    `صافي الربح: ${formatCurrency(zReportData.netProfit || 0)}`,
                     `إجمالي المبيعات: ${formatCurrency(zReportData.totalSalesVolume)}`,
-                    `النقد المتوقع بالدرج: ${formatCurrency(zReportData.netCashInDrawer)}`,
+                    `النقد المتوقع بالدرج: ${formatCurrency(zReportData.expectedCash ?? zReportData.netCashInDrawer)}`,
                   ].join('\n');
                   void shareTextEverywhere(`تقرير الوردية - ${storeName}`, reportText)
                     .then((outcome) => {

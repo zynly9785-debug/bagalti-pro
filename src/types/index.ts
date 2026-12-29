@@ -53,9 +53,17 @@ export interface DrawerCloseReportSnapshot {
   total_cash_sales: number;
   total_credit_sales: number;
   total_network_sales: number;
+  total_bank_sales?: number;
   cash_payments: number;
+  non_cash_payments?: number;
   total_returns_amount: number;
+  cash_returns_amount?: number;
+  non_cash_returns_amount?: number;
   total_expenses_amount: number;
+  cash_expenses_amount?: number;
+  non_cash_expenses_amount?: number;
+  gross_profit?: number;
+  net_profit?: number;
   sales_count: number;
   returns_count: number;
   expenses_count: number;
@@ -211,6 +219,16 @@ export interface CustomerMergeRecord {
   reason?: string;
 }
 
+export type PaymentMethod = 'نقداً' | 'شبكة' | 'تحويل بنكي' | 'آجل' | 'دفع مختلط';
+
+export interface PaymentSplit {
+  method: 'نقداً' | 'شبكة' | 'تحويل بنكي' | 'آجل';
+  amount: number;
+}
+
+export type ReturnRefundMethod = 'نقداً' | 'شبكة' | 'تحويل بنكي' | 'تخفيض دين' | 'رصيد عميل';
+export type ReturnProductCondition = 'resellable' | 'damaged';
+
 export interface Sale {
   id: number;
   sync_id?: string;
@@ -222,7 +240,9 @@ export interface Sale {
   paid_amount: number;
   initial_paid_amount?: number;
   remaining_amount: number;
-  payment_type: 'نقداً' | 'آجل' | 'شبكة';
+  payment_type: PaymentMethod;
+  /** Optional split breakdown for mixed-payment invoices (all legs sum to total_amount). */
+  payment_splits?: PaymentSplit[];
   notes?: string;
   idempotency_key?: string;
   created_at: string;
@@ -293,9 +313,22 @@ export interface ReturnItem {
   amount: number;
   /** Portion of the return paid out of the cash drawer; older records may omit it. */
   cash_refund_amount?: number;
+  /** Portion refunded via card/network (does not affect cash drawer). */
+  network_refund_amount?: number;
+  /** Portion refunded via bank transfer (does not affect cash drawer). */
+  bank_refund_amount?: number;
   /** Portion applied against the customer's unpaid balance; older records may omit it. */
   debt_credit_amount?: number;
   credit_balance_restored?: number;
+  /** New credit balance issued to the customer instead of a cash refund. */
+  customer_credit_added?: number;
+  /** Explicit refund settlement method chosen by the merchant. */
+  refund_method?: ReturnRefundMethod;
+  /** Resellable stock returns increment inventory; damaged returns stay out of sellable stock. */
+  condition?: ReturnProductCondition;
+  /** Historical unit cost captured from the original sale line at return time. */
+  cost_at_return?: number;
+  notes?: string;
   type: 'invoice' | 'credit';
   created_at: string;
   operator_name?: string;
@@ -568,6 +601,7 @@ export type CustomerCreditTransactionKind =
   | 'overpayment_credit'
   | 'invoice_credit_used'
   | 'return_credit_restored'
+  | 'return_credit_added'
   | 'sale_cancel_credit_restored'
   | 'merge_transfer';
 

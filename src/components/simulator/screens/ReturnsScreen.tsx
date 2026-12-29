@@ -23,7 +23,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { db } from '../../../db/sqlite-simulation.ts';
-import { Sale, SaleItem, Product, Customer, ReturnItem } from '../../../types/index.ts';
+import { Sale, SaleItem, Product, Customer, ReturnItem, ReturnRefundMethod, ReturnProductCondition } from '../../../types/index.ts';
 import { formatCurrency } from '../../../utils/pureLogic.ts';
 import { shareTextEverywhere, formatShareOutcomeToast } from '../../../utils/nativeServices.ts';
 import { printReceiptOverBluetooth, translateBluetoothError } from '../../../services/bluetoothPrinter.ts';
@@ -89,6 +89,9 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
   const [invoiceItems, setInvoiceItems] = useState<SaleItem[]>([]);
   const [selectedProductId, setSelectedProductId] = useState<number | ''>('');
   const [returnQty, setReturnQty] = useState('1');
+  const [refundMethodOption, setRefundMethodOption] = useState<ReturnRefundMethod | 'auto'>('auto');
+  const [returnCondition, setReturnCondition] = useState<ReturnProductCondition>('resellable');
+  const [returnNotes, setReturnNotes] = useState('');
   const [invoiceSearch, setInvoiceSearch] = useState('');
   const [invoiceModalError, setInvoiceModalError] = useState<string | null>(null);
   const [isSubmittingInvoice, setIsSubmittingInvoice] = useState(false);
@@ -384,9 +387,11 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
         ? selectedLine.remaining_line_net
         : roundMoney((selectedLine.line_net * qty) / selectedLine.sold_qty);
     const customer = selectedSale.customer_id ? customerMap.get(selectedSale.customer_id) : undefined;
-    const debtCredit = customer
-      ? roundMoney(Math.min(amount, Math.max(0, selectedSale.remaining_amount), Math.max(0, customer.total_debt)))
-      : 0;
+    const debtCredit = refundMethodOption === 'تخفيض دين' && customer
+      ? roundMoney(Math.min(amount, Math.max(0, customer.total_debt)))
+      : customer
+        ? roundMoney(Math.min(amount, Math.max(0, selectedSale.remaining_amount), Math.max(0, customer.total_debt)))
+        : 0;
     const afterDebt = roundMoney(Math.max(0, amount - debtCredit));
     const originalCreditUsed = roundMoney(Math.max(0, selectedSale.credit_balance_used || 0));
     const alreadyRestored = customer
@@ -400,10 +405,23 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
           .reduce((sum, tx) => sum + (tx.amount || 0), 0)
       : 0;
     const unrestored = roundMoney(Math.max(0, originalCreditUsed - alreadyRestored));
-    const creditRestore = customer ? roundMoney(Math.min(afterDebt, unrestored)) : 0;
-    const cashRefund = roundMoney(Math.max(0, afterDebt - creditRestore));
-    return { amount, debtCredit, creditRestore, cashRefund };
-  }, [selectedSale, selectedLine, returnQty, customerMap, storeId, returnsList]);
+    const creditRestore = refundMethodOption === 'تخفيض دين'
+      ? 0
+      : (customer ? roundMoney(Math.min(afterDebt, unrestored)) : 0);
+    const pool = roundMoney(Math.max(0, afterDebt - creditRestore));
+    let cashRefund = 0;
+    let networkRefund = 0;
+    let bankRefund = 0;
+    let customerCreditAdded = 0;
+    if (refundMethodOption === 'تخفيض دين' || refundMethodOption === 'رصيد عميل') customerCreditAdded = pool;
+    else if (refundMethodOption === 'شبكة') networkRefund = pool;
+    else if (refundMethodOption === 'تحويل بنكي') bankRefund = pool;
+    else if (refundMethodOption === 'نقداً') cashRefund = pool;
+    else if (selectedSale.payment_type === 'شبكة') networkRefund = pool;
+    else if (selectedSale.payment_type === 'تحويل بنكي') bankRefund = pool;
+    else cashRefund = pool;
+    return { amount, debtCredit, creditRestore, cashRefund, networkRefund, bankRefund, customerCreditAdded };
+  }, [selectedSale, selectedLine, returnQty, refundMethodOption, customerMap, storeId, returnsList]);
 
   const handleExecuteInvoiceReturn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -455,6 +473,9 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
           customer_id: sale.customer_id,
           product_id: Number(selectedProductId),
           qty,
+          refund_method: refundMethodOption === 'auto' ? undefined : refundMethodOption,
+          condition: returnCondition,
+          notes: returnNotes.trim() || undefined,
         }),
       );
     } catch (err) {
@@ -473,8 +494,20 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
     if ((savedReturn.credit_balance_restored || 0) > 0) {
       parts.push(`إعادة رصيد دائن ${formatCurrency(savedReturn.credit_balance_restored || 0)}`);
     }
+    if ((savedReturn.customer_credit_added || 0) > 0) {
+      parts.push(`رصيد عميل ${formatCurrency(savedReturn.customer_credit_added || 0)}`);
+    }
+    if ((savedReturn.network_refund_amount || 0) > 0) {
+      parts.push(`رد شبكة ${formatCurrency(savedReturn.network_refund_amount || 0)}`);
+    }
+    if ((savedReturn.bank_refund_amount || 0) > 0) {
+      parts.push(`رد تحويل بنكي ${formatCurrency(savedReturn.bank_refund_amount || 0)}`);
+    }
     if ((savedReturn.cash_refund_amount || 0) > 0) {
       parts.push(`رد نقدي ${formatCurrency(savedReturn.cash_refund_amount || 0)}`);
+    }
+    if (savedReturn.condition === 'damaged') {
+      parts.push('تالف — لم يُعد للمخزون القابل للبيع');
     }
     const detail = parts.length ? parts.join(' · ') : 'تم تسجيل التسوية';
     showNotice(`تم إرجاع ${qty} من "${selectedLine.product_name}" بقيمة ${formatCurrency(savedReturn.amount)} (${detail}).`, 'success', 5500);
@@ -483,6 +516,9 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
     setInvoiceItems([]);
     setSelectedProductId('');
     setReturnQty('1');
+    setRefundMethodOption('auto');
+    setReturnCondition('resellable');
+    setReturnNotes('');
     loadData();
   };
 
@@ -607,7 +643,13 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
     ];
     if ((ret.debt_credit_amount || 0) > 0) lines.push(`خصم من الدين: ${formatCurrency(ret.debt_credit_amount || 0)}`);
     if ((ret.credit_balance_restored || 0) > 0) lines.push(`إعادة رصيد دائن: ${formatCurrency(ret.credit_balance_restored || 0)}`);
+    if ((ret.customer_credit_added || 0) > 0) lines.push(`إضافة رصيد عميل: ${formatCurrency(ret.customer_credit_added || 0)}`);
+    if ((ret.network_refund_amount || 0) > 0) lines.push(`رد شبكة: ${formatCurrency(ret.network_refund_amount || 0)}`);
+    if ((ret.bank_refund_amount || 0) > 0) lines.push(`رد تحويل بنكي: ${formatCurrency(ret.bank_refund_amount || 0)}`);
     if ((ret.cash_refund_amount || 0) > 0) lines.push(`رد نقدي: ${formatCurrency(ret.cash_refund_amount || 0)}`);
+    if (ret.refund_method) lines.push(`طريقة الاسترداد: ${ret.refund_method}`);
+    if (ret.condition === 'damaged') lines.push('حالة البضاعة: تالفة (لم تُعد للمخزون)');
+    if (ret.notes) lines.push(`ملاحظات: ${ret.notes}`);
     if (ret.operator_name) lines.push(`الموظف: ${ret.operator_name}`);
     lines.push('-------------------------');
     return lines.join('\n');
@@ -883,9 +925,29 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
                       إعادة رصيد دائن: {formatCurrency(ret.credit_balance_restored || 0)}
                     </span>
                   )}
+                  {(ret.customer_credit_added || 0) > 0 && (
+                    <span className="text-[10px] px-2 py-0.5 rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-300 font-bold">
+                      رصيد عميل: {formatCurrency(ret.customer_credit_added || 0)}
+                    </span>
+                  )}
+                  {(ret.network_refund_amount || 0) > 0 && (
+                    <span className="text-[10px] px-2 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 font-bold">
+                      رد شبكة: {formatCurrency(ret.network_refund_amount || 0)}
+                    </span>
+                  )}
+                  {(ret.bank_refund_amount || 0) > 0 && (
+                    <span className="text-[10px] px-2 py-0.5 rounded-lg bg-purple-500/15 text-purple-600 dark:text-purple-300 font-bold">
+                      تحويل بنكي: {formatCurrency(ret.bank_refund_amount || 0)}
+                    </span>
+                  )}
                   {(ret.cash_refund_amount || 0) > 0 && (
                     <span className="text-[10px] px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 font-bold">
                       رد نقدي: {formatCurrency(ret.cash_refund_amount || 0)}
+                    </span>
+                  )}
+                  {ret.condition === 'damaged' && (
+                    <span className="text-[10px] px-2 py-0.5 rounded-lg bg-red-500/15 text-red-600 dark:text-red-300 font-bold">
+                      تالف
                     </span>
                   )}
                   {ret.operator_name && (
@@ -1136,6 +1198,53 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
                     </p>
                   </div>
 
+                  <div className="grid grid-cols-1 gap-2">
+                    <div>
+                      <label className={`block text-xs font-bold mb-1 ${theme.textSecondary}`}>طريقة استرداد المبلغ</label>
+                      <select
+                        value={refundMethodOption}
+                        onChange={(e) => setRefundMethodOption(e.target.value as ReturnRefundMethod | 'auto')}
+                        className={`w-full rounded-xl border px-3 py-2 text-xs font-bold ${theme.inputBg}`}
+                      >
+                        <option value="auto">تلقائي حسب طريقة دفع الفاتورة ({selectedSale?.payment_type || 'نقداً'})</option>
+                        <option value="نقداً">نقداً (من الدرج)</option>
+                        <option value="شبكة">شبكة (بدون خصم من الدرج)</option>
+                        <option value="تحويل بنكي">تحويل بنكي (بدون خصم من الدرج)</option>
+                        <option value="تخفيض دين" disabled={!selectedSale?.customer_id}>تخفيض دين العميل</option>
+                        <option value="رصيد عميل" disabled={!selectedSale?.customer_id}>إضافة رصيد عميل</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className={`block text-xs font-bold mb-1 ${theme.textSecondary}`}>حالة البضاعة المرتجعة</label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setReturnCondition('resellable')}
+                          className={`py-2 px-2 rounded-xl text-[11px] font-bold border transition ${returnCondition === 'resellable' ? 'bg-emerald-600 text-white border-emerald-600' : `${theme.inputBg} ${theme.textSecondary}`}`}
+                        >
+                          صالحة لإعادة البيع
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReturnCondition('damaged')}
+                          className={`py-2 px-2 rounded-xl text-[11px] font-bold border transition ${returnCondition === 'damaged' ? 'bg-red-600 text-white border-red-600' : `${theme.inputBg} ${theme.textSecondary}`}`}
+                        >
+                          تالفة (لا تُعاد للمخزون)
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className={`block text-xs font-bold mb-1 ${theme.textSecondary}`}>ملاحظات (اختياري)</label>
+                      <input
+                        type="text"
+                        value={returnNotes}
+                        onChange={(e) => setReturnNotes(e.target.value)}
+                        placeholder="سبب الإرجاع أو مرجع التحويل..."
+                        className={`w-full rounded-xl border px-3 py-2 text-xs ${theme.inputBg}`}
+                      />
+                    </div>
+                  </div>
+
                   {invoiceReturnPreview && (
                     <div className={`rounded-xl border ${theme.borderColor} ${isDarkMode ? 'bg-black/25' : 'bg-gray-50'} p-3 text-[11px] space-y-1`}>
                       <div className="flex justify-between font-bold">
@@ -1144,7 +1253,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
                       </div>
                       {invoiceReturnPreview.debtCredit > 0 && (
                         <div className="flex justify-between text-amber-600 dark:text-amber-300">
-                          <span>سيُخصم من دين الفاتورة:</span>
+                          <span>سيُخصم من الدين:</span>
                           <span className="font-mono font-bold">{formatCurrency(invoiceReturnPreview.debtCredit)}</span>
                         </div>
                       )}
@@ -1152,6 +1261,24 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
                         <div className="flex justify-between text-teal-600 dark:text-teal-300">
                           <span>سيُعاد إلى الرصيد الدائن:</span>
                           <span className="font-mono font-bold">{formatCurrency(invoiceReturnPreview.creditRestore)}</span>
+                        </div>
+                      )}
+                      {invoiceReturnPreview.customerCreditAdded > 0 && (
+                        <div className="flex justify-between text-sky-600 dark:text-sky-300">
+                          <span>سيُضاف كرصيد عميل:</span>
+                          <span className="font-mono font-bold">{formatCurrency(invoiceReturnPreview.customerCreditAdded)}</span>
+                        </div>
+                      )}
+                      {invoiceReturnPreview.networkRefund > 0 && (
+                        <div className="flex justify-between text-indigo-600 dark:text-indigo-300">
+                          <span>سيُرد عبر الشبكة:</span>
+                          <span className="font-mono font-bold">{formatCurrency(invoiceReturnPreview.networkRefund)}</span>
+                        </div>
+                      )}
+                      {invoiceReturnPreview.bankRefund > 0 && (
+                        <div className="flex justify-between text-purple-600 dark:text-purple-300">
+                          <span>سيُرد بتحويل بنكي:</span>
+                          <span className="font-mono font-bold">{formatCurrency(invoiceReturnPreview.bankRefund)}</span>
                         </div>
                       )}
                       {invoiceReturnPreview.cashRefund > 0 && (
@@ -1425,10 +1552,48 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
                     <span className="font-mono font-bold">{formatCurrency(selectedReturn.credit_balance_restored || 0)}</span>
                   </div>
                 )}
+                {(selectedReturn.customer_credit_added || 0) > 0 && (
+                  <div className="flex justify-between text-sky-600 dark:text-sky-300">
+                    <span>رصيد مضاف للعميل:</span>
+                    <span className="font-mono font-bold">{formatCurrency(selectedReturn.customer_credit_added || 0)}</span>
+                  </div>
+                )}
+                {(selectedReturn.network_refund_amount || 0) > 0 && (
+                  <div className="flex justify-between text-indigo-600 dark:text-indigo-300">
+                    <span>رد عبر الشبكة:</span>
+                    <span className="font-mono font-bold">{formatCurrency(selectedReturn.network_refund_amount || 0)}</span>
+                  </div>
+                )}
+                {(selectedReturn.bank_refund_amount || 0) > 0 && (
+                  <div className="flex justify-between text-purple-600 dark:text-purple-300">
+                    <span>رد بتحويل بنكي:</span>
+                    <span className="font-mono font-bold">{formatCurrency(selectedReturn.bank_refund_amount || 0)}</span>
+                  </div>
+                )}
                 {(selectedReturn.cash_refund_amount || 0) > 0 && (
                   <div className="flex justify-between text-emerald-600 dark:text-emerald-300">
                     <span>رد نقدي من الصندوق:</span>
                     <span className="font-mono font-bold">{formatCurrency(selectedReturn.cash_refund_amount || 0)}</span>
+                  </div>
+                )}
+                {selectedReturn.refund_method && (
+                  <div className="flex justify-between">
+                    <span className={theme.textSecondary}>طريقة الاسترداد:</span>
+                    <span className="font-bold">{selectedReturn.refund_method}</span>
+                  </div>
+                )}
+                {selectedReturn.condition && (
+                  <div className="flex justify-between">
+                    <span className={theme.textSecondary}>حالة البضاعة:</span>
+                    <span className={`font-bold ${selectedReturn.condition === 'damaged' ? 'text-red-500' : 'text-emerald-600'}`}>
+                      {selectedReturn.condition === 'damaged' ? 'تالفة (لم تُعد للمخزون)' : 'صالحة لإعادة البيع'}
+                    </span>
+                  </div>
+                )}
+                {selectedReturn.notes && (
+                  <div className="text-[11px] pt-1">
+                    <span className={theme.textSecondary}>ملاحظات: </span>
+                    <span>{selectedReturn.notes}</span>
                   </div>
                 )}
               </div>

@@ -233,8 +233,10 @@ export function calculateZReportBreakdown(
   sales: Array<{
     total_amount: number;
     paid_amount: number;
+    initial_paid_amount?: number;
     remaining_amount: number;
     payment_type?: string;
+    payment_splits?: Array<{ method: string; amount: number }>;
   }>,
   cashReturnsAmount: number = 0
 ): ZReportSalesCalculation {
@@ -245,19 +247,37 @@ export function calculateZReportBreakdown(
 
   for (const s of sales) {
     const total = Number(s.total_amount) || 0;
-    const paid = Number(s.paid_amount) || 0;
+    const paid = typeof s.initial_paid_amount === 'number' && Number.isFinite(s.initial_paid_amount)
+      ? s.initial_paid_amount
+      : (Number(s.paid_amount) || 0);
     const remaining = Number(s.remaining_amount) || 0;
 
     totalSalesVolume += total;
+
+    if (Array.isArray(s.payment_splits) && s.payment_splits.length > 0) {
+      let splitCredit = 0;
+      for (const split of s.payment_splits) {
+        const amt = Number(split?.amount) || 0;
+        if (amt <= 0) continue;
+        if (split.method === 'نقداً') totalCashSales += amt;
+        else if (split.method === 'شبكة') totalNetworkSales += amt;
+        else if (split.method === 'آجل') splitCredit += amt;
+        // Bank transfer ('تحويل بنكي') intentionally does NOT enter physical cash drawer.
+      }
+      totalCreditSales += splitCredit > 0 ? Math.min(splitCredit, remaining > 0 ? remaining : splitCredit) : remaining;
+      continue;
+    }
 
     // The remaining debt represents credit sales (المتبقي آجل / ديون)
     totalCreditSales += remaining;
 
     if (s.payment_type === 'شبكة') {
       totalNetworkSales += paid;
+    } else if (s.payment_type === 'تحويل بنكي' || s.payment_type === 'دفع مختلط') {
+      // Bank transfers and unsplit mixed records must NEVER pollute physical cash in drawer.
     } else {
       // For both pure cash ('نقداً') and partial credit ('آجل' with down payment),
-      // paid_amount represents actual cash received into the cash drawer!
+      // paid_amount represents actual cash received into the cash drawer.
       totalCashSales += paid;
     }
   }

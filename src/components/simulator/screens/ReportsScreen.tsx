@@ -103,24 +103,24 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
   }, [loadReport]);
 
   const totals = useMemo(() => {
-    const salesAmount = sales.reduce((sum, sale) => sum + sale.total_amount, 0);
-    const returnsAmount = returns.reduce((sum, item) => sum + item.amount, 0);
-    const productCosts = new Map(products.map((product) => [product.id, product.cost_price]));
-    const salesCost = salesItems.filter((item) => sales.some((sale) => sale.id === item.sale_id)).reduce(
-      (sum, item) => sum + (item.cost_price_at_sale ?? productCosts.get(item.product_id) ?? 0) * item.qty,
-      0,
-    );
-    const returnedCost = returns.reduce((sum, returned) => {
-      if (returned.type !== 'invoice' || returned.sale_id === null) return sum;
-      const lines = salesItems.filter((item) => item.sale_id === returned.sale_id && item.product_id === returned.product_id);
-      const qty = lines.reduce((n, item) => n + item.qty, 0);
-      const cost = lines.reduce((n, item) => n + (item.cost_price_at_sale ?? productCosts.get(item.product_id) ?? 0) * item.qty, 0);
-      return qty > 0 ? sum + cost * Math.min(returned.qty, qty) / qty : sum;
-    }, 0);
-    const expensesAmount = expenses.reduce((sum, expense) => sum + expense.amount, 0);
-    const estimatedProfit = salesAmount - returnsAmount - salesCost + returnedCost - expensesAmount;
-    return { salesAmount, returnsAmount, net: salesAmount - returnsAmount, salesCost, returnedCost, expensesAmount, estimatedProfit, count: sales.length };
-  }, [sales, returns, products, salesItems, expenses]);
+    const profit = db.getProfitReport(storeId, fromDate, toDate);
+    return {
+      salesAmount: profit.grossSalesRevenue,
+      returnsAmount: profit.returnsRevenue,
+      net: profit.netSalesRevenue,
+      salesCost: profit.salesCOGS,
+      returnedCost: profit.returnedCOGS,
+      netCOGS: profit.netCOGS,
+      grossProfit: profit.grossProfit,
+      expensesAmount: profit.operatingExpenses,
+      cashExpenses: profit.cashExpenses,
+      nonCashExpenses: profit.nonCashExpenses,
+      estimatedProfit: profit.netProfit,
+      legacyEstimatedCostItemsCount: profit.legacyEstimatedCostItemsCount,
+      damagedReturnsAmount: profit.damagedReturnsAmount,
+      count: profit.invoiceCount,
+    };
+  }, [storeId, fromDate, toDate, sales, returns, products, salesItems, expenses]);
 
   const bestSellers = useMemo(() => {
     const map = new Map<number, ProductSales>();
@@ -157,9 +157,10 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
       `إجمالي المبيعات: ${formatCurrency(totals.salesAmount)}`,
       `إجمالي المرتجعات: ${formatCurrency(totals.returnsAmount)}`,
       `صافي المبيعات: ${formatCurrency(totals.net)}`,
-      `تكلفة البضاعة المباعة (تقديري): ${formatCurrency(totals.salesCost - totals.returnedCost)}`,
-      `المصروفات: ${formatCurrency(totals.expensesAmount)}`,
-      `الربح التقديري: ${formatCurrency(totals.estimatedProfit)}`,
+      `صافي تكلفة البضاعة المباعة: ${formatCurrency(totals.netCOGS)}`,
+      `مجمل الربح: ${formatCurrency(totals.grossProfit)}`,
+      `المصروفات (نقدي ${formatCurrency(totals.cashExpenses)} / غير نقدي ${formatCurrency(totals.nonCashExpenses)}): ${formatCurrency(totals.expensesAmount)}`,
+      `صافي الربح: ${formatCurrency(totals.estimatedProfit)}`,
       '',
       'أكثر المنتجات مبيعاً:',
       ...(bestSellers.length
@@ -273,9 +274,24 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
           <section className="grid grid-cols-2 gap-2">
             <MetricCard title="إجمالي المبيعات" value={formatCurrency(totals.salesAmount)} icon={<BarChart3 className="h-4 w-4" />} tone="green" />
             <MetricCard title="إجمالي المرتجعات" value={formatCurrency(totals.returnsAmount)} icon={<RefreshCw className="h-4 w-4" />} tone="red" />
-            <MetricCard title="صافي المبيعات" value={formatCurrency(totals.net)} icon={<Wallet className="h-4 w-4" />} tone="blue" />
-            <MetricCard title="الربح التقديري" value={formatCurrency(totals.estimatedProfit)} icon={<TrendingUp className="h-4 w-4" />} tone="gold" />
+            <MetricCard title="مجمل الربح" value={formatCurrency(totals.grossProfit)} icon={<Wallet className="h-4 w-4" />} tone="blue" />
+            <MetricCard title="صافي الربح" value={formatCurrency(totals.estimatedProfit)} icon={<TrendingUp className="h-4 w-4" />} tone="gold" />
           </section>
+          <div className="grid grid-cols-2 gap-2">
+            <div className={`${card} flex items-center justify-between`}>
+              <span className="text-[10px] font-semibold text-gray-600 dark:text-gray-300">صافي المبيعات</span>
+              <span className="text-xs font-extrabold font-mono text-sky-700 dark:text-sky-300">{formatCurrency(totals.net)}</span>
+            </div>
+            <div className={`${card} flex items-center justify-between`}>
+              <span className="text-[10px] font-semibold text-gray-600 dark:text-gray-300">المصروفات (نقدي/غير نقدي)</span>
+              <span className="text-[10px] font-extrabold font-mono text-amber-700 dark:text-amber-300">{formatCurrency(totals.cashExpenses)} / {formatCurrency(totals.nonCashExpenses)}</span>
+            </div>
+          </div>
+          {totals.legacyEstimatedCostItemsCount > 0 && (
+            <div className="rounded-xl border border-amber-300/70 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-[10px] font-bold text-amber-800 dark:text-amber-200">
+              ملاحظة: يوجد {totals.legacyEstimatedCostItemsCount} بند مبيع قديم بدون تكلفة تاريخية مسجلة، وتم تقديره بتكلفة الصنف الحالية.
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2">
             <div className={`${card} flex items-center justify-between`}>
               <span className="text-[11px] font-semibold text-gray-600 dark:text-gray-300">عدد الفواتير</span>
@@ -424,8 +440,10 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
                     <div>رصيد الفتح: {formatCurrency(selectedDrawerReport.opening_amount)}</div>
                     <div>مقبوض نقدي: {formatCurrency(selectedDrawerReport.total_cash_sales)}</div>
                     <div>مبيعات آجلة: {formatCurrency(selectedDrawerReport.total_credit_sales)}</div>
-                    <div>المرتجعات: {formatCurrency(selectedDrawerReport.total_returns_amount)}</div>
-                    <div>المصروفات: {formatCurrency(selectedDrawerReport.total_expenses_amount)}</div>
+                    <div>مبيعات شبكة: {formatCurrency(selectedDrawerReport.total_network_sales)}</div>
+                    <div>تحويل بنكي: {formatCurrency(selectedDrawerReport.total_bank_sales ?? 0)}</div>
+                    <div>مرتجعات (نقدي/الكل): {formatCurrency(selectedDrawerReport.cash_returns_amount ?? selectedDrawerReport.total_returns_amount)} / {formatCurrency(selectedDrawerReport.total_returns_amount)}</div>
+                    <div>مصروفات (نقدي/الكل): {formatCurrency(selectedDrawerReport.cash_expenses_amount ?? selectedDrawerReport.total_expenses_amount)} / {formatCurrency(selectedDrawerReport.total_expenses_amount)}</div>
                     <div>النقد المتوقع: {formatCurrency(selectedDrawerReport.expected_cash)}</div>
                     <div>الإغلاق الفعلي: {formatCurrency(selectedDrawerReport.closing_amount)}</div>
                     <div className={selectedDrawerReport.cash_variance < 0 ? 'text-red-700 font-bold' : 'text-emerald-700 font-bold'}>

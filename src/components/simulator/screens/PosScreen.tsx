@@ -31,7 +31,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { db } from '../../../db/sqlite-simulation.ts';
-import { Product, Customer, CartItem, SaleItem, ParkedSale } from '../../../types/index.ts';
+import { Product, Customer, CartItem, SaleItem, ParkedSale, PaymentMethod, PaymentSplit } from '../../../types/index.ts';
 import { calculateSaleRemaining, calculateDiscountedTotal, checkCreditLimitWarning, formatCurrency } from '../../../utils/pureLogic.ts';
 import { scanCooldownCheck } from '../../../utils/appRules.ts';
 import {
@@ -66,6 +66,11 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
   const [cart, setCart] = useState<CartItem[]>([]);
   const [discountInput, setDiscountInput] = useState<string>('');
   const [paidInput, setPaidInput] = useState<string>('');
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<PaymentMethod>('نقداً');
+  const [mixedCashInput, setMixedCashInput] = useState<string>('');
+  const [mixedNetworkInput, setMixedNetworkInput] = useState<string>('');
+  const [mixedBankInput, setMixedBankInput] = useState<string>('');
+  const [mixedCreditInput, setMixedCreditInput] = useState<string>('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Continuous Embedded Camera State
@@ -101,6 +106,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
     total: number;
     paid: number;
     remaining: number;
+    paymentType: PaymentMethod;
     items: SaleItem[];
     dateStr: string;
     customerName?: string;
@@ -359,8 +365,19 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
   const discountAmount = Math.max(0, Number(discountInput) || 0);
   const totalAmount = calculateDiscountedTotal(rawSubtotal, discountAmount);
 
-  const paidAmount = paidInput === '' ? totalAmount : Math.max(0, Number(paidInput) || 0);
-  const { remainingAmount } = calculateSaleRemaining(totalAmount, paidAmount);
+  const mixedCashVal = Math.max(0, Number(mixedCashInput) || 0);
+  const mixedNetworkVal = Math.max(0, Number(mixedNetworkInput) || 0);
+  const mixedBankVal = Math.max(0, Number(mixedBankInput) || 0);
+  const mixedCreditVal = Math.max(0, Number(mixedCreditInput) || 0);
+  const mixedSum = Math.round((mixedCashVal + mixedNetworkVal + mixedBankVal + mixedCreditVal) * 100) / 100;
+  const mixedPaidTotal = Math.round((mixedCashVal + mixedNetworkVal + mixedBankVal) * 100) / 100;
+
+  const paidAmount = selectedPaymentMethod === 'دفع مختلط'
+    ? mixedPaidTotal
+    : (paidInput === '' ? totalAmount : Math.max(0, Number(paidInput) || 0));
+  const { remainingAmount } = selectedPaymentMethod === 'دفع مختلط'
+    ? { remainingAmount: Math.round(mixedCreditVal * 100) / 100 }
+    : calculateSaleRemaining(totalAmount, paidAmount);
 
   // Currency conversions
   const sarEquiv = (totalAmount / 140).toFixed(1);
@@ -487,7 +504,23 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
       }
     }
 
-    const paymentType = remainingAmount > 0 ? 'آجل' : 'نقداً';
+    let paymentSplits: PaymentSplit[] | undefined;
+    if (selectedPaymentMethod === 'دفع مختلط') {
+      if (Math.abs(mixedSum - totalAmount) > 0.01) {
+        showToast(`⚠️ مجموع تقسيم الدفع (${mixedSum}) لا يساوي إجمالي الفاتورة (${totalAmount})`);
+        return;
+      }
+      paymentSplits = ([
+        { method: 'نقداً' as const, amount: mixedCashVal },
+        { method: 'شبكة' as const, amount: mixedNetworkVal },
+        { method: 'تحويل بنكي' as const, amount: mixedBankVal },
+        { method: 'آجل' as const, amount: mixedCreditVal },
+      ]).filter((s) => s.amount > 0);
+    }
+
+    const paymentType: PaymentMethod = selectedPaymentMethod === 'دفع مختلط'
+      ? 'دفع مختلط'
+      : (remainingAmount > 0 ? 'آجل' : selectedPaymentMethod === 'آجل' ? 'نقداً' : selectedPaymentMethod);
 
     const saleItemsParam = cart.map((item) => ({
       product_id: item.product.id,
@@ -508,6 +541,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
           paid_amount: paidAmount,
           remaining_amount: remainingAmount,
           payment_type: paymentType,
+          payment_splits: paymentSplits,
           items: saleItemsParam,
         }),
       );
@@ -524,7 +558,8 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
       saleId: result.sale.id,
       total: totalAmount,
       paid: paidAmount,
-      remaining: remainingAmount,
+      remaining: result.sale.remaining_amount,
+      paymentType: result.sale.payment_type,
       items: result.items,
       dateStr: result.sale.created_at,
       customerName: result.sale.customer_name || customerNameToUse,
@@ -534,6 +569,11 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
     setKeypadProduct(null);
     setPaidInput('');
     setDiscountInput('');
+    setSelectedPaymentMethod('نقداً');
+    setMixedCashInput('');
+    setMixedNetworkInput('');
+    setMixedBankInput('');
+    setMixedCreditInput('');
     setProductQuery('');
     setCustomerQuery('');
     setSelectedCustomer(null);
@@ -557,6 +597,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
     if (discountAmount > 0) {
       text += `🏷️ *الخصم:* ${discountAmount} ر.ي\n`;
     }
+    text += `💳 *طريقة الدفع:* ${completedSaleData.paymentType}\n`;
     text += `💰 *الإجمالي الصافي:* ${completedSaleData.total} ر.ي\n`;
     text += `💵 *المدفوع:* ${completedSaleData.paid} ر.ي\n`;
     if (completedSaleData.remaining > 0) {
@@ -1010,18 +1051,73 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
           </span>
         </div>
 
-        <div className="flex items-center justify-between text-xs gap-3">
-          <span className={`font-semibold shrink-0 ${theme.textSecondary}`}>المدفوع:</span>
-          <input
-            id="pos-paid-amount"
-            aria-label="المبلغ المدفوع"
-            type="number"
-            placeholder={totalAmount.toString()}
-            value={paidInput}
-            onChange={(e) => setPaidInput(e.target.value)}
-            className={`w-28 text-left font-mono font-bold rounded-lg px-2.5 py-1 text-xs focus:outline-none border ${theme.inputBg}`}
-          />
+        <div className="flex flex-wrap gap-1 pt-0.5" role="group" aria-label="طريقة الدفع">
+          {(['نقداً', 'شبكة', 'تحويل بنكي', 'آجل', 'دفع مختلط'] as PaymentMethod[]).map((method) => (
+            <button
+              key={method}
+              type="button"
+              onClick={() => {
+                setSelectedPaymentMethod(method);
+                if (method === 'آجل') setPaidInput('0');
+                else if (method === 'دفع مختلط') {
+                  setMixedCashInput(totalAmount > 0 ? totalAmount.toString() : '');
+                  setMixedNetworkInput('');
+                  setMixedBankInput('');
+                  setMixedCreditInput('');
+                } else {
+                  setPaidInput('');
+                }
+              }}
+              className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
+                selectedPaymentMethod === method
+                  ? 'bg-[#0B3D2E] text-[#E5C878] border-[#C9A961]'
+                  : `${theme.inputBg} ${theme.textSecondary}`
+              }`}
+            >
+              {method}
+            </button>
+          ))}
         </div>
+
+        {selectedPaymentMethod === 'دفع مختلط' ? (
+          <div className={`rounded-lg border p-2 space-y-1.5 text-[10px] ${theme.secondaryBox} ${theme.borderColor}`}>
+            <div className="grid grid-cols-2 gap-1.5">
+              <label className="flex items-center justify-between gap-1">
+                <span>نقداً:</span>
+                <input type="number" min="0" value={mixedCashInput} onChange={(e) => setMixedCashInput(e.target.value)} placeholder="0" className={`w-16 text-left font-mono rounded px-1.5 py-0.5 border ${theme.inputBg}`} />
+              </label>
+              <label className="flex items-center justify-between gap-1">
+                <span>شبكة:</span>
+                <input type="number" min="0" value={mixedNetworkInput} onChange={(e) => setMixedNetworkInput(e.target.value)} placeholder="0" className={`w-16 text-left font-mono rounded px-1.5 py-0.5 border ${theme.inputBg}`} />
+              </label>
+              <label className="flex items-center justify-between gap-1">
+                <span>تحويل:</span>
+                <input type="number" min="0" value={mixedBankInput} onChange={(e) => setMixedBankInput(e.target.value)} placeholder="0" className={`w-16 text-left font-mono rounded px-1.5 py-0.5 border ${theme.inputBg}`} />
+              </label>
+              <label className="flex items-center justify-between gap-1">
+                <span>آجل:</span>
+                <input type="number" min="0" value={mixedCreditInput} onChange={(e) => setMixedCreditInput(e.target.value)} placeholder="0" className={`w-16 text-left font-mono rounded px-1.5 py-0.5 border ${theme.inputBg}`} />
+              </label>
+            </div>
+            <div className={`flex justify-between font-bold font-mono ${Math.abs(mixedSum - totalAmount) <= 0.01 ? 'text-emerald-600 dark:text-emerald-300' : 'text-red-500'}`}>
+              <span>المجموع الموزّع:</span>
+              <span>{mixedSum} / {totalAmount}</span>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between text-xs gap-3">
+            <span className={`font-semibold shrink-0 ${theme.textSecondary}`}>المدفوع ({selectedPaymentMethod}):</span>
+            <input
+              id="pos-paid-amount"
+              aria-label="المبلغ المدفوع"
+              type="number"
+              placeholder={totalAmount.toString()}
+              value={paidInput}
+              onChange={(e) => setPaidInput(e.target.value)}
+              className={`w-28 text-left font-mono font-bold rounded-lg px-2.5 py-1 text-xs focus:outline-none border ${theme.inputBg}`}
+            />
+          </div>
+        )}
 
         <div className="flex items-center justify-between text-xs pt-1 border-t border-gray-700/20">
           <span className="font-bold text-red-400">المتبقي (دين):</span>
@@ -1265,7 +1361,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
           totalAmount={completedSaleData.total}
           paidAmount={completedSaleData.paid}
           remainingAmount={completedSaleData.remaining}
-          paymentType={completedSaleData.remaining > 0 ? 'آجل' : 'نقداً'}
+          paymentType={completedSaleData.paymentType}
           customerName={completedSaleData.customerName}
           dateStr={completedSaleData.dateStr}
         />
