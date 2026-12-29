@@ -196,3 +196,38 @@ jobs:
           path: |
             dist-apk/baqalaty-pro-release.apk
             dist-apk/baqalaty.apk
+
+  publish-release:
+    needs: build
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_release }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download signed Release APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Baqalati-Pro-Release-APK
+          path: dist-apk
+      - name: Publish or update latest GitHub Release (permanent download link)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          test -s dist-apk/baqalaty.apk
+          VERSION_NAME=$(node -e "const fs=require('fs'); console.log(JSON.parse(fs.readFileSync('version.json','utf8')).versionName || '1.5.0');")
+          TAG="v${VERSION_NAME}"
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-apk/baqalaty.apk --repo "$REPO" --clobber
+            gh release edit "$TAG" --repo "$REPO" --latest
+          else
+            gh release create "$TAG" dist-apk/baqalaty.apk \
+              --repo "$REPO" \
+              --title "بقالتي برو ${TAG}" \
+              --notes "بناء رسمي موقّع (${TAG} - Build #${RUN_NUMBER})" \
+              --latest
+          fi
