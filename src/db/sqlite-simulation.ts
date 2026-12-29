@@ -223,6 +223,40 @@ export class SQLiteDatabaseHelper {
   }
 
   /** Wait until ALL pending native SQLite writes finish; rejects if any write failed (never swallows errors). */
+  /** Re-reads fresh state from native SQLite or localStorage and notifies all UI listeners */
+  public async reloadFromStorage(): Promise<void> {
+    await this.flushPendingWrites();
+    if (this.isNativeMode() && this.nativeStore.isOpen) {
+      const persistedState = await this.nativeStore.loadState<DatabaseState>();
+      if (persistedState) {
+        const previous = this.lastCommittedSnapshot;
+        this.state = this.normalizeState(persistedState);
+        this.lastCommittedSnapshot = this.cloneState(this.state);
+        this.lastDurableState = this.state;
+        this.lastDurableSnapshot = this.lastCommittedSnapshot;
+        this.mutationListeners.forEach((listener) => {
+          try { listener(previous, this.lastCommittedSnapshot!); } catch { /* ignore */ }
+        });
+      }
+      const persistedPreferences = await this.nativeStore.loadPreferences<SharedPreferences>();
+      if (persistedPreferences) {
+        this.sharedPreferences = { ...this.defaultPreferences(), ...persistedPreferences };
+        this.lastDurablePrefs = this.sharedPreferences;
+      }
+    } else {
+      const previous = this.lastCommittedSnapshot;
+      this.state = this.loadState();
+      this.lastCommittedSnapshot = this.cloneState(this.state);
+      this.lastDurableState = this.state;
+      this.lastDurableSnapshot = this.lastCommittedSnapshot;
+      this.sharedPreferences = this.loadSharedPreferencesFromLegacyStorage();
+      this.lastDurablePrefs = this.sharedPreferences;
+      this.mutationListeners.forEach((listener) => {
+        try { listener(previous, this.lastCommittedSnapshot!); } catch { /* ignore */ }
+      });
+    }
+  }
+
   public async flushPendingWrites(): Promise<void> {
     let guard = 0;
     while (true) {

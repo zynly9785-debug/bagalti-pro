@@ -26,7 +26,10 @@ import {
   Delete,
   KeyRound,
   Share2,
+  CalendarDays,
+  ArrowLeft,
 } from 'lucide-react';
+import { TodayOperationsModal } from '../TodayOperationsModal.tsx';
 import { db } from '../../../db/sqlite-simulation.ts';
 import { formatCurrency, checkItemExpiryStatus } from '../../../utils/pureLogic.ts';
 import { evaluateCalculatorExpression, OWNER_SUPPORT_WHATSAPP_DIGITS } from '../../../utils/appRules.ts';
@@ -81,6 +84,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
   const [isZReportOpen, setIsZReportOpen] = useState(false);
   const [zReportData, setZReportData] = useState<any>(null);
+  const [isTodayOperationsOpen, setIsTodayOperationsOpen] = useState(false);
   const [zReportShareNotice, setZReportShareNotice] = useState<string | null>(null);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [isOpenShiftModal, setIsOpenShiftModal] = useState(false);
@@ -93,10 +97,21 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
   useEffect(() => {
     loadData();
+    const unsubMutation = db.subscribeMutations(() => {
+      loadData();
+    });
+    const handleStoreRefreshed = () => loadData();
+    window.addEventListener('bagalati:store-refreshed', handleStoreRefreshed);
+
     const prefs = db.getSharedPreferences();
-    return subscribeToStoreNotifications(storeId, prefs.cloud_store_id, (list) => {
+    const unsubNotif = subscribeToStoreNotifications(storeId, prefs.cloud_store_id, (list) => {
       setUnreadNotificationsCount(list.filter((n) => !n.read_at).length);
     });
+    return () => {
+      unsubMutation();
+      window.removeEventListener('bagalati:store-refreshed', handleStoreRefreshed);
+      unsubNotif();
+    };
   }, [storeId]);
 
   const loadData = () => {
@@ -126,11 +141,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     if (refreshing) return;
     setRefreshing(true);
     try {
-      // Local-First: refresh reads SQLite locally; subscription RPC runs only if 24h TTL expired.
+      await db.reloadFromStorage().catch(() => undefined);
       await verifyStoreSubscription(storeId).catch(() => undefined);
       loadData();
-      setBackupNotice('تم تحديث بيانات المتجر بنجاح');
+      window.dispatchEvent(new CustomEvent('bagalati:store-refreshed'));
+      setBackupNotice('تم تحديث بيانات المتجر وتنشيط المؤشرات بنجاح');
       window.setTimeout(() => setBackupNotice(null), 3000);
+    } catch {
+      loadData();
     } finally {
       setRefreshing(false);
     }
@@ -405,6 +423,29 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </div>
         </div>
 
+        {/* Detailed Today's Operations Action Button */}
+        <button
+          type="button"
+          onClick={() => setIsTodayOperationsOpen(true)}
+          className="w-full rounded-2xl bg-gradient-to-r from-[#0B3D2E] to-[#135742] text-white p-3.5 shadow-md flex items-center justify-between border-2 border-[#C9A961]/60 hover:brightness-105 active:scale-[0.99] transition"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-[#E5C878] shrink-0 shadow-inner">
+              <CalendarDays className="w-5 h-5" />
+            </div>
+            <div className="text-right">
+              <h3 className="font-extrabold text-xs sm:text-sm text-[#E5C878]">عرض مبيعات وعمليات اليوم الدقيقة</h3>
+              <p className="text-[10px] text-emerald-100/80 mt-0.5">
+                {stats.invoiceCount} فواتير · تفاصيل النقد والآجل والدفع المختلط والديون والمرتجعات والمصروفات
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1 text-xs font-extrabold text-[#E5C878] shrink-0 bg-white/10 px-2.5 py-1.5 rounded-xl border border-white/15">
+            <span>التفاصيل</span>
+            <ArrowLeft className="w-3.5 h-3.5" />
+          </div>
+        </button>
+
         {expiringProducts.length > 0 && (
           <div className={`border rounded-2xl p-3 flex items-center justify-between text-xs ${isDarkMode ? 'bg-amber-950/40 border-amber-800 text-amber-200' : 'bg-amber-50 border-amber-300 text-amber-900'}`}>
             <div className="flex items-center gap-2">
@@ -625,6 +666,15 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Detailed Today Operations Modal */}
+      {isTodayOperationsOpen && (
+        <TodayOperationsModal
+          storeId={storeId}
+          isOpen={isTodayOperationsOpen}
+          onClose={() => setIsTodayOperationsOpen(false)}
+        />
       )}
 
       {/* Daily Shift Closing / Z-Report Modal */}

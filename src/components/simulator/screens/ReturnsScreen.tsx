@@ -56,6 +56,15 @@ interface AggregatedInvoiceLine {
 
 const roundMoney = (val: number): number => Math.round((Number.isFinite(val) ? val : 0) * 100) / 100;
 const roundQty = (val: number): number => Math.round((Number.isFinite(val) ? val : 0) * 1000) / 1000;
+const parseQtyInput = (val: string): number => {
+  const clean = String(val || '')
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06F0))
+    .replace(/,/g, '.')
+    .trim();
+  const n = parseFloat(clean);
+  return Number.isFinite(n) ? n : 0;
+};
 
 export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
   storeId,
@@ -319,7 +328,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
   const handleQtyAdjust = (delta: number) => {
     if (!selectedLine || selectedLine.available_qty <= 0) return;
     setInvoiceModalError(null);
-    const current = Number(returnQty) || 0;
+    const current = parseQtyInput(returnQty);
     const step = isKiloUnit ? 0.5 : 1;
     const next = roundQty(Math.min(selectedLine.available_qty, Math.max(isKiloUnit ? 0.001 : 1, current + delta * step)));
     setReturnQty(String(next));
@@ -380,8 +389,9 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
   // Live preview of invoice return refund split
   const invoiceReturnPreview = useMemo(() => {
     if (!selectedSale || !selectedLine) return null;
-    const qty = Number(returnQty);
-    if (!Number.isFinite(qty) || qty <= 0 || qty > selectedLine.available_qty + 1e-9) return null;
+    const qty = parseQtyInput(returnQty);
+    if (qty <= 0 || qty > selectedLine.available_qty + 1e-9) return null;
+    const unitPrice = selectedLine.sold_qty > 0 ? roundMoney(selectedLine.line_net / selectedLine.sold_qty) : 0;
     const amount =
       qty >= selectedLine.available_qty - 1e-9
         ? selectedLine.remaining_line_net
@@ -420,7 +430,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
     else if (selectedSale.payment_type === 'شبكة') networkRefund = pool;
     else if (selectedSale.payment_type === 'تحويل بنكي') bankRefund = pool;
     else cashRefund = pool;
-    return { amount, debtCredit, creditRestore, cashRefund, networkRefund, bankRefund, customerCreditAdded };
+    return { amount, unitPrice, debtCredit, creditRestore, cashRefund, networkRefund, bankRefund, customerCreditAdded };
   }, [selectedSale, selectedLine, returnQty, refundMethodOption, customerMap, storeId, returnsList]);
 
   const handleExecuteInvoiceReturn = async (e: React.FormEvent) => {
@@ -453,8 +463,8 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
       setInvoiceModalError('تم إرجاع كامل الكمية المتاحة لهذا الصنف سابقاً.');
       return;
     }
-    const qty = Number(returnQty);
-    if (!Number.isFinite(qty) || qty <= 0) {
+    const qty = parseQtyInput(returnQty);
+    if (qty <= 0) {
       setInvoiceModalError('أدخل كمية صحيحة أكبر من صفر.');
       return;
     }
@@ -473,6 +483,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
           customer_id: sale.customer_id,
           product_id: Number(selectedProductId),
           qty,
+          amount: invoiceReturnPreview ? invoiceReturnPreview.amount : undefined,
           refund_method: refundMethodOption === 'auto' ? undefined : refundMethodOption,
           condition: returnCondition,
           notes: returnNotes.trim() || undefined,
@@ -1248,8 +1259,8 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
                   {invoiceReturnPreview && (
                     <div className={`rounded-xl border ${theme.borderColor} ${isDarkMode ? 'bg-black/25' : 'bg-gray-50'} p-3 text-[11px] space-y-1`}>
                       <div className="flex justify-between font-bold">
-                        <span>قيمة المرتجع المتوقعة:</span>
-                        <span className="font-mono text-[#8B2E2E]">{formatCurrency(invoiceReturnPreview.amount)}</span>
+                        <span>قيمة المرتجع (${parseQtyInput(returnQty)} × ${formatCurrency(invoiceReturnPreview.unitPrice)}):</span>
+                        <span className="font-mono text-[#8B2E2E] font-extrabold text-xs">{formatCurrency(invoiceReturnPreview.amount)}</span>
                       </div>
                       {invoiceReturnPreview.debtCredit > 0 && (
                         <div className="flex justify-between text-amber-600 dark:text-amber-300">

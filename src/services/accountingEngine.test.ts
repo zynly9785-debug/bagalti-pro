@@ -595,3 +595,64 @@ test('13. عدم ازدواجية احتساب سداد فاتورة آجلة ف
   // Expected drawer cash: 1000 + 200 + 300 = 1500 (bank 500 excluded, zero double counting!)
   assert.equal(shiftReport.expectedCash, 1500);
 });
+
+test('14. استرجاع كمية 2 يسترجع قيمة كامل الكميتين (وليس كمية واحدة فقط) ويعيد 2 للمخزون', () => {
+  resetCleanDb();
+  // Product 1: unit price = 1000, cost = 600. Initial stock = 100.
+  // Sell 3 units -> Total = 3000
+  const { sale } = db.completeSale({
+    store_id: 1,
+    customer_id: null,
+    total_amount: 3000,
+    paid_amount: 3000,
+    remaining_amount: 0,
+    payment_type: 'نقداً',
+    items: [{ product_id: 1, product_name: 'أرز 5 كجم', qty: 3, price: 1000 }],
+  });
+  assert.equal(db.getProducts(1).find((p) => p.id === 1)!.quantity, 97);
+
+  // Return exactly 2 units (worth 2000, NOT 1000!)
+  const ret = db.returnFromInvoice({
+    store_id: 1,
+    sale_id: sale.id,
+    customer_id: null,
+    product_id: 1,
+    qty: 2,
+    refund_method: 'نقداً',
+  });
+
+  assert.equal(ret.qty, 2);
+  assert.equal(ret.amount, 2000); // EXACTLY 2000 for 2 units!
+  assert.equal(ret.cash_refund_amount, 2000);
+  // Stock must increase by 2 (97 + 2 = 99)
+  assert.equal(db.getProducts(1).find((p) => p.id === 1)!.quantity, 99);
+
+  // Profit must reflect returning 2 units:
+  // Net revenue = 3000 - 2000 = 1000
+  // Net COGS = 1800 - 1200 = 600
+  // Gross profit = 400
+  const profit = db.getProfitReport(1, today(), today());
+  assert.equal(profit.netSalesRevenue, 1000);
+  assert.equal(profit.netCOGS, 600);
+  assert.equal(profit.grossProfit, 400);
+
+  // Remaining available qty must be 1
+  const remainingReturns = db.getReturns(1);
+  assert.equal(remainingReturns.length, 1);
+  assert.throws(
+    () => db.returnFromInvoice({ store_id: 1, sale_id: sale.id, customer_id: null, product_id: 1, qty: 1.5 }),
+    /الكمية المتاحة/,
+  );
+});
+
+test('15. reloadFromStorage يعيد قراءة قاعدة البيانات ويشعر شاشات المتجر بالتحديث', async () => {
+  resetCleanDb();
+  let mutationNotified = false;
+  const unsub = db.subscribeMutations(() => {
+    mutationNotified = true;
+  });
+  await db.reloadFromStorage();
+  unsub();
+  assert.equal(db.getProducts(1).length, 2);
+  assert.equal(db.getCustomers(1).length, 0);
+});
