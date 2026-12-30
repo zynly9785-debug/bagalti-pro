@@ -19,7 +19,7 @@ final class LlamaNativeBridge {
             System.loadLibrary("baqalaty_llama");
             ok = nativeIsLinked();
             Log.i(TAG, "libbaqalaty_llama.so loaded successfully: " + (ok ? nativeGetVersion() : "check_failed"));
-        } catch (UnsatisfiedLinkError | SecurityException | Exception t) {
+        } catch (Throwable t) {
             err = t.getMessage();
             Log.w(TAG, "libbaqalaty_llama.so unavailable: " + err);
         }

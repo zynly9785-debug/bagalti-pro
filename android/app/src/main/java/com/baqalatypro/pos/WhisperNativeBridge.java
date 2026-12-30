@@ -19,7 +19,7 @@ final class WhisperNativeBridge {
             System.loadLibrary("baqalaty_whisper");
             ok = nativeIsLinked();
             Log.i(TAG, "libbaqalaty_whisper.so loaded successfully: " + (ok ? nativeGetVersion() : "check_failed"));
-        } catch (UnsatisfiedLinkError | SecurityException | Exception t) {
+        } catch (Throwable t) {
             err = t.getMessage();
             Log.w(TAG, "libbaqalaty_whisper.so unavailable: " + err);
         }
