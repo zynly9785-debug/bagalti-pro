@@ -1,0 +1,20 @@
+{
+  "name": "بقالة بلس - إدارة البقالة ونقاط البيع",
+  "short_name": "بقالة بلس",
+  "description": "نظام كاشير ونقاط بيع وإدارة ديون ومخزون للبقالات والمحلات التجارية",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FAF8F3",
+  "theme_color": "#1E3A2F",
+  "lang": "ar",
+  "dir": "rtl",
+  "icons": [
+    {
+      "src": "/assets/aistudio/file_0000000083c08211aa41021f4ced65a1_ffc5d54c.png",
+      "sizes": "1254x1254",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,191 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    font-family: 'Cairo', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  }
+  code, pre {
+    font-family: 'JetBrains Mono', monospace;
+  }
+  input[type="number"],
+  input[inputmode="decimal"],
+  input[inputmode="numeric"],
+  input[type="tel"],
+  input[type="date"],
+  input[type="time"],
+  .font-mono {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* === Dark Mode High-Contrast Form Fields & Typography === */
+html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="color"]):not(.keep-light),
+html.dark select:not(.keep-light),
+html.dark textarea:not(.keep-light) {
+  background-color: #0D1613 !important;
+  color: #F9FAFB !important;
+  -webkit-text-fill-color: #F9FAFB !important;
+  border-color: rgba(52, 211, 153, 0.45) !important;
+  caret-color: #C9A961 !important;
+}
+
+html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="color"]):not(.keep-light):focus,
+html.dark select:not(.keep-light):focus,
+html.dark textarea:not(.keep-light):focus {
+  border-color: #C9A961 !important;
+  box-shadow: 0 0 0 2px rgba(201, 169, 97, 0.28) !important;
+  outline: none !important;
+}
+
+html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):disabled,
+html.dark select:disabled,
+html.dark textarea:disabled {
+  background-color: #131F1B !important;
+  color: #D1D5DB !important;
+  -webkit-text-fill-color: #D1D5DB !important;
+  border-color: rgba(148, 163, 184, 0.35) !important;
+  opacity: 0.78 !important;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #A3B1AC !important;
+  -webkit-text-fill-color: #A3B1AC !important;
+  opacity: 1 !important;
+}
+
+html.dark option,
+html.dark optgroup {
+  background-color: #121E1A !important;
+  color: #F9FAFB !important;
+}
+
+html:not(.dark) option,
+html:not(.dark) optgroup {
+  background-color: #FFFFFF;
+  color: #111827;
+}
+
+html.dark input[type="date"]::-webkit-calendar-picker-indicator,
+html.dark input[type="time"]::-webkit-calendar-picker-indicator,
+html.dark input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+html.dark input[type="month"]::-webkit-calendar-picker-indicator {
+  filter: invert(0.92) brightness(1.15);
+  opacity: 0.92;
+  cursor: pointer;
+}
+
+html.dark input:-webkit-autofill,
+html.dark input:-webkit-autofill:hover,
+html.dark input:-webkit-autofill:focus,
+html.dark textarea:-webkit-autofill,
+html.dark select:-webkit-autofill {
+  -webkit-box-shadow: 0 0 0 1000px #0D1613 inset !important;
+  -webkit-text-fill-color: #F9FAFB !important;
+  caret-color: #C9A961 !important;
+  transition: background-color 9999s ease-in-out 0s;
+}
+
+/* Keep light-mode thermal paper preview crisp in both themes */
+#thermal-receipt,
+.keep-light {
+  color-scheme: light;
+}
+
+/* High-contrast light mode placeholders */
+html:not(.dark) input::placeholder,
+html:not(.dark) textarea::placeholder {
+  color: #6B7280;
+  opacity: 1;
+}
+
+/* === Dark Mode Hardcoded Modal/Surface Readability Safety Net === */
+/* Ensures legacy modals/cards inside [data-modal-overlay="true"] stay crisp & readable */
+html.dark [data-modal-overlay="true"] label {
+  color: #E5E7EB;
+}
+html.dark [data-modal-overlay="true"] .text-gray-900,
+html.dark [data-modal-overlay="true"] .text-gray-800,
+html.dark [data-modal-overlay="true"] .text-gray-700,
+html.dark [data-modal-overlay="true"] .text-slate-900,
+html.dark [data-modal-overlay="true"] .text-slate-800,
+html.dark [data-modal-overlay="true"] .text-slate-700 {
+  color: #F3F4F6;
+}
+html.dark [data-modal-overlay="true"] .text-gray-600,
+html.dark [data-modal-overlay="true"] .text-gray-500,
+html.dark [data-modal-overlay="true"] .text-gray-400 {
+  color: #CBD5E1;
+}
+html.dark #thermal-receipt .text-gray-900,
+html.dark #thermal-receipt .text-gray-800,
+html.dark #thermal-receipt .text-gray-700,
+html.dark #thermal-receipt .text-gray-600,
+html.dark #thermal-receipt .text-gray-500,
+html.dark #thermal-receipt * {
+  color: inherit;
+}
+html.dark #thermal-receipt {
+  background-color: #FFFFFF !important;
+  color: #111827 !important;
+}
+html.dark #thermal-receipt .text-gray-600,
+html.dark #thermal-receipt .text-gray-500 {
+  color: #4B5563 !important;
+}
+html.dark #thermal-receipt .text-gray-800,
+html.dark #thermal-receipt .text-gray-700,
+html.dark #thermal-receipt .text-gray-900 {
+  color: #111827 !important;
+}
+
+/* Custom scrollbars for native feel */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #C9A96155;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #C9A96188;
+}
+
+/* === v1.5.0 Unified Mobile Modal Safe-Area & Keyboard Safety === */
+:root {
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
+}
+
+/* Lock background page scrolling whenever any modal dialog is open */
+body:has([role="dialog"]),
+body:has([data-modal-overlay="true"]) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* Enforce safe-area & dynamic viewport bounds on all fixed modal overlays */
+.baqalaty-modal-overlay,
+[data-modal-overlay="true"] {
+  z-index: 80 !important;
+  overscroll-behavior: contain;
+  padding-top: max(0.75rem, env(safe-area-inset-top, 0px));
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+}
+
+/* Keep inner modal panel within visible viewport above keyboard & nav bar */
+[data-modal-overlay="true"] > *,
+[role="dialog"] > * {
+  max-height: calc(100dvh - max(1.25rem, env(safe-area-inset-top, 0px)) - max(1rem, env(safe-area-inset-bottom, 0px)));
+}

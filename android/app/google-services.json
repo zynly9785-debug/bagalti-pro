@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "293061786279",
+    "project_id": "baqalaty-pro",
+    "storage_bucket": "baqalaty-pro.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:293061786279:android:536b3b014699f6aa71b982",
+        "android_client_info": {
+          "package_name": "com.baqalatypro.pos"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDgf9wiucas0Hi1cxgTU5nrG4RHCKq94K8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
