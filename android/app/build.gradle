@@ -71,6 +71,8 @@ dependencies {
     implementation project(':capacitor-cordova-android-plugins')
     implementation 'com.google.android.gms:play-services-auth:21.3.0'
     implementation 'androidx.work:work-runtime:2.10.0'
+    implementation project(':baqalaty-whisper')
+    implementation project(':baqalaty-llama')
 }
 
 apply from: 'capacitor.build.gradle'

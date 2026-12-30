@@ -28,6 +28,7 @@ import {
   Share2,
   CalendarDays,
   ArrowLeft,
+  Mic,
 } from 'lucide-react';
 import { TodayOperationsModal } from '../TodayOperationsModal.tsx';
 import { db } from '../../../db/sqlite-simulation.ts';
@@ -35,6 +36,7 @@ import { formatCurrency, checkItemExpiryStatus } from '../../../utils/pureLogic.
 import { evaluateCalculatorExpression, OWNER_SUPPORT_WHATSAPP_DIGITS } from '../../../utils/appRules.ts';
 import { verifyStoreSubscription } from '../../../services/subscriptionService.ts';
 import { subscribeToStoreNotifications } from '../../../services/notificationsService.ts';
+import { getVoicePendingCount, subscribeVoiceLedger } from '../../../services/voiceLedgerStore.ts';
 import { Product } from '../../../types/index.ts';
 import { useTheme } from '../../../context/ThemeContext.tsx';
 import { createLocalBackup, formatShareOutcomeToast, shareTextEverywhere } from '../../../utils/nativeServices.ts';
@@ -94,11 +96,16 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const [isArchiveOpen, setIsArchiveOpen] = useState(false);
   const [archiveTab, setArchiveTab] = useState<'sales' | 'customers' | 'products'>('sales');
   const [activeShift, setActiveShift] = useState(db.getActiveDrawerShift(storeId));
+  const [voicePendingCount, setVoicePendingCount] = useState(() => getVoicePendingCount(storeId));
 
   useEffect(() => {
     loadData();
+    setVoicePendingCount(getVoicePendingCount(storeId));
     const unsubMutation = db.subscribeMutations(() => {
       loadData();
+    });
+    const unsubVoice = subscribeVoiceLedger(() => {
+      setVoicePendingCount(getVoicePendingCount(storeId));
     });
     const handleStoreRefreshed = () => loadData();
     window.addEventListener('bagalati:store-refreshed', handleStoreRefreshed);
@@ -109,6 +116,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     });
     return () => {
       unsubMutation();
+      unsubVoice();
       window.removeEventListener('bagalati:store-refreshed', handleStoreRefreshed);
       unsubNotif();
     };
@@ -463,6 +471,31 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             </button>
           </div>
         )}
+
+        {/* Smart Voice Ledger 1-tap Card */}
+        <button
+          type="button"
+          onClick={() => onNavigate('voiceLedger')}
+          className="w-full rounded-2xl bg-[#0B3D2E] hover:bg-[#0e4d3a] border border-[#C9A961]/55 p-3 text-white flex items-center justify-between gap-3 shadow-sm active:scale-[0.99] transition"
+        >
+          <div className="flex items-center gap-2.5 min-w-0 text-right">
+            <span className="w-10 h-10 rounded-xl bg-[#C9A961]/20 border border-[#C9A961]/45 flex items-center justify-center shrink-0">
+              <Mic className="w-5 h-5 text-[#C9A961]" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold truncate">دفتر التسجيلات الصوتية الذكي</p>
+              <p className="text-[10px] text-emerald-100/80 truncate">سجّل عملياتك بصوتك وراجعها قبل الاعتماد</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {voicePendingCount > 0 && (
+              <span className="rounded-full bg-[#C9A961] text-[#0B3D2E] px-2 py-0.5 text-[10px] font-black font-mono">
+                {voicePendingCount}
+              </span>
+            )}
+            <ArrowLeft className="w-4 h-4 text-[#C9A961]" />
+          </div>
+        </button>
 
         {/* Quick Shortcut Buttons (3x2 grid including Calculator) */}
         <div className="grid grid-cols-3 gap-2">

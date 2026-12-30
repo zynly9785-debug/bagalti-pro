@@ -36,3 +36,5 @@ Thumbs.db
 .vscode/
 .aistudio/
 .playwright-cli/
+public/assets/aistudio/
+bun.lock

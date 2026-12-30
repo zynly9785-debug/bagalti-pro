@@ -3,6 +3,7 @@ import {
   BarChart3,
   FileSpreadsheet,
   Home,
+  Mic,
   MoreHorizontal,
   Package,
   Receipt,
@@ -27,6 +28,7 @@ const mainItems = [
 ] as const;
 
 const moreItems = [
+  { screen: 'voiceLedger', label: 'دفتر الصوت', Icon: Mic },
   { screen: 'reports', label: 'التقارير', Icon: BarChart3 },
   { screen: 'expenses', label: 'المصروفات', Icon: Receipt },
   { screen: 'returns', label: 'المرتجعات', Icon: RotateCcw },
@@ -80,7 +82,7 @@ export const StoreBottomNavigation: React.FC<StoreBottomNavigationProps> = ({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               {moreItems.map(({ screen, label, Icon }) => {
                 const isActive = activeScreen === screen;
                 return (

@@ -1792,9 +1792,19 @@ export class SQLiteDatabaseHelper {
     payment_type: PaymentMethod;
     payment_splits?: PaymentSplit[];
     credit_override?: { approved: boolean; approver: string; reason: string };
+    idempotency_key?: string;
     items: { product_id: number; product_name?: string; qty: number; price: number }[];
   }): { sale: Sale; items: SaleItem[]; customerCreated?: Customer } {
     this.assertStoreWritable(params.store_id);
+    if (params.idempotency_key) {
+      const existingSale = this.state.sales.find(
+        (s) => s.store_id === params.store_id && s.idempotency_key === params.idempotency_key,
+      );
+      if (existingSale) {
+        const existingItems = this.state.sale_items.filter((it) => it.sale_id === existingSale.id);
+        return { sale: existingSale, items: existingItems };
+      }
+    }
     if (!params.items.length || params.items.some(i => !Number.isFinite(i.qty) || i.qty <= 0 || !Number.isFinite(i.price) || i.price < 0)) throw new Error('يوجد صنف بكمية أو سعر غير صحيح');
     const discountAmount = params.discount_amount ?? 0;
     if (!Number.isFinite(discountAmount) || discountAmount < 0) throw new Error('قيمة الخصم غير صالحة');
@@ -1920,6 +1930,7 @@ export class SQLiteDatabaseHelper {
       created_at: formattedDate,
       operator_name: activeShift?.operator_name,
       shift_id: activeShift?.id,
+      ...(params.idempotency_key ? { idempotency_key: params.idempotency_key } : {}),
     };
 
     let itemSeq = this.state.sale_items.length ? Math.max(...this.state.sale_items.map((i) => i.id)) + 1 : 1;

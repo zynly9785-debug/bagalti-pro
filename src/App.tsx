@@ -43,6 +43,7 @@ import { ReportsScreen } from './components/simulator/screens/ReportsScreen.tsx'
 import { ExpensesScreen } from './components/simulator/screens/ExpensesScreen.tsx';
 import { CloudOwnerScreen } from './components/simulator/screens/CloudOwnerScreen.tsx';
 import { OwnerScreen } from './components/simulator/screens/OwnerScreen.tsx';
+import { VoiceLedgerScreen } from './components/simulator/voice/VoiceLedgerScreen.tsx';
 
 import { db } from './db/sqlite-simulation.ts';
 import { verifyStoreSubscription } from './services/subscriptionService.ts';
@@ -67,7 +68,26 @@ function AppContent() {
   const [updateDecision, setUpdateDecision] = useState<AppUpdateDecision | null>(null);
   const [optionalBannerDismissed, setOptionalBannerDismissed] = useState(false);
   const lastUpdateCheckAtRef = React.useRef<number>(0);
+  const headerRef = React.useRef<HTMLElement>(null);
+  const [headerHeight, setHeaderHeight] = useState<number>(64);
   const [sqliteWriteError, setSqliteWriteError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      if (h > 0) setHeaderHeight((prev) => (prev !== h ? h : prev));
+    };
+    measure();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    observer?.observe(el);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, []);
 
   const isNativeApp =
     Capacitor.isNativePlatform() ||
@@ -407,6 +427,14 @@ function AppContent() {
         return <ReportsScreen storeId={activeStoreId} onNavigate={navigateTo} />;
       case 'expenses':
         return <ExpensesScreen storeId={activeStoreId} onNavigate={navigateTo} />;
+      case 'voiceLedger':
+        return (
+          <VoiceLedgerScreen
+            storeId={activeStoreId}
+            initialPanel={screenParams.initialPanel as 'models' | 'settings' | 'pending' | undefined}
+            onNavigate={navigateTo}
+          />
+        );
       case 'owner':
         return supabase ? <CloudOwnerScreen onNavigate={navigateTo} /> : <OwnerScreen onNavigate={navigateTo} />;
       default:
@@ -508,78 +536,78 @@ function AppContent() {
   }
 
   return (
-    <div className={`min-h-screen flex flex-col selection:bg-[#C9A961]/30 transition-colors duration-200 ${
+    <div className={`min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden flex flex-col selection:bg-[#C9A961]/30 transition-colors duration-200 ${
       isDarkMode ? 'bg-[#0A110E] text-gray-100' : 'bg-[#FAF8F3] text-gray-900'
     }`}>
       {/* Top Main Navigation / Bar */}
-      <header className="bg-[#0B3D2E] text-white border-b-2 border-[#C9A961] shadow-lg sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-[#072452] overflow-hidden shadow-md border-2 border-[#C9A961] shrink-0">
+      <header ref={headerRef} className="bg-[#0B3D2E] text-white border-b-2 border-[#C9A961] shadow-lg sticky top-0 z-50 shrink-0">
+        <div className="max-w-7xl mx-auto px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-[#072452] overflow-hidden shadow-md border-2 border-[#C9A961] shrink-0">
               <img
                 src="/assets/aistudio/file_0000000083c08211aa41021f4ced65a1_ffc5d54c.png"
                 alt="بقالتي برو"
                 className="w-full h-full scale-[1.04] object-cover"
               />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="font-extrabold text-base md:text-lg tracking-tight">
-                  بقالتي برو <span className="text-[#C9A961] font-mono text-sm">(Android POS)</span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h1 className="font-extrabold text-sm md:text-base tracking-tight truncate">
+                  بقالتي برو <span className="text-[#C9A961] font-mono text-xs">(Android POS)</span>
                 </h1>
-                <span className="bg-emerald-900 text-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-full border border-emerald-700">
+                <span className="hidden sm:inline-flex bg-emerald-900 text-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-full border border-emerald-700 shrink-0">
                   Native Java & XML
                 </span>
               </div>
-              <p className="text-[11px] text-emerald-100/80">
+              <p className="hidden xl:block text-[10px] text-emerald-100/80">
                 نظام إدارة البقالات ونقاط البيع المتكامل • متوافق مع Android Studio
               </p>
             </div>
           </div>
 
           {/* Mode Switcher Tabs & Quick Theme Toggle */}
-          <div className="flex items-center gap-2 bg-[#06231A] p-1 rounded-2xl border border-emerald-900">
+          <div className="flex flex-wrap items-center gap-1.5 bg-[#06231A] p-1 rounded-xl border border-emerald-900">
             {/* Quick Dark Mode / Light Mode Toggle */}
             <button
               onClick={toggleDarkMode}
-              className="px-3 py-2 bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-700/60 rounded-xl text-amber-300 hover:text-white transition flex items-center gap-1.5 text-xs font-bold shadow-xs"
+              className="px-2.5 py-1.5 bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-700/60 rounded-lg text-amber-300 hover:text-white transition flex items-center gap-1 text-[11px] font-bold shadow-xs"
               title={isDarkMode ? 'التحويل إلى الوضع الفاتح' : 'التحويل إلى الوضع الداكن (تقليل إجهاد العين)'}
             >
-              {isDarkMode ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-amber-200" />}
-              <span className="font-bold">{isDarkMode ? 'الوضع الفاتح' : 'الوضع الداكن'}</span>
+              {isDarkMode ? <Sun className="w-3.5 h-3.5 text-amber-300" /> : <Moon className="w-3.5 h-3.5 text-amber-200" />}
+              <span className="font-bold hidden sm:inline">{isDarkMode ? 'فاتح' : 'داكن'}</span>
             </button>
 
             <button
               onClick={() => setActiveTab('simulator')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
+              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition ${
                 activeTab === 'simulator'
                   ? 'bg-[#C9A961] text-[#0B3D2E] shadow-md'
                   : 'text-gray-300 hover:text-white'
               }`}
             >
-              <Smartphone className="w-4 h-4" />
-              <span>محاكي التطبيق الحي (Live Android)</span>
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>المحاكي</span>
             </button>
 
             <button
               onClick={() => setActiveTab('code')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
+              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition ${
                 activeTab === 'code'
                   ? 'bg-[#C9A961] text-[#0B3D2E] shadow-md'
                   : 'text-gray-300 hover:text-white'
               }`}
             >
-              <Code2 className="w-4 h-4" />
-              <span>مستودع كود Java و XML (.ZIP)</span>
+              <Code2 className="w-3.5 h-3.5" />
+              <span>الكود (ZIP)</span>
             </button>
 
             <button
               onClick={() => setIsPublishModalOpen(true)}
-              className="px-3.5 py-2 bg-gradient-to-r from-amber-500 to-[#C9A961] hover:from-amber-400 hover:to-[#dfbe73] text-[#0B3D2E] rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md hover:shadow-lg transition transform hover:-translate-y-0.5"
+              className="px-2.5 py-1.5 bg-gradient-to-r from-amber-500 to-[#C9A961] hover:from-amber-400 hover:to-[#dfbe73] text-[#0B3D2E] rounded-lg text-[11px] font-black flex items-center gap-1.5 shadow-md hover:shadow-lg transition"
               title="مجلد ملفات وأكواد التطبيق بالكامل وحزم بناء APK"
             >
               <Share2 className="w-3.5 h-3.5" />
-              <span>مجلد ملفات وأكواد التطبيق (ZIP)</span>
+              <span className="hidden sm:inline">ملفات APK / ZIP</span>
             </button>
 
           </div>
@@ -587,11 +615,14 @@ function AppContent() {
       </header>
 
       {/* Main Workspace */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 md:p-6 flex flex-col">
+      <main className="flex-1 min-h-0 max-w-7xl w-full mx-auto p-2 sm:p-3 flex flex-col">
         {activeTab === 'simulator' ? (
-          <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
             {/* Left/Middle Column: The Interactive Android Phone Frame */}
-            <div className="lg:col-span-6 flex flex-col items-center justify-center">
+            <div
+              className="lg:col-span-5 xl:col-span-5 flex flex-col items-center justify-center min-h-0 lg:!h-full"
+              style={{ height: `max(360px, calc(100dvh - ${headerHeight}px - 16px))` }}
+            >
               <AndroidPhoneFrame
                 currentScreenName={currentScreen}
                 bottomNavigation={
@@ -612,7 +643,7 @@ function AppContent() {
             </div>
 
             {/* Right Column: Assistant Guide & Testing Controls */}
-            <div className="lg:col-span-6 space-y-4">
+            <div className="lg:col-span-7 xl:col-span-7 space-y-4 lg:h-full lg:overflow-y-auto lg:min-h-0 lg:pl-1">
               {/* Quick Screen Navigation Panel */}
               <div className={`${
                 isDarkMode ? 'bg-[#141E1A] border-emerald-900/50 text-gray-200' : 'bg-white border-emerald-950/10 text-gray-900'

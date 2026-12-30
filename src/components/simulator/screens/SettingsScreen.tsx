@@ -27,6 +27,8 @@ import {
   Bluetooth,
   Search,
   Cloud,
+  Mic,
+  Cpu,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import { db } from '../../../db/sqlite-simulation.ts';
@@ -739,6 +741,33 @@ export const SettingsScreen: React.FC<Props> = ({
         </aside>
 
         <main className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4 pb-8 max-w-2xl w-full mx-auto">
+          <div className={`rounded-2xl border border-[#C9A961]/45 p-3 flex flex-wrap items-center justify-between gap-2 ${isDarkMode ? 'bg-[#12241d]' : 'bg-emerald-50/60'}`}>
+            <div className="flex items-center gap-2 min-w-0">
+              <Mic className="h-4 w-4 shrink-0 text-[#C9A961]" />
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold truncate">دفتر التسجيلات الصوتية الذكي</p>
+                <p className={`text-[10px] ${theme.textMuted}`}>محلي بدون إنترنت • مراجعة يدوية إلزامية</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => onNavigate('voiceLedger', { initialPanel: 'models' })}
+                className="rounded-xl border border-[#C9A961]/60 bg-white/80 dark:bg-slate-900/60 px-2.5 py-1.5 text-[11px] font-bold flex items-center gap-1"
+              >
+                <Cpu className="h-3.5 w-3.5 text-[#C9A961]" />
+                <span>النماذج</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('voiceLedger', { initialPanel: 'settings' })}
+                className="rounded-xl bg-[#0B3D2E] text-white px-2.5 py-1.5 text-[11px] font-bold"
+              >
+                إعدادات الصوت
+              </button>
+            </div>
+          </div>
+
           {section === 'general' && (
             <div className={card}>
               <h2 className="text-sm font-bold">بيانات المتجر</h2>

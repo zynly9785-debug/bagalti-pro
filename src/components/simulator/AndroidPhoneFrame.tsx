@@ -3,9 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Wifi, Battery, Signal, ArrowRight, Circle, Square } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext.tsx';
+
+const PHONE_WIDTH = 420;
+const PHONE_HEIGHT = 860;
 
 interface AndroidPhoneFrameProps {
   children: React.ReactNode;
@@ -25,6 +28,13 @@ export const AndroidPhoneFrame: React.FC<AndroidPhoneFrameProps> = ({
 }) => {
   const { isDarkMode, theme } = useTheme();
   const [time, setTime] = useState('');
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState<number>(() => {
+    if (typeof window === 'undefined') return 1;
+    const estH = Math.max(320, window.innerHeight - 96);
+    const estW = Math.max(260, window.innerWidth - 24);
+    return Math.min(1, Math.max(0.35, Math.min(estH / PHONE_HEIGHT, estW / PHONE_WIDTH)));
+  });
 
   useEffect(() => {
     const updateTime = () => {
@@ -36,13 +46,58 @@ export const AndroidPhoneFrame: React.FC<AndroidPhoneFrameProps> = ({
     return () => clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+
+    const recalc = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const nextScale = Math.min(
+        1,
+        Math.max(0.35, Math.min(rect.width / PHONE_WIDTH, rect.height / PHONE_HEIGHT)),
+      );
+      setScale((prev) => (Math.abs(prev - nextScale) > 0.005 ? nextScale : prev));
+    };
+
+    recalc();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(recalc) : null;
+    observer?.observe(el);
+    window.addEventListener('resize', recalc);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', recalc);
+    };
+  }, []);
+
+  const scaledWidth = Math.round(PHONE_WIDTH * scale);
+  const scaledHeight = Math.round(PHONE_HEIGHT * scale);
+
   return (
-    <div className="relative mx-auto w-full max-w-[420px] h-[860px] bg-black rounded-[46px] p-3 shadow-2xl border-4 border-gray-800 flex flex-col overflow-hidden select-none">
-      {/* Front camera notch */}
-      <div className="absolute top-4 left-1/2 -translate-x-1/2 w-28 h-5 bg-black rounded-b-xl z-50 flex items-center justify-center">
-        <div className="w-3.5 h-3.5 rounded-full bg-[#111] border border-gray-700 mr-2 flex items-center justify-center">
-          <div className="w-1.5 h-1.5 rounded-full bg-blue-900/60" />
-        </div>
+    <div
+      ref={hostRef}
+      className="w-full h-full flex items-center justify-center overflow-hidden"
+    >
+      <div
+        dir="ltr"
+        className="relative shrink-0"
+        style={{ width: `${scaledWidth}px`, height: `${scaledHeight}px` }}
+      >
+        <div
+          dir="rtl"
+          className="absolute top-0 left-0 bg-black rounded-[46px] p-3 shadow-2xl border-4 border-gray-800 flex flex-col overflow-hidden select-none"
+          style={{
+            width: `${PHONE_WIDTH}px`,
+            height: `${PHONE_HEIGHT}px`,
+            transform: `scale(${scale})`,
+            transformOrigin: 'top left',
+          }}
+        >
+          {/* Front camera notch */}
+          <div className="absolute top-4 left-1/2 -translate-x-1/2 w-28 h-5 bg-black rounded-b-xl z-50 flex items-center justify-center">
+            <div className="w-3.5 h-3.5 rounded-full bg-[#111] border border-gray-700 mr-2 flex items-center justify-center">
+              <div className="w-1.5 h-1.5 rounded-full bg-blue-900/60" />
+            </div>
         <div className="w-10 h-1 bg-gray-800 rounded-full" />
       </div>
 
@@ -90,6 +145,8 @@ export const AndroidPhoneFrame: React.FC<AndroidPhoneFrameProps> = ({
           >
             <Square className="w-4 h-4 text-gray-300" />
           </button>
+        </div>
+      </div>
         </div>
       </div>
     </div>

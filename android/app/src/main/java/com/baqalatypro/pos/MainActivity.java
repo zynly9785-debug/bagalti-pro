@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ContactsPickerPlugin.class);
         registerPlugin(GoogleDriveBackupPlugin.class);
         registerPlugin(LocalAlertPlugin.class);
+        registerPlugin(VoiceLedgerPlugin.class);
         super.onCreate(savedInstanceState);
     }
 
