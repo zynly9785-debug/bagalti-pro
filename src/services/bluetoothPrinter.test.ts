@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   connectBluetoothPrinterAction,
+  isValidBluetoothMacAddress,
   openBluetoothSettingsAction,
+  printReceiptOverBluetooth,
   searchPairedPrintersAction,
+  testPrintBluetoothPrinterAction,
   translateBluetoothError,
 } from './bluetoothPrinter.ts';
 
@@ -134,4 +137,67 @@ test('searchPairedPrintersAction and connectBluetoothPrinterAction support Web B
   assert.equal(connectRes.connected, true);
   assert.equal(gattConnected, true);
   assert.match(connectRes.message, /POS-58-BLE/);
+});
+
+test('testPrintBluetoothPrinterAction and printReceiptOverBluetooth write ESC/POS chunks via Web Bluetooth GATT and fall back cleanly in browser', async () => {
+  const writtenBytes: number[] = [];
+  const bleDevice = {
+    id: 'ble-printer-gatt',
+    name: 'XP-P300-BLE',
+    gatt: {
+      connected: true,
+      getPrimaryServices: async () => [
+        {
+          getCharacteristics: async () => [
+            {
+              properties: { writeWithoutResponse: true },
+              writeValueWithoutResponse: async (buf: BufferSource) => {
+                const view = buf instanceof Uint8Array ? buf : new Uint8Array(buf as ArrayBuffer);
+                writtenBytes.push(...view);
+              },
+            },
+          ],
+        },
+      ],
+    },
+  };
+
+  const webBt = {
+    getDevices: async () => [bleDevice],
+    requestDevice: async () => bleDevice,
+  };
+
+  const testBleRes = await testPrintBluetoothPrinterAction('ble-printer-gatt', {
+    isNative: false,
+    webBluetooth: webBt,
+    storeName: 'بقالة الخير',
+  });
+  assert.equal(testBleRes.ok, true);
+  assert.equal(testBleRes.mode, 'web_bluetooth');
+  assert.ok(writtenBytes.length > 10);
+  // Begins with ESC @ (0x1B, 0x40)
+  assert.equal(writtenBytes[0], 0x1b);
+  assert.equal(writtenBytes[1], 0x40);
+
+  const prevLen = writtenBytes.length;
+  const receiptRes = await printReceiptOverBluetooth('ble-printer-gatt', 'Receipt Line 1\nTotal: 500', {
+    isNative: false,
+    webBluetooth: webBt,
+  });
+  assert.equal(receiptRes.transport, 'web_bluetooth');
+  assert.ok(writtenBytes.length > prevLen);
+
+  // Without BLE hardware in browser, falls back to real browser_print receipt preview instead of dead failure
+  const browserRes = await testPrintBluetoothPrinterAction('', {
+    isNative: false,
+    webBluetooth: null,
+    storeName: 'متجر الأمل',
+  });
+  assert.equal(browserRes.ok, true);
+  assert.equal(browserRes.mode, 'browser_print');
+  assert.match(browserRes.receiptText || '', /متجر الأمل/);
+
+  // MAC validation works strictly
+  assert.equal(isValidBluetoothMacAddress('00:11:22:33:44:55'), true);
+  assert.equal(isValidBluetoothMacAddress('invalid-mac'), false);
 });

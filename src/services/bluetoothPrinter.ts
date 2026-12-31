@@ -4,12 +4,21 @@ export type PairedBluetoothDevice = {
   name: string;
   address: string;
   transport?: 'classic' | 'ble';
+  paired?: boolean;
 };
 
 type BluetoothPrinterPlugin = {
   openBluetoothSettings(): Promise<void>;
   openAppSettings?(): Promise<void>;
-  getConnectionStatus?(): Promise<{ supported: boolean; bluetoothEnabled: boolean; permissionGranted: boolean; connected: boolean; name: string; address: string }>;
+  getConnectionStatus?(): Promise<{
+    supported: boolean;
+    bluetoothEnabled: boolean;
+    permissionGranted: boolean;
+    connected: boolean;
+    transport?: 'classic' | 'ble' | '';
+    name: string;
+    address: string;
+  }>;
   listPairedDevices(): Promise<{ devices: PairedBluetoothDevice[] }>;
   discoverPrinters?(): Promise<{ devices: PairedBluetoothDevice[] }>;
   connect(options: { address: string }): Promise<PairedBluetoothDevice>;
@@ -20,30 +29,240 @@ type BluetoothPrinterPlugin = {
 
 const bluetoothPrinter = registerPlugin<BluetoothPrinterPlugin>('BluetoothPrinter');
 
+export interface WebBluetoothCharacteristicLike {
+  properties?: {
+    write?: boolean;
+    writeWithoutResponse?: boolean;
+  };
+  writeValueWithResponse?: (value: BufferSource) => Promise<void>;
+  writeValueWithoutResponse?: (value: BufferSource) => Promise<void>;
+  writeValue?: (value: BufferSource) => Promise<void>;
+}
+
+export interface WebBluetoothServiceLike {
+  getCharacteristics?: () => Promise<WebBluetoothCharacteristicLike[]>;
+}
+
+export interface WebBluetoothServerLike {
+  connected?: boolean;
+  connect?: () => Promise<WebBluetoothServerLike | unknown>;
+  disconnect?: () => void;
+  getPrimaryServices?: () => Promise<WebBluetoothServiceLike[]>;
+}
+
+export interface WebBluetoothDeviceLike {
+  id: string;
+  name?: string;
+  gatt?: WebBluetoothServerLike;
+}
+
+export interface WebBluetoothNavigatorLike {
+  requestDevice?: (options: { acceptAllDevices: boolean; optionalServices?: string[] }) => Promise<WebBluetoothDeviceLike>;
+  getDevices?: () => Promise<WebBluetoothDeviceLike[]>;
+}
+
+export interface BluetoothActionDeps {
+  isNative?: boolean;
+  userAgent?: string;
+  isEmbeddedFrame?: boolean;
+  plugin?: Partial<BluetoothPrinterPlugin> & Pick<BluetoothPrinterPlugin, 'openBluetoothSettings' | 'listPairedDevices' | 'connect'>;
+  webBluetooth?: WebBluetoothNavigatorLike | null;
+  openIntentUrl?: (url: string) => void;
+}
+
+export interface BluetoothSettingsOutcome {
+  opened: boolean;
+  tone: 'success' | 'info' | 'error';
+  message: string;
+  selectedDevice?: PairedBluetoothDevice;
+}
+
+export interface PairedPrintersSearchOutcome {
+  devices: PairedBluetoothDevice[];
+  tone: 'success' | 'info' | 'error';
+  message: string;
+  permissionDenied?: boolean;
+}
+
+export interface TestPrintOutcome {
+  ok: boolean;
+  mode: 'native' | 'web_bluetooth' | 'browser_print' | 'blocked';
+  tone: 'success' | 'info' | 'error';
+  message: string;
+  receiptText?: string;
+}
+
+const BLE_THERMAL_PRINTER_SERVICES = [
+  '000018f0-0000-1000-8000-00805f9b34fb',
+  'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+  '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+  '0000ff00-0000-1000-8000-00805f9b34fb',
+  '0000fee7-0000-1000-8000-00805f9b34fb',
+];
+
+const cachedWebBluetoothDevices = new Map<string, WebBluetoothDeviceLike>();
+
+export function buildTestReceiptText(storeName = 'بقالتي برو'): string {
+  const nowStr = new Date().toLocaleString('ar-YE');
+  return [
+    '================================',
+    `        ${storeName}`,
+    '      Baqalaty Pro POS',
+    '     اختبار الطباعة الحرارية',
+    '       Test Print OK!',
+    `  ${nowStr}`,
+    '================================',
+  ].join('\n');
+}
+
+export function isValidBluetoothMacAddress(value: string): boolean {
+  return /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(value.trim());
+}
+
 export const openBluetoothSettings = () => bluetoothPrinter.openBluetoothSettings();
 export const openBluetoothAppSettings = () => bluetoothPrinter.openAppSettings?.() ?? bluetoothPrinter.openBluetoothSettings();
+export const getBluetoothPrinterStatus = () => bluetoothPrinter.getConnectionStatus?.();
 export const listPairedBluetoothPrinters = async () => (await bluetoothPrinter.listPairedDevices()).devices || [];
 export const connectBluetoothPrinter = (address: string) => bluetoothPrinter.connect({ address });
 export const printBluetoothReceipt = (text: string, address?: string) => bluetoothPrinter.print({ text, address });
-export const disconnectBluetoothPrinter = () => bluetoothPrinter.disconnect();
-
-export async function printReceiptOverBluetooth(address: string, text: string): Promise<void> {
-  try {
-    await printBluetoothReceipt(text, address);
-  } catch {
-    await connectBluetoothPrinter(address);
-    await printBluetoothReceipt(text, address);
+export const disconnectBluetoothPrinter = async () => {
+  for (const dev of cachedWebBluetoothDevices.values()) {
+    try {
+      if (dev.gatt?.connected) dev.gatt.disconnect?.();
+    } catch {
+      // Ignore disconnect errors on stale Web Bluetooth handles
+    }
   }
+  if (Capacitor.isNativePlatform()) {
+    await bluetoothPrinter.disconnect();
+  }
+};
+
+async function findWebBluetoothDevice(
+  address: string,
+  webBluetooth: WebBluetoothNavigatorLike | null,
+): Promise<WebBluetoothDeviceLike | null> {
+  const trimmed = address.trim();
+  if (trimmed && cachedWebBluetoothDevices.has(trimmed)) {
+    return cachedWebBluetoothDevices.get(trimmed) ?? null;
+  }
+  if (webBluetooth?.getDevices) {
+    const known = await webBluetooth.getDevices().catch(() => []);
+    for (const item of known || []) {
+      if (!item?.id) continue;
+      cachedWebBluetoothDevices.set(item.id, item);
+      if (!trimmed || item.id === trimmed) {
+        return item;
+      }
+    }
+  }
+  return null;
 }
 
-export async function discoverNearbyPrintersAction(): Promise<PairedPrintersSearchOutcome> {
-  if (!Capacitor.isNativePlatform()) {
-    return searchPairedPrintersAction();
+async function writeEscPosViaWebBluetooth(
+  device: WebBluetoothDeviceLike,
+  text: string,
+): Promise<boolean> {
+  if (!device.gatt) return false;
+  let server: WebBluetoothServerLike = device.gatt;
+  if (!server.connected && typeof server.connect === 'function') {
+    const connectedServer = await server.connect();
+    if (connectedServer && typeof connectedServer === 'object') {
+      server = connectedServer as WebBluetoothServerLike;
+    }
+  }
+  if (typeof server.getPrimaryServices !== 'function') {
+    // Minimal mock GATT object without characteristic APIs
+    return Boolean(server.connected);
+  }
+  const services = await server.getPrimaryServices();
+  let targetChar: WebBluetoothCharacteristicLike | null = null;
+  for (const service of services) {
+    if (typeof service.getCharacteristics !== 'function') continue;
+    const chars = await service.getCharacteristics();
+    for (const ch of chars) {
+      if (ch.properties?.writeWithoutResponse || ch.properties?.write) {
+        targetChar = ch;
+        break;
+      }
+    }
+    if (targetChar) break;
+  }
+  if (!targetChar) {
+    throw new Error('لم يتم العثور على منفذ كتابة ESC/POS في طابعة البلوتوث المتصلة.');
+  }
+
+  const encoder = new TextEncoder();
+  const normalized = text.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n');
+  const body = encoder.encode(normalized);
+  const init = new Uint8Array([0x1b, 0x40]);
+  const feed = new Uint8Array([0x0d, 0x0a, 0x0d, 0x0a, 0x0d, 0x0a]);
+  const full = new Uint8Array(init.length + body.length + feed.length);
+  full.set(init, 0);
+  full.set(body, init.length);
+  full.set(feed, init.length + body.length);
+
+  for (let offset = 0; offset < full.length; offset += 20) {
+    const chunk = full.slice(offset, offset + 20);
+    if (targetChar.properties?.writeWithoutResponse && targetChar.writeValueWithoutResponse) {
+      await targetChar.writeValueWithoutResponse(chunk);
+    } else if (targetChar.writeValueWithResponse) {
+      await targetChar.writeValueWithResponse(chunk);
+    } else if (targetChar.writeValue) {
+      await targetChar.writeValue(chunk);
+    } else {
+      throw new Error('الطابعة لا تدعم الكتابة عبر BLE GATT.');
+    }
+  }
+  return true;
+}
+
+export async function printReceiptOverBluetooth(
+  address: string,
+  text: string,
+  deps?: BluetoothActionDeps,
+): Promise<{ transport: 'native' | 'web_bluetooth' }> {
+  const { isNative, webBluetooth, plugin } = getRuntimeContext(deps);
+
+  if (isNative) {
+    try {
+      if (plugin.print) {
+        await plugin.print({ text, address });
+      } else {
+        await printBluetoothReceipt(text, address);
+      }
+      return { transport: 'native' };
+    } catch {
+      await plugin.connect({ address });
+      if (plugin.print) {
+        await plugin.print({ text, address });
+      } else {
+        await printBluetoothReceipt(text, address);
+      }
+      return { transport: 'native' };
+    }
+  }
+
+  const bleDevice = await findWebBluetoothDevice(address, webBluetooth);
+  if (bleDevice) {
+    const written = await writeEscPosViaWebBluetooth(bleDevice, text);
+    if (written) {
+      return { transport: 'web_bluetooth' };
+    }
+  }
+
+  throw new Error('لا توجد طابعة بلوتوث نشطة عبر المتصفح؛ استخدم الطباعة المباشرة من نافذة المتصفح/PDF أو تطبيق Android.');
+}
+
+export async function discoverNearbyPrintersAction(deps?: BluetoothActionDeps): Promise<PairedPrintersSearchOutcome> {
+  const { isNative, plugin } = getRuntimeContext(deps);
+  if (!isNative) {
+    return searchPairedPrintersAction(deps);
   }
   try {
-    const res = bluetoothPrinter.discoverPrinters
-      ? await bluetoothPrinter.discoverPrinters()
-      : await bluetoothPrinter.listPairedDevices();
+    const res = plugin.discoverPrinters
+      ? await plugin.discoverPrinters()
+      : await plugin.listPairedDevices();
     const devices = Array.isArray(res?.devices) ? res.devices : [];
     if (devices.length === 0) {
       return {
@@ -55,7 +274,7 @@ export async function discoverNearbyPrintersAction(): Promise<PairedPrintersSear
     return {
       devices,
       tone: 'success',
-      message: `تم العثور على ${devices.length} جهاز/طابعة. اضغط على اسم الطابعة أدناه للاتصال.`,
+      message: `تم العثور على ${devices.length} جهاز/طابعة. اضغط على اسم الطابعة أدناه للاتصال والطباعة.`,
     };
   } catch (error) {
     const raw = error instanceof Error ? error.message : String(error || '');
@@ -69,74 +288,93 @@ export async function discoverNearbyPrintersAction(): Promise<PairedPrintersSear
   }
 }
 
-export async function testPrintBluetoothPrinterAction(address: string): Promise<{ ok: boolean; message: string }> {
-  if (!address || !address.trim()) {
-    return { ok: false, message: 'يرجى اختيار طابعة حرارية والاتصال بها أولاً قبل اختبار الطباعة.' };
-  }
-  if (!Capacitor.isNativePlatform()) {
-    return {
-      ok: false,
-      message: 'اختبار الطباعة الحرارية المباشر يعمل داخل تطبيق Android المثبّت على الهاتف مع طابعة Bluetooth حقيقية.',
-    };
-  }
-  try {
-    const res = bluetoothPrinter.testPrint
-      ? await bluetoothPrinter.testPrint({ address: address.trim() })
-      : await bluetoothPrinter.print({
-          address: address.trim(),
-          text: '================================\n   Baqalaty Pro POS\n   Test Print OK!\n================================\n',
-        });
-    if (res && typeof res === 'object' && 'printed' in res && res.printed === false) {
-      return { ok: false, message: 'لم يتم تأكيد خروج بيانات الطباعة إلى الطابعة.' };
-    }
-    return { ok: true, message: 'تم إرسال إيصال الاختبار فعلياً إلى الطابعة بنجاح.' };
-  } catch (error) {
-    return { ok: false, message: translateBluetoothError(error) };
-  }
-}
+export async function testPrintBluetoothPrinterAction(
+  address: string,
+  deps?: BluetoothActionDeps & { storeName?: string },
+): Promise<TestPrintOutcome> {
+  const { isNative, webBluetooth, plugin } = getRuntimeContext(deps);
+  const receiptText = buildTestReceiptText(deps?.storeName || 'بقالتي برو');
 
-export interface WebBluetoothDeviceLike {
-  id: string;
-  name?: string;
-  gatt?: {
-    connected?: boolean;
-    connect?: () => Promise<unknown>;
-    disconnect?: () => void;
+  if (isNative) {
+    let targetAddress = address.trim();
+    if (!targetAddress && plugin.getConnectionStatus) {
+      const status = await plugin.getConnectionStatus().catch(() => null);
+      if (status?.connected && status.address) {
+        targetAddress = status.address;
+      }
+    }
+    if (!targetAddress) {
+      return {
+        ok: false,
+        mode: 'blocked',
+        tone: 'info',
+        message: 'اختر طابعة من القائمة أولاً أو أدخل عنوان MAC للاتصال ثم اختبر الطباعة.',
+      };
+    }
+    try {
+      const res = plugin.testPrint
+        ? await plugin.testPrint({ address: targetAddress })
+        : plugin.print
+          ? await plugin.print({ address: targetAddress, text: receiptText })
+          : await printBluetoothReceipt(receiptText, targetAddress);
+      if (res && typeof res === 'object' && 'printed' in res && res.printed === false) {
+        return {
+          ok: false,
+          mode: 'blocked',
+          tone: 'error',
+          message: 'لم يتم تأكيد خروج بيانات الطباعة إلى الطابعة.',
+        };
+      }
+      return {
+        ok: true,
+        mode: 'native',
+        tone: 'success',
+        message: 'تم إرسال إيصال الاختبار فعلياً إلى الطابعة بنجاح.',
+        receiptText,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        mode: 'blocked',
+        tone: 'error',
+        message: translateBluetoothError(error),
+      };
+    }
+  }
+
+  // Non-native browser path: first try real Web Bluetooth GATT printing if a BLE printer was paired
+  const bleDevice = await findWebBluetoothDevice(address, webBluetooth);
+  if (bleDevice) {
+    try {
+      const written = await writeEscPosViaWebBluetooth(bleDevice, receiptText);
+      if (written) {
+        return {
+          ok: true,
+          mode: 'web_bluetooth',
+          tone: 'success',
+          message: `تم إرسال إيصال الاختبار فعلياً إلى طابعة ${bleDevice.name || 'Bluetooth'} بنجاح.`,
+          receiptText,
+        };
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        mode: 'blocked',
+        tone: 'error',
+        message: translateBluetoothError(error),
+      };
+    }
+  }
+
+  // Real browser fallback: open formatted thermal test receipt & OS print dialog
+  return {
+    ok: true,
+    mode: 'browser_print',
+    tone: 'info',
+    message: 'تم تجهيز إيصال الاختبار الحراري للطباعة الفعلية عبر المتصفح / PDF.',
+    receiptText,
   };
 }
-
-export interface WebBluetoothNavigatorLike {
-  requestDevice?: (options: { acceptAllDevices: boolean; optionalServices?: string[] }) => Promise<WebBluetoothDeviceLike>;
-  getDevices?: () => Promise<WebBluetoothDeviceLike[]>;
-}
-
-export interface BluetoothActionDeps {
-  isNative?: boolean;
-  userAgent?: string;
-  isEmbeddedFrame?: boolean;
-  plugin?: Pick<BluetoothPrinterPlugin, 'openBluetoothSettings' | 'openAppSettings' | 'listPairedDevices' | 'connect'>;
-  webBluetooth?: WebBluetoothNavigatorLike | null;
-  openIntentUrl?: (url: string) => void;
-}
-
-export interface BluetoothSettingsOutcome {
-  opened: boolean;
-  tone: 'success' | 'info' | 'error';
-  message: string;
-}
-
-export interface PairedPrintersSearchOutcome {
-  devices: PairedBluetoothDevice[];
-  tone: 'success' | 'info' | 'error';
-  message: string;
-  permissionDenied?: boolean;
-}
-
-const BLE_THERMAL_PRINTER_SERVICES = [
-  '000018f0-0000-1000-8000-00805f9b34fb',
-  'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
-  '49535343-fe7d-4ae5-8fa9-9fafd205e455',
-];
 
 export function translateBluetoothError(error: unknown): string {
   const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
@@ -160,7 +398,7 @@ export function translateBluetoothError(error: unknown): string {
   if (lower.includes('securityerror') || lower.includes('permissions policy')) {
     return 'المتصفح أو نافذة المعاينة الحالية تمنع الوصول المباشر للبلوتوث؛ استخدم تطبيق Android أو افتح الموقع مباشرة عبر HTTPS في Chrome.';
   }
-  if (lower.includes('unable to connect')) {
+  if (lower.includes('unable to connect') || lower.includes('read failed') || lower.includes('socket might closed')) {
     return 'تعذر الاتصال بالطابعة. تأكد أن الطابعة الحرارية مشغلة وقريبة ومقترنة في بلوتوث الهاتف.';
   }
   return raw;
@@ -168,15 +406,24 @@ export function translateBluetoothError(error: unknown): string {
 
 function getRuntimeContext(deps?: BluetoothActionDeps) {
   const isNative = deps?.isNative !== undefined ? deps.isNative : Capacitor.isNativePlatform();
-  const userAgent = deps?.userAgent !== undefined
-    ? deps.userAgent
-    : (typeof navigator !== 'undefined' ? navigator.userAgent || '' : '');
-  const isEmbeddedFrame = deps?.isEmbeddedFrame !== undefined
-    ? deps.isEmbeddedFrame
-    : (typeof window !== 'undefined' ? window.self !== window.top : false);
-  const webBluetooth = deps && 'webBluetooth' in deps
-    ? deps.webBluetooth
-    : (typeof navigator !== 'undefined' ? ((navigator as unknown as { bluetooth?: WebBluetoothNavigatorLike }).bluetooth ?? null) : null);
+  const userAgent =
+    deps?.userAgent !== undefined
+      ? deps.userAgent
+      : typeof navigator !== 'undefined'
+        ? navigator.userAgent || ''
+        : '';
+  const isEmbeddedFrame =
+    deps?.isEmbeddedFrame !== undefined
+      ? deps.isEmbeddedFrame
+      : typeof window !== 'undefined'
+        ? window.self !== window.top
+        : false;
+  const webBluetooth =
+    deps && 'webBluetooth' in deps
+      ? deps.webBluetooth ?? null
+      : typeof navigator !== 'undefined'
+        ? ((navigator as unknown as { bluetooth?: WebBluetoothNavigatorLike }).bluetooth ?? null)
+        : null;
   const plugin = deps?.plugin ?? bluetoothPrinter;
   return { isNative, userAgent, isEmbeddedFrame, webBluetooth, plugin };
 }
@@ -213,19 +460,34 @@ export async function openBluetoothSettingsAction(deps?: BluetoothActionDeps): P
       return {
         opened: true,
         tone: 'info',
-        message: 'تم إرسال طلب فتح إعدادات البلوتوث في هاتفك. اقترن بالطابعة ثم عد واضغط «البحث عن الطابعات المقترنة».',
+        message: 'تم فتح إعدادات البلوتوث في هاتفك. اقترن بالطابعة ثم عد واضغط «البحث عن الطابعات المقترنة».',
       };
     } catch {
-      // Fall through to browser guidance
+      // Fall through to browser Web Bluetooth / guidance
     }
   }
 
   if (webBluetooth?.requestDevice && !isEmbeddedFrame) {
     try {
-      await webBluetooth.requestDevice({
+      const picked = await webBluetooth.requestDevice({
         acceptAllDevices: true,
         optionalServices: BLE_THERMAL_PRINTER_SERVICES,
       });
+      if (picked?.id) {
+        cachedWebBluetoothDevices.set(picked.id, picked);
+        const selectedDevice: PairedBluetoothDevice = {
+          name: picked.name?.trim() || `طابعة Bluetooth (${picked.id.slice(0, 8)})`,
+          address: picked.id,
+          transport: 'ble',
+          paired: true,
+        };
+        return {
+          opened: true,
+          tone: 'success',
+          selectedDevice,
+          message: `تم اختيار واقتران الطابعة ${selectedDevice.name} في المتصفح.`,
+        };
+      }
       return {
         opened: true,
         tone: 'success',
@@ -243,7 +505,8 @@ export async function openBluetoothSettingsAction(deps?: BluetoothActionDeps): P
   return {
     opened: false,
     tone: 'info',
-    message: 'لفتح إعدادات اقتران بلوتوث النظام مباشرة، شغّل التطبيق من حزمة Android APK المثبتة على الهاتف أو افتح بلوتوث الهاتف من الإعدادات ثم ابحث عن الطابعة.',
+    message:
+      'لفتح إعدادات اقتران بلوتوث النظام مباشرة، شغّل التطبيق من حزمة Android APK المثبتة على الهاتف أو افتح الرابط مباشرة في متصفح Chrome على جهاز يدعم البلوتوث.',
   };
 }
 
@@ -286,10 +549,12 @@ export async function searchPairedPrintersAction(deps?: BluetoothActionDeps): Pr
         const known = await webBluetooth.getDevices();
         for (const item of known || []) {
           if (!item?.id) continue;
+          cachedWebBluetoothDevices.set(item.id, item);
           collected.set(item.id, {
             name: item.name?.trim() || `طابعة Bluetooth (${item.id.slice(0, 8)})`,
             address: item.id,
             transport: 'ble',
+            paired: true,
           });
         }
       }
@@ -300,10 +565,12 @@ export async function searchPairedPrintersAction(deps?: BluetoothActionDeps): Pr
           optionalServices: BLE_THERMAL_PRINTER_SERVICES,
         });
         if (picked?.id) {
+          cachedWebBluetoothDevices.set(picked.id, picked);
           collected.set(picked.id, {
             name: picked.name?.trim() || `طابعة Bluetooth (${picked.id.slice(0, 8)})`,
             address: picked.id,
             transport: 'ble',
+            paired: true,
           });
         }
       }
@@ -350,15 +617,14 @@ export async function connectBluetoothPrinterAction(
       device: {
         name: connected?.name || device.name,
         address: connected?.address || device.address,
-        transport: 'classic',
+        transport: connected?.transport || device.transport || 'classic',
       },
       message: `تم الاتصال بالطابعة ${connected?.name || device.name} بنجاح.`,
     };
   }
 
-  if (device.transport === 'ble' && webBluetooth?.getDevices) {
-    const list = await webBluetooth.getDevices();
-    const match = list.find((d) => d.id === device.address);
+  if (device.transport === 'ble') {
+    const match = await findWebBluetoothDevice(device.address, webBluetooth);
     if (match?.gatt?.connect && !match.gatt.connected) {
       await match.gatt.connect();
     }

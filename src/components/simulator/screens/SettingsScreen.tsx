@@ -84,6 +84,7 @@ import {
   searchPairedPrintersAction,
   testPrintBluetoothPrinterAction,
   translateBluetoothError,
+  isValidBluetoothMacAddress,
   type PairedBluetoothDevice,
 } from '../../../services/bluetoothPrinter.ts';
 import {
@@ -240,6 +241,10 @@ export const SettingsScreen: React.FC<Props> = ({
   const [bluetoothSettingsBusy, setBluetoothSettingsBusy] = useState(false);
   const [printerPermissionDenied, setPrinterPermissionDenied] = useState(false);
   const [printerFeedback, setPrinterFeedback] = useState<{ type: 'success' | 'info' | 'error'; text: string } | null>(null);
+  const [showManualPrinterForm, setShowManualPrinterForm] = useState(false);
+  const [manualPrinterName, setManualPrinterName] = useState('');
+  const [manualPrinterMac, setManualPrinterMac] = useState('');
+  const [testReceiptPreviewText, setTestReceiptPreviewText] = useState<string | null>(null);
   const [cloudFrequency, setCloudFrequency] = useState<'manual' | 'daily' | 'weekly' | 'shift_close'>('manual');
   const [retainCount, setRetainCount] = useState('7');
   const [taxNumber, setTaxNumber] = useState('');
@@ -594,6 +599,15 @@ export const SettingsScreen: React.FC<Props> = ({
     setPrinterFeedback(null);
     try {
       const outcome = await openBluetoothSettingsAction();
+      if (outcome.selectedDevice) {
+        const picked = outcome.selectedDevice;
+        setPairedPrinters((prev) => {
+          const rest = prev.filter((item) => item.address !== picked.address);
+          return [picked, ...rest];
+        });
+        await connectPrinter(picked);
+        return;
+      }
       setPrinterFeedback({ type: outcome.tone, text: outcome.message });
       notify(outcome.message);
     } catch (e) {
@@ -622,6 +636,26 @@ export const SettingsScreen: React.FC<Props> = ({
     } finally {
       setPrinterBusy(false);
     }
+  };
+
+  const connectManualMacPrinter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedMac = manualPrinterMac.trim().toUpperCase();
+    if (!isValidBluetoothMacAddress(trimmedMac)) {
+      const msg = 'أدخل عنوان MAC صحيحاً للطابعة مثل 00:11:22:33:44:55.';
+      setPrinterFeedback({ type: 'error', text: msg });
+      notify(msg);
+      return;
+    }
+    const device: PairedBluetoothDevice = {
+      name: manualPrinterName.trim() || `طابعة حرارية (${trimmedMac})`,
+      address: trimmedMac,
+      transport: 'classic',
+      paired: true,
+    };
+    setPairedPrinters((prev) => [device, ...prev.filter((d) => d.address !== device.address)]);
+    await connectPrinter(device);
+    setShowManualPrinterForm(false);
   };
 
   const unbindPrinter = async () => {
@@ -662,9 +696,17 @@ export const SettingsScreen: React.FC<Props> = ({
     setPrinterBusy(true);
     setPrinterFeedback(null);
     try {
-      const res = await testPrintBluetoothPrinterAction(printerAddress);
-      setPrinterFeedback({ type: res.ok ? 'success' : 'error', text: res.message });
+      const res = await testPrintBluetoothPrinterAction(printerAddress, { storeName: storeName || 'بقالتي برو' });
+      setPrinterFeedback({ type: res.tone, text: res.message });
       notify(res.message);
+      if (res.mode === 'browser_print' && res.receiptText) {
+        setTestReceiptPreviewText(res.receiptText);
+        if (typeof window !== 'undefined' && typeof window.print === 'function') {
+          window.setTimeout(() => {
+            try { window.print(); } catch { /* ignore headless print restrictions */ }
+          }, 120);
+        }
+      }
     } catch (e) {
       const msg = translateBluetoothError(e);
       setPrinterFeedback({ type: 'error', text: msg });
@@ -1348,16 +1390,48 @@ export const SettingsScreen: React.FC<Props> = ({
                       <span>{printerBusy ? 'جارٍ المسح…' : 'البحث عن طابعات قريبة'}</span>
                     </button>
 
-                    {printerAddress && (
-                      <button
-                        type="button"
-                        disabled={printerBusy}
-                        onClick={() => void runTestPrint()}
-                        className="w-full min-h-[46px] rounded-xl bg-[#0B3D2E] hover:bg-[#093125] border border-[#C9A961]/70 py-2.5 px-3.5 text-[13px] font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50 transition"
-                      >
-                        <Printer className="h-4 w-4 text-[#C9A961] shrink-0" />
-                        <span>{printerBusy ? 'جارٍ الطباعة…' : 'اختبار الطباعة الآن'}</span>
-                      </button>
+                    <button
+                      type="button"
+                      disabled={printerBusy}
+                      onClick={() => void runTestPrint()}
+                      className="w-full min-h-[46px] rounded-xl bg-[#0B3D2E] hover:bg-[#093125] border border-[#C9A961]/70 py-2.5 px-3.5 text-[13px] font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50 transition"
+                    >
+                      <Printer className="h-4 w-4 text-[#C9A961] shrink-0" />
+                      <span>{printerBusy ? 'جارٍ الطباعة…' : 'اختبار الطباعة الآن'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowManualPrinterForm((prev) => !prev)}
+                      className={`w-full min-h-[40px] rounded-xl border border-dashed py-2 px-3 text-xs font-bold flex items-center justify-center gap-1.5 transition ${theme.borderColor} ${theme.textSecondary}`}
+                    >
+                      <span>{showManualPrinterForm ? 'إخفاء الربط اليدوي بعُنوان MAC' : 'ربط يدوي بعنوان الطابعة (MAC Address)'}</span>
+                    </button>
+
+                    {showManualPrinterForm && (
+                      <form onSubmit={connectManualMacPrinter} className={`rounded-xl border p-3 space-y-2 ${theme.borderColor}`}>
+                        <input
+                          value={manualPrinterName}
+                          onChange={(e) => setManualPrinterName(e.target.value)}
+                          placeholder="اسم الطابعة (مثلاً: Xprinter XP-58)"
+                          className={input}
+                        />
+                        <input
+                          dir="ltr"
+                          required
+                          value={manualPrinterMac}
+                          onChange={(e) => setManualPrinterMac(e.target.value)}
+                          placeholder="00:11:22:33:44:55"
+                          className={input}
+                        />
+                        <button
+                          type="submit"
+                          disabled={printerBusy || isRestricted}
+                          className="w-full min-h-[42px] rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 disabled:opacity-50"
+                        >
+                          حفظ والاتصال بالطابعة
+                        </button>
+                      </form>
                     )}
 
                     {printerFeedback && (
@@ -1384,6 +1458,33 @@ export const SettingsScreen: React.FC<Props> = ({
                       </div>
                     )}
 
+                    {testReceiptPreviewText && (
+                      <div className={`rounded-xl border border-dashed p-3 space-y-2 ${theme.borderColor}`}>
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold">معاينة إيصال الاختبار الحراري</span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => window.print()}
+                              className="rounded-lg bg-[#0B3D2E] px-2.5 py-1 text-[11px] font-bold text-white"
+                            >
+                              طباعة / PDF
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setTestReceiptPreviewText(null)}
+                              className={`rounded-lg border px-2 py-1 text-[11px] font-bold ${theme.borderColor}`}
+                            >
+                              إغلاق
+                            </button>
+                          </div>
+                        </div>
+                        <pre dir="ltr" className="rounded-lg bg-white text-slate-900 p-2.5 text-[11px] font-mono whitespace-pre-wrap border border-stone-200">
+                          {testReceiptPreviewText}
+                        </pre>
+                      </div>
+                    )}
+
                     {pairedPrinters.map((device) => (
                       <button
                         type="button"
@@ -1397,12 +1498,16 @@ export const SettingsScreen: React.FC<Props> = ({
                         <div>
                           <span className="font-bold block">{device.name}</span>
                           <span className="block text-[10px] text-gray-500" dir="ltr">
-                            {device.address}
+                            {device.address} {device.transport ? `• ${device.transport.toUpperCase()}` : ''}
                           </span>
                         </div>
-                        {printerAddress === device.address && (
+                        {printerAddress === device.address ? (
                           <span className="rounded-full bg-emerald-700 px-2 py-0.5 text-[10px] font-bold text-white shrink-0">
                             متصل
+                          </span>
+                        ) : (
+                          <span className="rounded-lg border border-emerald-600/40 px-2 py-0.5 text-[10px] font-bold text-emerald-700 shrink-0">
+                            اتصال
                           </span>
                         )}
                       </button>

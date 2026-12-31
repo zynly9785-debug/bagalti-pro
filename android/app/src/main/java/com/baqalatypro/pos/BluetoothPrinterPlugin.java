@@ -4,8 +4,16 @@ import android.Manifest;
 import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
 import android.bluetooth.BluetoothSocket;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanResult;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -27,32 +35,58 @@ import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 @CapacitorPlugin(permissions = {
     @Permission(alias = "bluetoothConnect", strings = { Manifest.permission.BLUETOOTH_CONNECT }),
-    @Permission(alias = "bluetoothScan", strings = { Manifest.permission.BLUETOOTH_SCAN })
+    @Permission(alias = "bluetoothScan", strings = { Manifest.permission.BLUETOOTH_SCAN }),
+    @Permission(alias = "bluetoothLocation", strings = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION })
 })
 public class BluetoothPrinterPlugin extends Plugin {
     private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private static final byte[] ESC_POS_INIT = new byte[]{0x1B, 0x40};
-    private static final byte[] ESC_POS_FEED = new byte[]{0x0A, 0x0A, 0x0A, 0x0A};
+    private static final byte[] ESC_POS_FEED = new byte[]{0x0D, 0x0A, 0x0D, 0x0A, 0x0D, 0x0A};
+    private static final String DEFAULT_TEST_RECEIPT =
+        "================================\n"
+        + "      Baqalaty Pro POS\n"
+        + "      Test Print OK!\n"
+        + "   Printer Connected Ready\n"
+        + "================================\n";
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Map<String, String> pendingPrintTexts = new ConcurrentHashMap<>();
+
     @Nullable private BluetoothSocket socket;
     @Nullable private BluetoothDevice connectedDevice;
+    @Nullable private BluetoothGatt activeGatt;
+    @Nullable private BluetoothGattCharacteristic activeGattWriteChar;
+    private volatile boolean gattReady = false;
+    @Nullable private volatile CountDownLatch gattConnectLatch;
+    @Nullable private volatile CountDownLatch gattWriteLatch;
+    private volatile boolean gattLastWriteOk = false;
+
     @Nullable private String lastConnectedAddress;
     @Nullable private String lastConnectedName;
+    @Nullable private String lastConnectedTransport;
+
     @Nullable private BroadcastReceiver discoveryReceiver;
+    @Nullable private ScanCallback bleScanCallback;
+    @Nullable private BluetoothLeScanner activeBleScanner;
     @Nullable private Runnable discoveryTimeoutRunnable;
 
     @PluginMethod
@@ -63,12 +97,15 @@ public class BluetoothPrinterPlugin extends Plugin {
         try {
             enabled = adapter != null && adapter.isEnabled();
         } catch (SecurityException ignored) {}
-        boolean connected = socket != null && socket.isConnected();
+        boolean rfcommConnected = socket != null && socket.isConnected();
+        boolean bleConnected = activeGatt != null && gattReady && activeGattWriteChar != null;
+        boolean connected = rfcommConnected || bleConnected;
         JSObject result = new JSObject();
         result.put("supported", supported);
         result.put("bluetoothEnabled", enabled);
         result.put("permissionGranted", hasRequiredConnectPermission());
         result.put("connected", connected);
+        result.put("transport", connected ? (lastConnectedTransport != null ? lastConnectedTransport : (bleConnected ? "ble" : "classic")) : "");
         result.put("name", connected ? (lastConnectedName != null ? lastConnectedName : "") : "");
         result.put("address", connected ? (lastConnectedAddress != null ? lastConnectedAddress : "") : "");
         call.resolve(result);
@@ -103,11 +140,11 @@ public class BluetoothPrinterPlugin extends Plugin {
             try {
                 Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
                 intent.setData(android.net.Uri.fromParts("package", getContext().getPackageName(), null));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 Activity activity = getActivity();
                 if (activity != null) {
                     activity.startActivity(intent);
                 } else {
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     getContext().startActivity(intent);
                 }
                 call.resolve();
@@ -125,13 +162,19 @@ public class BluetoothPrinterPlugin extends Plugin {
 
     private boolean launchSettingsIntent(String action) {
         try {
+            Context ctx = getContext();
+            if (ctx == null) return false;
             Intent intent = new Intent(action);
             Activity activity = getActivity();
+            PackageManager pm = ctx.getPackageManager();
+            if (pm != null && intent.resolveActivity(pm) == null) {
+                return false;
+            }
             if (activity != null) {
                 activity.startActivity(intent);
             } else {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                getContext().startActivity(intent);
+                ctx.startActivity(intent);
             }
             return true;
         } catch (ActivityNotFoundException | SecurityException ignored) {
@@ -209,7 +252,7 @@ public class BluetoothPrinterPlugin extends Plugin {
                         JSObject item = new JSObject();
                         item.put("name", name.isEmpty() ? ("طابعة Bluetooth (" + address + ")") : name);
                         item.put("address", address);
-                        item.put("transport", "classic");
+                        item.put("transport", device.getType() == BluetoothDevice.DEVICE_TYPE_LE ? "ble" : "classic");
                         item.put("paired", true);
                         devices.put(item);
                     }
@@ -226,16 +269,18 @@ public class BluetoothPrinterPlugin extends Plugin {
     @PluginMethod
     public void discoverPrinters(PluginCall call) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (!hasRequiredConnectPermission()) {
-                requestPermissionForAlias("bluetoothConnect", call, "discoverAfterPermission");
+            List<String> aliases = new ArrayList<>();
+            if (!hasRequiredConnectPermission()) aliases.add("bluetoothConnect");
+            if (!hasRequiredScanPermission()) aliases.add("bluetoothScan");
+            if (!aliases.isEmpty()) {
+                requestPermissionForAliases(aliases.toArray(new String[0]), call, "discoverAfterPermission");
                 return;
             }
-            if (!hasRequiredScanPermission()) {
-                requestPermissionForAlias("bluetoothScan", call, "discoverAfterPermission");
-                return;
-            }
+        } else if (!hasLegacyLocationPermission()) {
+            requestPermissionForAlias("bluetoothLocation", call, "discoverAfterPermission");
+            return;
         }
-        startDiscoveryInternal(call);
+        ensureEnabledAndDiscover(call);
     }
 
     @PermissionCallback
@@ -246,12 +291,47 @@ public class BluetoothPrinterPlugin extends Plugin {
                 return;
             }
             if (!hasRequiredScanPermission()) {
-                // Fall back to paired devices gracefully if only scan denied
-                listPaired(call);
+                ensureEnabledAndList(call);
                 return;
             }
         }
+        ensureEnabledAndDiscover(call);
+    }
+
+    private void ensureEnabledAndDiscover(PluginCall call) {
+        BluetoothAdapter adapter = resolveBluetoothAdapter();
+        if (adapter == null) {
+            call.reject("Bluetooth is not supported on this device");
+            return;
+        }
+        if (!adapter.isEnabled()) {
+            Activity activity = getActivity();
+            if (activity != null) {
+                activity.runOnUiThread(() -> {
+                    try {
+                        Intent enableIntent = new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE);
+                        startActivityForResult(call, enableIntent, "enableBluetoothForDiscoverResult");
+                    } catch (Exception e) {
+                        call.reject("Bluetooth is disabled");
+                    }
+                });
+            } else {
+                call.reject("Bluetooth is disabled");
+            }
+            return;
+        }
         startDiscoveryInternal(call);
+    }
+
+    @ActivityCallback
+    private void enableBluetoothForDiscoverResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        BluetoothAdapter adapter = resolveBluetoothAdapter();
+        if (adapter != null && adapter.isEnabled()) {
+            startDiscoveryInternal(call);
+        } else {
+            call.reject("Bluetooth is disabled");
+        }
     }
 
     private void startDiscoveryInternal(PluginCall call) {
@@ -276,7 +356,7 @@ public class BluetoothPrinterPlugin extends Plugin {
                     JSObject item = new JSObject();
                     item.put("name", name.isEmpty() ? ("طابعة Bluetooth (" + address + ")") : name);
                     item.put("address", address);
-                    item.put("transport", "classic");
+                    item.put("transport", device.getType() == BluetoothDevice.DEVICE_TYPE_LE ? "ble" : "classic");
                     item.put("paired", true);
                     found.put(address, item);
                 }
@@ -309,9 +389,9 @@ public class BluetoothPrinterPlugin extends Plugin {
                     if (address == null || address.trim().isEmpty() || found.containsKey(address)) return;
                     String name = safeName(device);
                     JSObject item = new JSObject();
-                    item.put("name", name.isEmpty() ? ("جهاز Bluetooth (" + address + ")") : name);
+                    item.put("name", name.isEmpty() ? ("طابعة Bluetooth (" + address + ")") : name);
                     item.put("address", address);
-                    item.put("transport", "classic");
+                    item.put("transport", device.getType() == BluetoothDevice.DEVICE_TYPE_LE ? "ble" : "classic");
                     item.put("paired", false);
                     found.put(address, item);
                 } else if (BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(action)) {
@@ -330,17 +410,51 @@ public class BluetoothPrinterPlugin extends Plugin {
             ctx.registerReceiver(discoveryReceiver, filter);
         }
 
+        // Also run BLE scan in parallel for dual-mode / BLE thermal printers
+        try {
+            BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
+            if (scanner != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || hasRequiredScanPermission())) {
+                activeBleScanner = scanner;
+                bleScanCallback = new ScanCallback() {
+                    @Override
+                    public void onScanResult(int callbackType, ScanResult result) {
+                        if (result == null || result.getDevice() == null) return;
+                        BluetoothDevice device = result.getDevice();
+                        String address = device.getAddress();
+                        if (address == null || address.trim().isEmpty() || found.containsKey(address)) return;
+                        String name = safeName(device);
+                        if (name.isEmpty() && result.getScanRecord() != null && result.getScanRecord().getDeviceName() != null) {
+                            name = result.getScanRecord().getDeviceName().trim();
+                        }
+                        if (name.isEmpty()) return;
+                        JSObject item = new JSObject();
+                        item.put("name", name);
+                        item.put("address", address);
+                        item.put("transport", "ble");
+                        item.put("paired", false);
+                        found.put(address, item);
+                    }
+                };
+                scanner.startScan(bleScanCallback);
+            }
+        } catch (Exception ignored) {}
+
         try {
             if (adapter.isDiscovering()) adapter.cancelDiscovery();
             boolean started = adapter.startDiscovery();
-            if (!started) {
+            if (!started && bleScanCallback == null) {
                 finish.run();
                 return;
             }
             discoveryTimeoutRunnable = finish;
-            mainHandler.postDelayed(discoveryTimeoutRunnable, 7000);
+            mainHandler.postDelayed(discoveryTimeoutRunnable, 6500);
         } catch (SecurityException se) {
-            finish.run();
+            if (bleScanCallback == null) {
+                finish.run();
+            } else {
+                discoveryTimeoutRunnable = finish;
+                mainHandler.postDelayed(discoveryTimeoutRunnable, 6500);
+            }
         }
     }
 
@@ -348,6 +462,13 @@ public class BluetoothPrinterPlugin extends Plugin {
         if (discoveryTimeoutRunnable != null) {
             mainHandler.removeCallbacks(discoveryTimeoutRunnable);
             discoveryTimeoutRunnable = null;
+        }
+        if (bleScanCallback != null && activeBleScanner != null) {
+            try {
+                activeBleScanner.stopScan(bleScanCallback);
+            } catch (Exception ignored) {}
+            bleScanCallback = null;
+            activeBleScanner = null;
         }
         if (discoveryReceiver != null) {
             try {
@@ -384,7 +505,6 @@ public class BluetoothPrinterPlugin extends Plugin {
 
     private BluetoothSocket openSocketWithFallback(BluetoothDevice device) throws Exception {
         Exception lastError = null;
-        // Stage 1: Standard secure SPP RFCOMM
         try {
             BluetoothSocket s = device.createRfcommSocketToServiceRecord(SPP_UUID);
             s.connect();
@@ -392,7 +512,6 @@ public class BluetoothPrinterPlugin extends Plugin {
         } catch (Exception e) {
             lastError = e;
         }
-        // Stage 2: Insecure SPP RFCOMM (widely used by 58mm/80mm thermal printers)
         try {
             BluetoothSocket s = device.createInsecureRfcommSocketToServiceRecord(SPP_UUID);
             s.connect();
@@ -400,7 +519,6 @@ public class BluetoothPrinterPlugin extends Plugin {
         } catch (Exception e) {
             lastError = e;
         }
-        // Stage 3: Reflection fallback to RFCOMM channel 1
         try {
             Method m = device.getClass().getMethod("createRfcommSocket", int.class);
             BluetoothSocket s = (BluetoothSocket) m.invoke(device, 1);
@@ -414,9 +532,84 @@ public class BluetoothPrinterPlugin extends Plugin {
         throw lastError != null ? lastError : new IllegalStateException("Unable to open Bluetooth RFCOMM socket");
     }
 
-    private BluetoothSocket ensureSocketConnected(String fallbackAddress) throws Exception {
+    private boolean connectBleGatt(BluetoothDevice device) {
+        closeGatt();
+        CountDownLatch latch = new CountDownLatch(1);
+        gattConnectLatch = latch;
+        gattReady = false;
+        BluetoothGattCallback cb = new BluetoothGattCallback() {
+            @Override
+            public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
+                if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                    try {
+                        gatt.discoverServices();
+                    } catch (SecurityException se) {
+                        gattReady = false;
+                        latch.countDown();
+                    }
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
+                    gattReady = false;
+                    latch.countDown();
+                }
+            }
+
+            @Override
+            public void onServicesDiscovered(BluetoothGatt gatt, int status) {
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    BluetoothGattCharacteristic foundChar = findWritableCharacteristic(gatt);
+                    if (foundChar != null) {
+                        activeGattWriteChar = foundChar;
+                        gattReady = true;
+                    }
+                }
+                latch.countDown();
+            }
+
+            @Override
+            public void onCharacteristicWrite(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, int status) {
+                gattLastWriteOk = (status == BluetoothGatt.GATT_SUCCESS);
+                CountDownLatch wl = gattWriteLatch;
+                if (wl != null) wl.countDown();
+            }
+        };
+        try {
+            activeGatt = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                ? device.connectGatt(getContext(), false, cb, BluetoothDevice.TRANSPORT_LE)
+                : device.connectGatt(getContext(), false, cb);
+            latch.await(8, TimeUnit.SECONDS);
+            return gattReady && activeGattWriteChar != null;
+        } catch (Exception e) {
+            closeGatt();
+            return false;
+        } finally {
+            gattConnectLatch = null;
+        }
+    }
+
+    @Nullable
+    private BluetoothGattCharacteristic findWritableCharacteristic(BluetoothGatt gatt) {
+        List<BluetoothGattService> services = gatt.getServices();
+        if (services == null) return null;
+        BluetoothGattCharacteristic fallback = null;
+        for (BluetoothGattService svc : services) {
+            if (svc.getCharacteristics() == null) continue;
+            for (BluetoothGattCharacteristic ch : svc.getCharacteristics()) {
+                int props = ch.getProperties();
+                boolean canWriteNoResp = (props & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0;
+                boolean canWrite = (props & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0;
+                if (canWriteNoResp) return ch;
+                if (canWrite && fallback == null) fallback = ch;
+            }
+        }
+        return fallback;
+    }
+
+    private void ensurePrinterConnected(String fallbackAddress) throws Exception {
         if (socket != null && socket.isConnected()) {
-            return socket;
+            return;
+        }
+        if (activeGatt != null && gattReady && activeGattWriteChar != null) {
+            return;
         }
         String target = (fallbackAddress != null && !fallbackAddress.trim().isEmpty())
             ? fallbackAddress.trim()
@@ -430,25 +623,52 @@ public class BluetoothPrinterPlugin extends Plugin {
         try {
             if (adapter.isDiscovering()) adapter.cancelDiscovery();
         } catch (SecurityException ignored) {}
-        closeSocket();
+
+        closeConnections();
         BluetoothDevice device = adapter.getRemoteDevice(target);
-        BluetoothSocket newSocket = openSocketWithFallback(device);
-        socket = newSocket;
-        connectedDevice = device;
-        lastConnectedAddress = device.getAddress();
         String name = safeName(device);
-        lastConnectedName = name.isEmpty() ? target : name;
-        return newSocket;
+        String resolvedName = name.isEmpty() ? target : name;
+
+        if (device.getType() == BluetoothDevice.DEVICE_TYPE_LE) {
+            if (connectBleGatt(device)) {
+                connectedDevice = device;
+                lastConnectedAddress = device.getAddress();
+                lastConnectedName = resolvedName;
+                lastConnectedTransport = "ble";
+                return;
+            }
+        }
+
+        try {
+            BluetoothSocket newSocket = openSocketWithFallback(device);
+            socket = newSocket;
+            connectedDevice = device;
+            lastConnectedAddress = device.getAddress();
+            lastConnectedName = resolvedName;
+            lastConnectedTransport = "classic";
+        } catch (Exception classicErr) {
+            if (connectBleGatt(device)) {
+                connectedDevice = device;
+                lastConnectedAddress = device.getAddress();
+                lastConnectedName = resolvedName;
+                lastConnectedTransport = "ble";
+                return;
+            }
+            throw classicErr;
+        }
     }
 
     private void connectToAddress(PluginCall call, String address) {
         executor.execute(() -> {
             try {
-                BluetoothSocket newSocket = ensureSocketConnected(address);
+                // Force fresh connection check on explicit user connect
+                closeConnections();
+                ensurePrinterConnected(address);
                 JSObject result = new JSObject();
                 result.put("name", lastConnectedName != null ? lastConnectedName : address.trim());
                 result.put("address", lastConnectedAddress != null ? lastConnectedAddress : address.trim());
-                result.put("connected", newSocket.isConnected());
+                result.put("transport", lastConnectedTransport != null ? lastConnectedTransport : "classic");
+                result.put("connected", true);
                 call.resolve(result);
             } catch (Exception e) {
                 call.reject("Unable to connect to Bluetooth printer: " + messageOf(e), e);
@@ -465,6 +685,7 @@ public class BluetoothPrinterPlugin extends Plugin {
             return;
         }
         if (needsConnectPermission()) {
+            pendingPrintTexts.put(call.getCallbackId(), text);
             requestPermissionForAlias("bluetoothConnect", call, "printAfterPermission");
         } else {
             printText(call, text, address);
@@ -473,49 +694,104 @@ public class BluetoothPrinterPlugin extends Plugin {
 
     @PermissionCallback
     private void printAfterPermission(PluginCall call) {
+        String savedText = pendingPrintTexts.remove(call.getCallbackId());
         if (!hasRequiredConnectPermission()) {
             call.reject("Bluetooth connect permission was denied");
             return;
         }
         String text = call.getString("text");
+        if (text == null || text.isEmpty()) {
+            text = savedText != null ? savedText : DEFAULT_TEST_RECEIPT;
+        }
         String address = call.getString("address");
-        if (text == null || text.isEmpty()) call.reject("Receipt text is required");
-        else printText(call, text, address);
+        printText(call, text, address);
     }
 
     @PluginMethod
     public void testPrint(PluginCall call) {
         String address = call.getString("address");
-        String testReceipt =
-            "================================\n"
-            + "      Baqalaty Pro POS\n"
-            + "      Test Print OK!\n"
-            + "   Printer Connected Ready\n"
-            + "================================\n";
         if (needsConnectPermission()) {
-            call.getData().put("text", testReceipt);
+            pendingPrintTexts.put(call.getCallbackId(), DEFAULT_TEST_RECEIPT);
             requestPermissionForAlias("bluetoothConnect", call, "printAfterPermission");
         } else {
-            printText(call, testReceipt, address);
+            printText(call, DEFAULT_TEST_RECEIPT, address);
         }
+    }
+
+    private void writePayloadOverCurrentTransport(byte[] payload) throws Exception {
+        if (socket != null && socket.isConnected()) {
+            OutputStream output = socket.getOutputStream();
+            output.write(ESC_POS_INIT);
+            output.write(payload);
+            output.write(ESC_POS_FEED);
+            output.flush();
+            try { Thread.sleep(200); } catch (InterruptedException ignored) {}
+            return;
+        }
+        if (activeGatt != null && gattReady && activeGattWriteChar != null) {
+            byte[] full = new byte[ESC_POS_INIT.length + payload.length + ESC_POS_FEED.length];
+            System.arraycopy(ESC_POS_INIT, 0, full, 0, ESC_POS_INIT.length);
+            System.arraycopy(payload, 0, full, ESC_POS_INIT.length, payload.length);
+            System.arraycopy(ESC_POS_FEED, 0, full, ESC_POS_INIT.length + payload.length, ESC_POS_FEED.length);
+
+            int writeType = (activeGattWriteChar.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+                ? BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                : BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
+            int chunkSize = 20;
+            for (int offset = 0; offset < full.length; offset += chunkSize) {
+                int len = Math.min(chunkSize, full.length - offset);
+                byte[] chunk = new byte[len];
+                System.arraycopy(full, offset, chunk, 0, len);
+                CountDownLatch wl = new CountDownLatch(1);
+                gattWriteLatch = wl;
+                gattLastWriteOk = false;
+                boolean initiated;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    initiated = activeGatt.writeCharacteristic(activeGattWriteChar, chunk, writeType) == BluetoothStatusCodes_SUCCESS();
+                } else {
+                    activeGattWriteChar.setWriteType(writeType);
+                    activeGattWriteChar.setValue(chunk);
+                    initiated = activeGatt.writeCharacteristic(activeGattWriteChar);
+                }
+                if (!initiated) {
+                    throw new IOException("BLE GATT write failed to start");
+                }
+                wl.await(2, TimeUnit.SECONDS);
+                if (!gattLastWriteOk && writeType == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) {
+                    throw new IOException("BLE GATT write failed");
+                }
+                Thread.sleep(15);
+            }
+            return;
+        }
+        throw new IllegalStateException("No connected printer");
+    }
+
+    private static int BluetoothStatusCodes_SUCCESS() {
+        return 0;
     }
 
     private void printText(PluginCall call, String text, @Nullable String address) {
         executor.execute(() -> {
+            String normalized = text.replace("\r\n", "\n").replace("\n", "\r\n");
+            byte[] payload = normalized.getBytes(StandardCharsets.UTF_8);
             try {
-                BluetoothSocket current = ensureSocketConnected(address);
-                OutputStream output = current.getOutputStream();
-                output.write(ESC_POS_INIT);
-                output.write(text.getBytes(StandardCharsets.UTF_8));
-                output.write(ESC_POS_FEED);
-                output.flush();
+                ensurePrinterConnected(address);
+                try {
+                    writePayloadOverCurrentTransport(payload);
+                } catch (Exception firstWriteError) {
+                    // Reconnect once automatically in case cached BluetoothSocket became stale
+                    closeConnections();
+                    ensurePrinterConnected(address);
+                    writePayloadOverCurrentTransport(payload);
+                }
                 JSObject result = new JSObject();
                 result.put("printed", true);
                 result.put("address", lastConnectedAddress != null ? lastConnectedAddress : "");
                 result.put("name", lastConnectedName != null ? lastConnectedName : "");
                 call.resolve(result);
             } catch (Exception e) {
-                try { closeSocket(); } catch (Exception ignored) {}
+                try { closeConnections(); } catch (Exception ignored) {}
                 call.reject("Unable to print receipt: " + messageOf(e), e);
             }
         });
@@ -527,7 +803,8 @@ public class BluetoothPrinterPlugin extends Plugin {
             try {
                 lastConnectedAddress = null;
                 lastConnectedName = null;
-                closeSocket();
+                lastConnectedTransport = null;
+                closeConnections();
                 call.resolve();
             } catch (Exception e) {
                 call.reject("Unable to disconnect printer", e);
@@ -547,13 +824,29 @@ public class BluetoothPrinterPlugin extends Plugin {
         return BluetoothAdapter.getDefaultAdapter();
     }
 
-    private void closeSocket() throws Exception {
+    private void closeConnections() {
+        closeSocketQuietly();
+        closeGatt();
+    }
+
+    private void closeSocketQuietly() {
         BluetoothSocket old = socket;
         socket = null;
         connectedDevice = null;
         if (old != null) {
             try { old.getOutputStream().close(); } catch (Exception ignored) {}
-            old.close();
+            try { old.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private void closeGatt() {
+        BluetoothGatt gatt = activeGatt;
+        activeGatt = null;
+        activeGattWriteChar = null;
+        gattReady = false;
+        if (gatt != null) {
+            try { gatt.disconnect(); } catch (Exception ignored) {}
+            try { gatt.close(); } catch (Exception ignored) {}
         }
     }
 
@@ -567,6 +860,13 @@ public class BluetoothPrinterPlugin extends Plugin {
     private boolean hasRequiredScanPermission() {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             getContext().checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean hasLegacyLocationPermission() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            || Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+            || getContext().checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            || getContext().checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
 
     private static String safeName(BluetoothDevice device) {
@@ -583,7 +883,7 @@ public class BluetoothPrinterPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         stopDiscoveryReceiver();
-        executor.execute(() -> { try { closeSocket(); } catch (Exception ignored) {} });
+        executor.execute(this::closeConnections);
         executor.shutdown();
         super.handleOnDestroy();
     }

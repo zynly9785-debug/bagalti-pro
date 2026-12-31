@@ -51,6 +51,7 @@ import { db } from './db/sqlite-simulation.ts';
 import { verifyStoreSubscription } from './services/subscriptionService.ts';
 import { dailyLocalSync } from './services/dailyLocalSyncService.ts';
 import { googleDriveBackup } from './services/googleDriveBackupInstance.ts';
+import { syncStoreLoginAndUsageTelemetry } from './services/authService.ts';
 import { syncCloudStoreNotifications } from './services/notificationsService.ts';
 import { initializeNativePushNotifications } from './services/pushNotificationsService.ts';
 import { APP_VERSION } from './utils/appRules.ts';
@@ -110,14 +111,17 @@ function AppContent() {
 
   useEffect(() => {
     const isAuthScreen = currentScreen === 'login' || currentScreen === 'register' || currentScreen === 'owner';
-    if (isAuthScreen || !db.getSharedPreferences().cloud_store_id) return;
+    const cloudStoreId = db.getSharedPreferences().cloud_store_id;
+    if (isAuthScreen || !cloudStoreId) return;
     // Local-First (v1.5.0): operational SQLite data never auto-syncs to Supabase.
     // Only check subscription status when the 24-hour TTL cache has expired.
     void verifyStoreSubscription(activeStoreId).catch(() => undefined);
+    void syncStoreLoginAndUsageTelemetry(cloudStoreId, activeStoreId, false);
     if (Capacitor.isNativePlatform()) {
       const subHandle = CapApp.addListener('appStateChange', ({ isActive }) => {
         if (isActive) {
           void verifyStoreSubscription(activeStoreId).catch(() => undefined);
+          void syncStoreLoginAndUsageTelemetry(cloudStoreId, activeStoreId, false);
         }
       });
       return () => {

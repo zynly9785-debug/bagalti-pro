@@ -22,6 +22,8 @@ export interface User {
   status: 'active' | 'suspended';
   suspension_reason?: string | null;
   subscription_price?: number;
+  last_login_at?: string | null;
+  login_count?: number;
 }
 
 export interface StoreNotification {

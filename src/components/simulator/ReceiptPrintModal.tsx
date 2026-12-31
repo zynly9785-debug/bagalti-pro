@@ -84,7 +84,7 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
 
   const handlePrint = async () => {
     const printerAddress = preferences.thermal_printer_address;
-    if (!Capacitor.isNativePlatform() || !printerAddress) {
+    if (!printerAddress) {
       window.print();
       return;
     }
@@ -109,7 +109,11 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
     try {
       await printReceiptOverBluetooth(printerAddress, lines.join('\n'));
     } catch (error) {
-      setPrintError(error instanceof Error ? error.message : 'تعذرت طباعة الإيصال.');
+      if (!Capacitor.isNativePlatform()) {
+        window.print();
+      } else {
+        setPrintError(error instanceof Error ? error.message : 'تعذرت طباعة الإيصال.');
+      }
     } finally {
       setPrinting(false);
     }
