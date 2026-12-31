@@ -13,6 +13,7 @@ import {
   type VoiceNoteRecord,
 } from '../services/voiceNotesStore.ts';
 import { classifyVoiceNote, formatDuration, type VoiceNoteCategory } from '../utils/voiceParser.ts';
+import { db } from '../db/sqlite-simulation.ts';
 
 export type RecorderStatus = 'idle' | 'recording' | 'paused' | 'saving';
 
@@ -95,7 +96,7 @@ interface VoiceRecorderContextType {
 const VoiceRecorderContext = createContext<VoiceRecorderContextType | undefined>(undefined);
 
 interface VoiceRecorderProviderProps {
-  storeId: number;
+  storeId?: number;
   children: React.ReactNode;
 }
 
@@ -103,17 +104,18 @@ export const VoiceRecorderProvider: React.FC<VoiceRecorderProviderProps> = ({
   storeId,
   children,
 }) => {
+  const resolvedStoreId = storeId ?? (typeof window !== 'undefined' ? (db.getSharedPreferences().store_id || 1) : 1);
   const [status, setStatus] = useState<RecorderStatus>('idle');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [notes, setNotes] = useState<VoiceNoteRecord[]>(() => loadVoiceNotes(storeId));
+  const [notes, setNotes] = useState<VoiceNoteRecord[]>(() => loadVoiceNotes(resolvedStoreId));
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const mimeTypeRef = useRef<string>('');
-  const storeIdRef = useRef<number>(storeId);
+  const storeIdRef = useRef<number>(resolvedStoreId);
   const elapsedRef = useRef<number>(0);
   const discardOnStopRef = useRef<boolean>(false);
   const savePromiseResolverRef = useRef<((record: VoiceNoteRecord | null) => void) | null>(null);
@@ -127,9 +129,9 @@ export const VoiceRecorderProvider: React.FC<VoiceRecorderProviderProps> = ({
     typeof MediaRecorder !== 'undefined';
 
   useEffect(() => {
-    storeIdRef.current = storeId;
-    setNotes(loadVoiceNotes(storeId));
-  }, [storeId]);
+    storeIdRef.current = resolvedStoreId;
+    setNotes(loadVoiceNotes(resolvedStoreId));
+  }, [resolvedStoreId]);
 
   const showNotice = useCallback((message: string, durationMs = 4000) => {
     setNotice(message);
@@ -462,7 +464,7 @@ export const VoiceRecorderProvider: React.FC<VoiceRecorderProviderProps> = ({
   return (
     <VoiceRecorderContext.Provider
       value={{
-        storeId,
+        storeId: resolvedStoreId,
         status,
         elapsedSeconds,
         maxSeconds: MAX_RECORDING_SECONDS,
