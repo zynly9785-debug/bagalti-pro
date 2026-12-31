@@ -29,6 +29,7 @@ import {
   FileText,
   ChevronDown,
   ChevronUp,
+  ShoppingCart,
 } from 'lucide-react';
 import { db } from '../../../db/sqlite-simulation.ts';
 import { Product, Customer, CartItem, SaleItem, ParkedSale, PaymentMethod, PaymentSplit } from '../../../types/index.ts';
@@ -80,6 +81,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
   const cameraGenerationRef = useRef(0);
   const lastScanRef = useRef<{ code: string | null; at: number }>({ code: null, at: 0 });
   const [scannerExpanded, setScannerExpanded] = useState(true);
+  const [checkoutExpanded, setCheckoutExpanded] = useState(false);
   const [scannerPaused, setScannerPaused] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraStarting, setCameraStarting] = useState(false);
@@ -362,6 +364,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
 
   // Calculations
   const rawSubtotal = cart.reduce((acc, item) => acc + item.subtotal, 0);
+  const totalCartPieces = cart.reduce((acc, item) => acc + item.qty, 0);
   const discountAmount = Math.max(0, Number(discountInput) || 0);
   const totalAmount = calculateDiscountedTotal(rawSubtotal, discountAmount);
 
@@ -608,7 +611,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
   };
 
   return (
-    <div className={`flex-1 flex flex-col overflow-hidden transition-colors duration-300 ${theme.screenBg}`}>
+    <div className={`h-full min-h-0 flex-1 flex flex-col overflow-hidden transition-colors duration-300 ${theme.screenBg}`}>
       {/* POS Toolbar */}
       <div className="bg-[#0B3D2E] text-white p-2.5 flex items-center justify-between gap-1.5 shadow-md">
         <div className="flex items-center gap-1.5 min-w-0">
@@ -671,130 +674,186 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
         </div>
       )}
 
-      {/* Embedded Continuous Scanner Panel */}
-      <div className={`border-b transition-colors ${isDarkMode ? 'bg-[#0F1814] border-emerald-900/60' : 'bg-[#EEF5F1] border-emerald-900/15'}`}>
-        <div className="px-3 py-1.5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className={`w-2 h-2 rounded-full shrink-0 ${cameraActive && !scannerPaused ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
-            <span className={`text-[11px] font-extrabold truncate ${theme.textPrimary}`}>
-              {scannerPaused ? 'الكاميرا متوقفة مؤقتاً' : cameraActive ? 'المسح المستمر نشط' : 'ماسح الباركود المباشر'}
-            </span>
-            {scanCount > 0 && (
-              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#0B3D2E] text-[#C9A961]">
-                {scanCount} مسح
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={handleTogglePause}
-              className={`px-2 py-1 rounded-lg text-[10px] font-bold border flex items-center gap-1 ${
-                scannerPaused
-                  ? 'bg-[#0B3D2E] text-white border-[#C9A961]'
-                  : `${theme.cardBg} ${theme.borderColor} ${theme.textPrimary}`
-              }`}
-            >
-              {scannerPaused ? <PlayCircle className="w-3.5 h-3.5 text-[#C9A961]" /> : <PauseCircle className="w-3.5 h-3.5 text-amber-500" />}
-              <span>{scannerPaused ? 'استئناف' : 'إيقاف مؤقت'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleToggleTorch()}
-              aria-label="فلاش الكاميرا"
-              className={`p-1 rounded-lg border ${theme.cardBg} ${theme.borderColor}`}
-            >
-              <Flashlight className={`w-3.5 h-3.5 ${torchOn ? 'text-amber-400' : theme.textSecondary}`} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSoundOn((v) => !v)}
-              aria-label="صوت المسح"
-              className={`p-1 rounded-lg border ${theme.cardBg} ${theme.borderColor}`}
-            >
-              {soundOn ? <Volume2 className="w-3.5 h-3.5 text-emerald-500" /> : <VolumeX className="w-3.5 h-3.5 text-gray-400" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setScannerExpanded((v) => !v)}
-              aria-label={scannerExpanded ? 'طي الماسح' : 'فتح الماسح'}
-              className={`p-1 rounded-lg border ${theme.cardBg} ${theme.borderColor}`}
-            >
-              {scannerExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            </button>
-          </div>
-        </div>
-
-        {scannerExpanded && (
-          <div className="px-3 pb-2 space-y-1.5">
-            <div className="relative h-28 w-full rounded-2xl overflow-hidden bg-black border border-[#C9A961]/60">
+      {/* Compact Always-Live Split Barcode Scanner Panel */}
+      <div className={`shrink-0 border-b transition-colors ${isDarkMode ? 'bg-[#0F1814] border-emerald-900/60' : 'bg-[#EEF5F1] border-emerald-900/15'}`}>
+        {scannerExpanded ? (
+          <div className="px-2.5 py-1.5 flex items-center gap-2">
+            {/* Compact Live Camera Box */}
+            <div className="relative w-[108px] h-[68px] shrink-0 rounded-xl overflow-hidden bg-black border border-[#C9A961]/70">
               <video
                 ref={videoRef}
                 autoPlay
                 playsInline
                 muted
-                className={`w-full h-full object-cover ${cameraActive && !scannerPaused ? '' : 'opacity-20'}`}
+                className={`w-full h-full object-cover ${cameraActive && !scannerPaused ? '' : 'opacity-25'}`}
               />
               {cameraActive && !scannerPaused ? (
-                <div className="pointer-events-none absolute inset-x-10 inset-y-4 border-2 border-emerald-400/80 rounded-xl">
-                  <div className="absolute inset-x-2 top-1/2 -translate-y-1/2 h-0.5 bg-emerald-400 shadow-[0_0_8px_#34d399] animate-pulse" />
+                <div className="pointer-events-none absolute inset-x-2 inset-y-2 border border-emerald-400/80 rounded-lg">
+                  <div className="absolute inset-x-1 top-1/2 -translate-y-1/2 h-0.5 bg-emerald-400 shadow-[0_0_6px_#34d399]" />
                 </div>
               ) : (
-                <div className="absolute inset-0 flex flex-col items-center justify-center p-2 text-center gap-1">
-                  <Camera className={`w-5 h-5 text-gray-300 ${cameraStarting ? 'animate-pulse text-emerald-400' : ''}`} />
-                  <p className="text-[10px] text-white/85 max-w-[260px]">
+                <div className="absolute inset-0 flex flex-col items-center justify-center p-1 text-center gap-0.5">
+                  <Camera className={`w-3.5 h-3.5 text-gray-300 ${cameraStarting ? 'animate-pulse text-emerald-400' : ''}`} />
+                  <p className="text-[9px] leading-none text-white/85">
                     {scannerPaused
-                      ? 'المسح متوقف مؤقتاً — اضغط «استئناف» للمتابعة'
-                      : cameraError || (cameraStarting ? 'جاري تشغيل الكاميرا تلقائياً...' : 'جاري تفعيل المسح التلقائي...')}
+                      ? 'متوقفة'
+                      : cameraError
+                        ? 'تعذر التشغيل'
+                        : 'جارٍ التشغيل'}
                   </p>
                   {!scannerPaused && cameraError && (
                     <button
                       type="button"
                       onClick={() => void startEmbeddedCamera(true)}
-                      className="bg-[#C9A961] text-[#0B3D2E] px-2.5 py-0.5 rounded-lg text-[10px] font-bold"
+                      className="mt-0.5 bg-[#C9A961] text-[#0B3D2E] px-1.5 py-0.5 rounded text-[9px] leading-none font-bold"
                     >
-                      إعادة المحاولة
+                      إعادة
                     </button>
                   )}
                 </div>
               )}
-              {lastScannedLabel && (
-                <div className="absolute bottom-1 right-1 bg-black/75 text-emerald-300 text-[10px] font-bold px-2 py-0.5 rounded-lg max-w-[85%] truncate">
-                  آخر مسح: {lastScannedLabel}
-                </div>
-              )}
+              <button
+                type="button"
+                onClick={() => setIsScannerOpen(true)}
+                aria-label="تكبير نافذة الماسح"
+                title="اضغط لتكبير الكاميرا"
+                className="absolute bottom-0.5 left-0.5 rounded bg-black/75 px-1.5 py-0.5 text-[8px] leading-none font-bold text-[#F5D989] hover:bg-black/95"
+              >
+                تكبير
+              </button>
             </div>
 
-            {/* Instant barcode input (for hardware scanners & quick code testing without closing camera) */}
-            <form onSubmit={handleQuickBarcodeSubmit} className="flex gap-1.5">
+            {/* Scanner Controls + Quick Barcode Field */}
+            <div className="min-w-0 flex-1 flex flex-col justify-center gap-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${cameraActive && !scannerPaused ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                  <span className={`text-[11px] font-extrabold truncate ${theme.textPrimary}`}>
+                    {scannerPaused ? 'متوقف مؤقتاً' : cameraActive ? 'مسح مباشر' : 'ماسح الباركود'}
+                  </span>
+                  {scanCount > 0 && (
+                    <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#0B3D2E] text-[#C9A961] shrink-0">
+                      {scanCount}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleTogglePause}
+                    aria-label={scannerPaused ? 'استئناف الماسح' : 'إيقاف مؤقت للماسح'}
+                    title={scannerPaused ? 'استئناف' : 'إيقاف مؤقت'}
+                    className={`h-7 w-7 rounded-lg border flex items-center justify-center ${
+                      scannerPaused
+                        ? 'bg-[#0B3D2E] text-[#C9A961] border-[#C9A961]'
+                        : `${theme.cardBg} ${theme.borderColor} text-amber-500`
+                    }`}
+                  >
+                    {scannerPaused ? <PlayCircle className="w-3.5 h-3.5" /> : <PauseCircle className="w-3.5 h-3.5" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleTorch()}
+                    aria-label="فلاش الكاميرا"
+                    className={`h-7 w-7 rounded-lg border flex items-center justify-center ${theme.cardBg} ${theme.borderColor}`}
+                  >
+                    <Flashlight className={`w-3.5 h-3.5 ${torchOn ? 'text-amber-400' : theme.textSecondary}`} />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSoundOn((v) => !v)}
+                    aria-label="صوت المسح"
+                    className={`h-7 w-7 rounded-lg border flex items-center justify-center ${theme.cardBg} ${theme.borderColor}`}
+                  >
+                    {soundOn ? <Volume2 className="w-3.5 h-3.5 text-emerald-500" /> : <VolumeX className="w-3.5 h-3.5 text-gray-400" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setScannerExpanded(false)}
+                    aria-label="طي الماسح"
+                    title="تصغير شريط الماسح"
+                    className={`h-7 w-7 rounded-lg border flex items-center justify-center ${theme.cardBg} ${theme.borderColor} ${theme.textPrimary}`}
+                  >
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <form onSubmit={handleQuickBarcodeSubmit} className="flex gap-1">
+                <input
+                  type="text"
+                  inputMode="text"
+                  value={quickBarcodeInput}
+                  onChange={(e) => setQuickBarcodeInput(e.target.value)}
+                  placeholder="باركود سريع..."
+                  aria-label="إدخال باركود سريع"
+                  className={`min-w-0 flex-1 rounded-lg px-2 py-1 text-[11px] font-mono placeholder:font-sans border ${theme.inputBg} ${theme.textPrimary}`}
+                />
+                <button
+                  type="submit"
+                  disabled={!quickBarcodeInput.trim()}
+                  className="bg-[#0B3D2E] text-[#F5D989] px-2.5 py-1 rounded-lg text-[11px] font-bold disabled:opacity-40 shrink-0"
+                >
+                  مسح
+                </button>
+              </form>
+
+              {lastScannedLabel && (
+                <p className="truncate text-[9px] leading-none font-bold text-emerald-700 dark:text-emerald-300">
+                  آخر مسح: {lastScannedLabel}
+                </p>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="px-2.5 py-1.5 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setScannerExpanded(true)}
+              aria-label="فتح الماسح"
+              className="flex shrink-0 items-center gap-1 rounded-lg bg-[#0B3D2E] px-2 py-1 text-[10px] font-bold text-[#F5D989]"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>الكاميرا</span>
+              <ChevronDown className="w-3 h-3" />
+            </button>
+            <form onSubmit={handleQuickBarcodeSubmit} className="flex min-w-0 flex-1 gap-1">
               <input
                 type="text"
                 inputMode="text"
                 value={quickBarcodeInput}
                 onChange={(e) => setQuickBarcodeInput(e.target.value)}
-                placeholder="إدخال / قراءة باركود سريع (Enter للإضافة أو التحقق)..."
+                placeholder="باركود سريع (Enter)..."
                 aria-label="إدخال باركود سريع"
-                className={`flex-1 rounded-xl px-2.5 py-1.5 text-[11px] font-mono border ${theme.inputBg} ${theme.textPrimary}`}
+                className={`min-w-0 flex-1 rounded-lg px-2 py-1 text-[11px] font-mono border ${theme.inputBg} ${theme.textPrimary}`}
               />
               <button
                 type="submit"
                 disabled={!quickBarcodeInput.trim()}
-                className="bg-[#0B3D2E] text-white px-3 py-1.5 rounded-xl text-[11px] font-bold disabled:opacity-40"
+                className="bg-[#0B3D2E] text-white px-2.5 py-1 rounded-lg text-[10px] font-bold disabled:opacity-40 shrink-0"
               >
                 مسح
               </button>
             </form>
+            <button
+              type="button"
+              onClick={() => setSoundOn((v) => !v)}
+              aria-label="صوت المسح"
+              className={`h-7 w-7 shrink-0 rounded-lg border flex items-center justify-center ${theme.cardBg} ${theme.borderColor}`}
+            >
+              {soundOn ? <Volume2 className="w-3.5 h-3.5 text-emerald-500" /> : <VolumeX className="w-3.5 h-3.5 text-gray-400" />}
+            </button>
           </div>
         )}
       </div>
 
       {/* Quick Products Strip */}
-      <div className={`px-3 py-1.5 border-b flex items-center gap-1.5 overflow-x-auto no-scrollbar ${isDarkMode ? 'bg-[#141F1A] border-emerald-900/50' : 'bg-emerald-950/20 border-emerald-900/10'}`}>
-        <span className={`text-[10px] font-bold shrink-0 ${theme.textSecondary}`}>أصنافي السريعة:</span>
+      <div className={`shrink-0 px-2.5 py-1 border-b flex items-center gap-1.5 overflow-x-auto no-scrollbar ${isDarkMode ? 'bg-[#141F1A] border-emerald-900/50' : 'bg-emerald-950/10 border-emerald-900/10'}`}>
+        <span className={`text-[10px] font-bold shrink-0 ${theme.textSecondary}`}>السريعة:</span>
         {quickProducts.map((p) => (
           <button
             key={p.id}
@@ -802,74 +861,49 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
               addProductDirectly(p, 1);
               setKeypadProduct(p);
             }}
-            className={`shrink-0 rounded-lg px-2 py-1 text-[11px] font-bold border ${isDarkMode ? "bg-[#121D19] border-emerald-600/60 text-emerald-200" : "bg-white border-emerald-200 text-[#0B3D2E]"}`}
+            className={`shrink-0 rounded-lg px-2 py-0.5 text-[11px] font-bold border ${isDarkMode ? "bg-[#121D19] border-emerald-600/60 text-emerald-200" : "bg-white border-emerald-200 text-[#0B3D2E]"}`}
           >
             {p.name}
           </button>
         ))}
         <button
           onClick={() => setShowQuickManager(true)}
-          className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-bold border bg-[#0B3D2E] text-[#C9A961]"
+          className="shrink-0 rounded-lg px-2 py-0.5 text-[10px] font-bold border bg-[#0B3D2E] text-[#C9A961]"
         >
           إدارة الأصناف السريعة
         </button>
       </div>
 
-      {/* Search & Customer Input Section */}
-      <div className={`p-2 border-b space-y-1.5 transition-colors duration-300 ${theme.cardBg}`}>
-        <div className="relative">
+      {/* Compact Side-by-Side Search & Customer Row */}
+      <div className={`shrink-0 relative px-2.5 py-1.5 border-b transition-colors duration-300 ${theme.cardBg}`}>
+        <div className="grid grid-cols-[1.2fr_1fr] gap-1.5">
+          {/* Product Search */}
           <div className="relative flex items-center">
             <input
               type="text"
-              placeholder="ابحث بالاسم أو الباركود (حرفين فأكثر)..."
+              placeholder="بحث صنف / باركود..."
               value={productQuery}
               onChange={(e) => setProductQuery(e.target.value)}
-              className={`w-full rounded-xl px-3 py-1.5 text-xs focus:outline-none border ${theme.inputBg}`}
+              className={`w-full rounded-xl pr-2.5 pl-7 py-1.5 text-[11px] focus:outline-none focus:border-[#C9A961] border ${theme.inputBg}`}
             />
-            <Search className="w-4 h-4 text-gray-400 absolute left-3" />
+            <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2 pointer-events-none" />
           </div>
 
-          {productSuggestions.length > 0 && (
-            <div className={`absolute top-full left-0 right-0 mt-1 border rounded-xl shadow-xl z-30 max-h-48 overflow-y-auto ${theme.cardBg}`}>
-              {productSuggestions.map((p) => (
-                <button
-                  key={p.id}
-                  onClick={() => handleSelectProduct(p)}
-                  className={`w-full text-right p-2.5 border-b last:border-0 flex items-center justify-between text-xs transition ${
-                    isDarkMode ? 'hover:bg-emerald-950/60 border-emerald-900/40 text-gray-100' : 'hover:bg-emerald-50 border-gray-100 text-gray-800'
-                  }`}
-                >
-                  <div>
-                    <p className="font-bold">{p.name}</p>
-                    <p className={`text-[10px] font-mono ${theme.textMuted}`}>
-                      باركود: {p.barcode} | المتوفر: {p.quantity} {p.base_units_per_sale_unit && p.base_units_per_sale_unit > 1 ? p.base_unit_name || 'حبة أساسية' : p.unit_type}
-                    </p>
-                  </div>
-                  <span className="font-bold text-[#C9A961] font-mono">{p.sale_price} ر.ي</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Customer AutoComplete */}
-        <div className="relative">
+          {/* Customer Selector */}
           {selectedCustomer ? (
             <div
-              className={`flex items-center justify-between border rounded-xl p-1.5 text-xs ${
+              className={`flex items-center justify-between gap-1 border rounded-xl px-2 py-1 text-[11px] min-w-0 ${
                 isDarkMode ? 'bg-emerald-950/50 border-emerald-800 text-emerald-200' : 'bg-emerald-50 border-emerald-200 text-[#0B3D2E]'
               }`}
             >
-              <div className="flex items-center gap-1.5 truncate">
-                <User className="w-3.5 h-3.5 text-[#C9A961] shrink-0" />
+              <div className="flex items-center gap-1 min-w-0">
+                <User className="w-3 h-3 text-[#C9A961] shrink-0" />
                 <span className="font-bold truncate">{selectedCustomer.name}</span>
-                <span className={`text-[10px] font-mono ${isDarkMode ? 'text-gray-300' : 'text-gray-600'}`}>
-                  ({formatCurrency(selectedCustomer.total_debt)})
-                </span>
               </div>
               <button
+                type="button"
                 onClick={() => setSelectedCustomer(null)}
-                className="text-[10px] text-red-400 hover:underline font-bold px-1 shrink-0"
+                className="text-[10px] text-red-500 hover:underline font-bold shrink-0"
               >
                 تغيير
               </button>
@@ -878,52 +912,83 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
             <div className="relative flex items-center">
               <input
                 type="text"
-                placeholder="تحديد العميل للآجل (اسم مسجل أو جديد)..."
+                placeholder="العميل للآجل..."
                 value={customerQuery}
                 onChange={(e) => setCustomerQuery(e.target.value)}
-                className={`w-full rounded-xl px-3 py-1.5 text-xs focus:outline-none border ${theme.inputBg}`}
+                className={`w-full rounded-xl pr-2.5 pl-7 py-1.5 text-[11px] focus:outline-none focus:border-[#C9A961] border ${theme.inputBg}`}
               />
-              <User className="w-4 h-4 text-gray-400 absolute left-3" />
-            </div>
-          )}
-
-          {customerSuggestions.length > 0 && !selectedCustomer && (
-            <div className={`absolute top-full left-0 right-0 mt-1 border rounded-xl shadow-xl z-30 max-h-36 overflow-y-auto ${theme.cardBg}`}>
-              {customerSuggestions.map((c) => (
-                <button
-                  key={c.id}
-                  onClick={() => {
-                    setSelectedCustomer(c);
-                    setCustomerQuery('');
-                    setCustomerSuggestions([]);
-                  }}
-                  className={`w-full text-right p-2 border-b last:border-0 flex items-center justify-between text-xs transition ${
-                    isDarkMode ? 'hover:bg-emerald-950/60 border-emerald-900/40 text-gray-100' : 'hover:bg-emerald-50 border-gray-100 text-gray-800'
-                  }`}
-                >
-                  <span className="font-bold">{c.name}</span>
-                  <span className="text-[10px] text-red-400 font-bold">دين: {formatCurrency(c.total_debt)}</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {!selectedCustomer && customerQuery.trim().length > 1 && customerSuggestions.length === 0 && (
-            <div
-              className={`mt-1 flex items-center gap-1.5 text-[10px] p-1.5 rounded-lg border font-semibold ${
-                isDarkMode ? 'bg-emerald-950/40 border-emerald-800 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              }`}
-            >
-              <UserPlus className="w-3.5 h-3.5 text-[#C9A961]" />
-              <span>زبون جديد: سيتم إنشاء حساب له تلقائياً عند إتمام البيع الآجل!</span>
+              <User className="w-3.5 h-3.5 text-gray-400 absolute left-2 pointer-events-none" />
             </div>
           )}
         </div>
+
+        {/* Full-width Product Suggestions Dropdown */}
+        {productSuggestions.length > 0 && (
+          <div className={`absolute top-full left-2.5 right-2.5 mt-1 border rounded-xl shadow-xl z-30 max-h-48 overflow-y-auto ${theme.cardBg}`}>
+            {productSuggestions.map((p) => (
+              <button
+                key={p.id}
+                onClick={() => handleSelectProduct(p)}
+                className={`w-full text-right p-2.5 border-b last:border-0 flex items-center justify-between text-xs transition ${
+                  isDarkMode ? 'hover:bg-emerald-950/60 border-emerald-900/40 text-gray-100' : 'hover:bg-emerald-50 border-gray-100 text-gray-800'
+                }`}
+              >
+                <div>
+                  <p className="font-bold">{p.name}</p>
+                  <p className={`text-[10px] font-mono ${theme.textMuted}`}>
+                    باركود: {p.barcode} | المتوفر: {p.quantity} {p.base_units_per_sale_unit && p.base_units_per_sale_unit > 1 ? p.base_unit_name || 'حبة أساسية' : p.unit_type}
+                  </p>
+                </div>
+                <span className="font-bold text-[#C9A961] font-mono">{p.sale_price} ر.ي</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Full-width Customer Suggestions Dropdown */}
+        {customerSuggestions.length > 0 && !selectedCustomer && (
+          <div className={`absolute top-full left-2.5 right-2.5 mt-1 border rounded-xl shadow-xl z-30 max-h-36 overflow-y-auto ${theme.cardBg}`}>
+            {customerSuggestions.map((c) => (
+              <button
+                key={c.id}
+                onClick={() => {
+                  setSelectedCustomer(c);
+                  setCustomerQuery('');
+                  setCustomerSuggestions([]);
+                }}
+                className={`w-full text-right p-2 border-b last:border-0 flex items-center justify-between text-xs transition ${
+                  isDarkMode ? 'hover:bg-emerald-950/60 border-emerald-900/40 text-gray-100' : 'hover:bg-emerald-50 border-gray-100 text-gray-800'
+                }`}
+              >
+                <span className="font-bold">{c.name}</span>
+                <span className="text-[10px] text-red-400 font-bold">دين: {formatCurrency(c.total_debt)}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Selected Customer Debt Info */}
+        {selectedCustomer && (
+          <p className={`mt-1 text-[10px] font-mono ${theme.textSecondary}`}>
+            الدين الحالي للعميل {selectedCustomer.name}: <strong className="text-red-500">{formatCurrency(selectedCustomer.total_debt)}</strong>
+          </p>
+        )}
+
+        {!selectedCustomer && customerQuery.trim().length > 1 && customerSuggestions.length === 0 && (
+          <div
+            className={`mt-1 flex items-center gap-1.5 text-[10px] p-1 rounded-lg border font-semibold ${
+              isDarkMode ? 'bg-emerald-950/40 border-emerald-800 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            }`}
+          >
+            <UserPlus className="w-3.5 h-3.5 text-[#C9A961] shrink-0" />
+            <span>زبون جديد: سيتم إنشاء حساب له تلقائياً عند إتمام البيع الآجل!</span>
+          </div>
+        )}
       </div>
 
       {creditLimitWarning?.isExceeded && (
-        <div className="mx-3 mt-1 bg-amber-950/40 border border-amber-800 rounded-xl p-2 flex items-center gap-2 text-xs text-amber-200 font-semibold">
-          <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+        <div className="shrink-0 mx-2.5 mt-1 bg-amber-950/90 border border-amber-700 rounded-xl px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] text-amber-200 font-semibold">
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
           <span>
             تنبيه سقف الائتمان: سيصل الدين إلى {formatCurrency(creditLimitWarning.totalProjectedDebt)} (تجاوز بمقدار {formatCurrency(creditLimitWarning.exceededAmount)})!
           </span>
@@ -931,16 +996,27 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
       )}
 
       {toastMessage && (
-        <div role="status" className="mx-3 mt-1 bg-gray-900 text-white text-xs px-3 py-1.5 rounded-xl text-center shadow-lg font-bold">
+        <div role="status" className="shrink-0 mx-2.5 mt-1 bg-gray-900 text-white text-[11px] px-3 py-1 rounded-xl text-center shadow-lg font-bold">
           {toastMessage}
         </div>
       )}
 
+      {/* Prominent Spacious Cart Header & Items */}
+      <div className="shrink-0 px-2.5 pt-1.5 pb-1 flex items-center justify-between text-[11px]">
+        <div className="flex items-center gap-1.5 font-extrabold">
+          <ShoppingCart className={`w-3.5 h-3.5 ${isDarkMode ? 'text-[#C9A961]' : 'text-[#0B3D2E]'}`} />
+          <span className={theme.textPrimary}>سلة المشتريات</span>
+        </div>
+        <span className={`font-mono text-[10px] font-bold ${theme.textSecondary}`}>
+          {cart.length} أصناف · {totalCartPieces} قطعة
+        </span>
+      </div>
+
       {/* Cart Items */}
-      <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
+      <div className="flex-1 min-h-0 overflow-y-auto px-2.5 pb-2 space-y-1.5">
         {cart.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center p-4 text-gray-400">
-            <Scan className="w-10 h-10 text-gray-400 mb-2 stroke-[1.5]" />
+            <Scan className="w-9 h-9 text-gray-400 mb-1.5 stroke-[1.5]" />
             <p className="text-xs font-semibold">سلة المشتريات فارغة حالياً</p>
             <p className={`text-[11px] mt-1 ${theme.textMuted}`}>
               وجّه الكاميرا إلى الباركود أو اختر صنفاً سريعاً للإضافة فوراً
@@ -1009,131 +1085,175 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
         onClose={() => setKeypadProduct(null)}
       />
 
-      {/* Payment & Summary Card */}
-      <div className={`border-t p-2.5 shadow-lg space-y-1.5 transition-colors duration-300 ${theme.cardBg}`}>
-        <div className="grid grid-cols-2 gap-2 text-xs">
-          <div className="flex items-center gap-1.5">
-            <span className={`font-semibold shrink-0 flex items-center gap-0.5 ${theme.textSecondary}`}>
-              <Percent className="w-3 h-3 text-[#C9A961]" />
-              <span>خصم:</span>
-            </span>
-            <input
-              id="pos-discount-amount"
-              aria-label="الخصم"
-              type="number"
-              placeholder="0 ر.ي"
-              value={discountInput}
-              onChange={(e) => setDiscountInput(e.target.value)}
-              className={`w-full text-center font-mono font-bold rounded-lg py-1 px-1 text-xs focus:outline-none border ${theme.inputBg}`}
-            />
+      {/* Compact Smart Payment & Summary Card */}
+      <div className={`shrink-0 border-t px-2.5 py-2 shadow-lg space-y-1.5 transition-colors duration-300 ${theme.cardBg}`}>
+        {/* Summary Row + Expand Toggle */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-1.5">
+              <span className={`text-[11px] font-bold ${theme.textSecondary}`}>الإجمالي:</span>
+              <span className={`text-base font-black font-mono ${isDarkMode ? 'text-emerald-300' : 'text-[#0B3D2E]'}`}>
+                {formatCurrency(totalAmount)}
+              </span>
+              {remainingAmount > 0 && (
+                <span className="text-[10px] font-mono font-bold text-red-500">
+                  (دين: {formatCurrency(remainingAmount)})
+                </span>
+              )}
+            </div>
+            <div className={`flex items-center gap-2 text-[9px] font-mono ${theme.textMuted}`}>
+              <span className="flex items-center gap-0.5">
+                <Coins className="w-2.5 h-2.5 text-[#C9A961]" />
+                <span>≈ {sarEquiv} ر.س</span>
+              </span>
+              <span className="flex items-center gap-0.5">
+                <DollarSign className="w-2.5 h-2.5" />
+                <span>≈ {usdEquiv} $</span>
+              </span>
+              {discountAmount > 0 && (
+                <span className="text-amber-600 dark:text-amber-400 font-bold">خصم: {discountAmount}</span>
+              )}
+            </div>
           </div>
 
-          <div
-            className={`rounded-lg px-2 py-1 flex items-center justify-between text-[10px] font-mono border ${
-              isDarkMode ? 'bg-emerald-950/40 border-emerald-900/60 text-emerald-300' : 'bg-emerald-50/80 border-emerald-100 text-emerald-900'
+          <button
+            type="button"
+            onClick={() => setCheckoutExpanded((v) => !v)}
+            aria-expanded={checkoutExpanded}
+            className={`shrink-0 inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition ${
+              checkoutExpanded
+                ? 'border-[#C9A961] bg-[#0B3D2E] text-[#F5D989]'
+                : isDarkMode
+                  ? 'border-emerald-800 bg-emerald-950/50 text-emerald-200 hover:bg-emerald-900/50'
+                  : 'border-[#0B3D2E]/20 bg-[#EEF5F1] text-[#0B3D2E] hover:bg-emerald-100'
             }`}
           >
-            <span className="flex items-center gap-0.5 font-bold">
-              <Coins className="w-3 h-3 text-[#C9A961]" />
-              <span>≈ {sarEquiv} ر.س</span>
-            </span>
-            <span className={`flex items-center gap-0.5 ${theme.textSecondary}`}>
-              <DollarSign className="w-3 h-3" />
-              <span>≈ {usdEquiv} $</span>
-            </span>
-          </div>
+            <span>{selectedPaymentMethod} · خصم</span>
+            {checkoutExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+          </button>
         </div>
 
-        <div className="flex items-center justify-between text-xs pt-1 border-t border-gray-700/20">
-          <span className={`font-bold ${theme.textSecondary}`}>الإجمالي الصافي:</span>
-          <span className={`text-base font-extrabold ${isDarkMode ? 'text-emerald-300' : 'text-[#0B3D2E]'}`}>
-            {formatCurrency(totalAmount)}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap gap-1 pt-0.5" role="group" aria-label="طريقة الدفع">
-          {(['نقداً', 'شبكة', 'تحويل بنكي', 'آجل', 'دفع مختلط'] as PaymentMethod[]).map((method) => (
-            <button
-              key={method}
-              type="button"
-              onClick={() => {
-                setSelectedPaymentMethod(method);
-                if (method === 'آجل') setPaidInput('0');
-                else if (method === 'دفع مختلط') {
-                  setMixedCashInput(totalAmount > 0 ? totalAmount.toString() : '');
-                  setMixedNetworkInput('');
-                  setMixedBankInput('');
-                  setMixedCreditInput('');
-                } else {
-                  setPaidInput('');
-                }
-              }}
-              className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
-                selectedPaymentMethod === method
-                  ? 'bg-[#0B3D2E] text-[#E5C878] border-[#C9A961]'
-                  : `${theme.inputBg} ${theme.textSecondary}`
-              }`}
-            >
-              {method}
-            </button>
-          ))}
-        </div>
-
-        {selectedPaymentMethod === 'دفع مختلط' ? (
-          <div className={`rounded-lg border p-2 space-y-1.5 text-[10px] ${theme.secondaryBox} ${theme.borderColor}`}>
-            <div className="grid grid-cols-2 gap-1.5">
-              <label className="flex items-center justify-between gap-1">
-                <span>نقداً:</span>
-                <input type="number" min="0" value={mixedCashInput} onChange={(e) => setMixedCashInput(e.target.value)} placeholder="0" className={`w-16 text-left font-mono rounded px-1.5 py-0.5 border ${theme.inputBg}`} />
-              </label>
-              <label className="flex items-center justify-between gap-1">
-                <span>شبكة:</span>
-                <input type="number" min="0" value={mixedNetworkInput} onChange={(e) => setMixedNetworkInput(e.target.value)} placeholder="0" className={`w-16 text-left font-mono rounded px-1.5 py-0.5 border ${theme.inputBg}`} />
-              </label>
-              <label className="flex items-center justify-between gap-1">
-                <span>تحويل:</span>
-                <input type="number" min="0" value={mixedBankInput} onChange={(e) => setMixedBankInput(e.target.value)} placeholder="0" className={`w-16 text-left font-mono rounded px-1.5 py-0.5 border ${theme.inputBg}`} />
-              </label>
-              <label className="flex items-center justify-between gap-1">
-                <span>آجل:</span>
-                <input type="number" min="0" value={mixedCreditInput} onChange={(e) => setMixedCreditInput(e.target.value)} placeholder="0" className={`w-16 text-left font-mono rounded px-1.5 py-0.5 border ${theme.inputBg}`} />
-              </label>
+        {/* Expandable Payment Details (100% of fields preserved) */}
+        {checkoutExpanded && (
+          <div className={`rounded-xl border p-2 space-y-1.5 ${theme.secondaryBox} ${theme.borderColor}`}>
+            <div className="flex flex-wrap gap-1" role="group" aria-label="طريقة الدفع">
+              {(['نقداً', 'شبكة', 'تحويل بنكي', 'آجل', 'دفع مختلط'] as PaymentMethod[]).map((method) => (
+                <button
+                  key={method}
+                  type="button"
+                  onClick={() => {
+                    setSelectedPaymentMethod(method);
+                    if (method === 'آجل') {
+                      setPaidInput('0');
+                      setCheckoutExpanded(true);
+                    } else if (method === 'دفع مختلط') {
+                      setMixedCashInput(totalAmount > 0 ? totalAmount.toString() : '');
+                      setMixedNetworkInput('');
+                      setMixedBankInput('');
+                      setMixedCreditInput('');
+                      setCheckoutExpanded(true);
+                    } else {
+                      setPaidInput('');
+                    }
+                  }}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
+                    selectedPaymentMethod === method
+                      ? 'bg-[#0B3D2E] text-[#E5C878] border-[#C9A961]'
+                      : `${theme.inputBg} ${theme.textSecondary}`
+                  }`}
+                >
+                  {method}
+                </button>
+              ))}
             </div>
-            <div className={`flex justify-between font-bold font-mono ${Math.abs(mixedSum - totalAmount) <= 0.01 ? 'text-emerald-600 dark:text-emerald-300' : 'text-red-500'}`}>
-              <span>المجموع الموزّع:</span>
-              <span>{mixedSum} / {totalAmount}</span>
+
+            {selectedPaymentMethod === 'دفع مختلط' ? (
+              <div className="space-y-1.5 text-[10px]">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <label className="flex items-center justify-between gap-1">
+                    <span>نقداً:</span>
+                    <input type="number" min="0" value={mixedCashInput} onChange={(e) => setMixedCashInput(e.target.value)} placeholder="0" className={`w-16 text-left font-mono rounded px-1.5 py-0.5 border ${theme.inputBg}`} />
+                  </label>
+                  <label className="flex items-center justify-between gap-1">
+                    <span>شبكة:</span>
+                    <input type="number" min="0" value={mixedNetworkInput} onChange={(e) => setMixedNetworkInput(e.target.value)} placeholder="0" className={`w-16 text-left font-mono rounded px-1.5 py-0.5 border ${theme.inputBg}`} />
+                  </label>
+                  <label className="flex items-center justify-between gap-1">
+                    <span>تحويل:</span>
+                    <input type="number" min="0" value={mixedBankInput} onChange={(e) => setMixedBankInput(e.target.value)} placeholder="0" className={`w-16 text-left font-mono rounded px-1.5 py-0.5 border ${theme.inputBg}`} />
+                  </label>
+                  <label className="flex items-center justify-between gap-1">
+                    <span>آجل:</span>
+                    <input type="number" min="0" value={mixedCreditInput} onChange={(e) => setMixedCreditInput(e.target.value)} placeholder="0" className={`w-16 text-left font-mono rounded px-1.5 py-0.5 border ${theme.inputBg}`} />
+                  </label>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-gray-500/20">
+                  <div className="flex items-center gap-1">
+                    <Percent className="w-3 h-3 text-[#C9A961]" />
+                    <span>خصم:</span>
+                    <input
+                      id="pos-discount-amount"
+                      aria-label="الخصم"
+                      type="number"
+                      placeholder="0"
+                      value={discountInput}
+                      onChange={(e) => setDiscountInput(e.target.value)}
+                      className={`w-16 text-center font-mono font-bold rounded px-1 py-0.5 border ${theme.inputBg}`}
+                    />
+                  </div>
+                  <div className={`font-bold font-mono ${Math.abs(mixedSum - totalAmount) <= 0.01 ? 'text-emerald-600 dark:text-emerald-300' : 'text-red-500'}`}>
+                    الموزّع: {mixedSum} / {totalAmount}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                <div className="flex items-center gap-1">
+                  <Percent className="w-3 h-3 text-[#C9A961] shrink-0" />
+                  <span className={`font-semibold shrink-0 ${theme.textSecondary}`}>خصم:</span>
+                  <input
+                    id="pos-discount-amount"
+                    aria-label="الخصم"
+                    type="number"
+                    placeholder="0 ر.ي"
+                    value={discountInput}
+                    onChange={(e) => setDiscountInput(e.target.value)}
+                    className={`min-w-0 flex-1 text-center font-mono font-bold rounded-lg py-1 px-1 text-xs focus:outline-none border ${theme.inputBg}`}
+                  />
+                </div>
+                <div className="flex items-center gap-1">
+                  <span className={`font-semibold shrink-0 ${theme.textSecondary}`}>المدفوع:</span>
+                  <input
+                    id="pos-paid-amount"
+                    aria-label="المبلغ المدفوع"
+                    type="number"
+                    placeholder={totalAmount.toString()}
+                    value={paidInput}
+                    onChange={(e) => setPaidInput(e.target.value)}
+                    className={`min-w-0 flex-1 text-left font-mono font-bold rounded-lg px-2 py-1 text-xs focus:outline-none border ${theme.inputBg}`}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between text-[11px] pt-1 border-t border-gray-500/20">
+              <span className="font-bold text-red-500 dark:text-red-400">المتبقي (دين):</span>
+              <span className="font-bold font-mono text-red-500 dark:text-red-400">{formatCurrency(remainingAmount)}</span>
             </div>
-          </div>
-        ) : (
-          <div className="flex items-center justify-between text-xs gap-3">
-            <span className={`font-semibold shrink-0 ${theme.textSecondary}`}>المدفوع ({selectedPaymentMethod}):</span>
-            <input
-              id="pos-paid-amount"
-              aria-label="المبلغ المدفوع"
-              type="number"
-              placeholder={totalAmount.toString()}
-              value={paidInput}
-              onChange={(e) => setPaidInput(e.target.value)}
-              className={`w-28 text-left font-mono font-bold rounded-lg px-2.5 py-1 text-xs focus:outline-none border ${theme.inputBg}`}
-            />
           </div>
         )}
 
-        <div className="flex items-center justify-between text-xs pt-1 border-t border-gray-700/20">
-          <span className="font-bold text-red-400">المتبقي (دين):</span>
-          <span className="font-bold font-mono text-red-400">{formatCurrency(remainingAmount)}</span>
-        </div>
-
-        <div className="grid grid-cols-4 gap-2 pt-1">
+        {/* Always-Visible Primary Action Row */}
+        <div className="grid grid-cols-4 gap-2">
           <button
             onClick={handleParkSale}
             disabled={cart.length === 0}
-            className={`col-span-1 border py-2 rounded-xl font-bold text-xs flex flex-col items-center justify-center disabled:opacity-40 transition ${
+            className={`col-span-1 border py-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1 disabled:opacity-40 transition ${
               isDarkMode ? 'bg-[#141F1A] hover:bg-[#1a2822] text-amber-300 border-amber-900/60' : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
             }`}
           >
-            <PauseCircle className="w-4 h-4 text-[#C9A961]" />
-            <span className="text-[10px]">تعليق</span>
+            <PauseCircle className="w-3.5 h-3.5 text-[#C9A961]" />
+            <span className="text-[11px]">تعليق</span>
           </button>
 
           <button

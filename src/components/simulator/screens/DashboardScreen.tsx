@@ -28,6 +28,7 @@ import {
   Share2,
   CalendarDays,
   ArrowLeft,
+  Mic,
 } from 'lucide-react';
 import { TodayOperationsModal } from '../TodayOperationsModal.tsx';
 import { db } from '../../../db/sqlite-simulation.ts';
@@ -37,6 +38,8 @@ import { verifyStoreSubscription } from '../../../services/subscriptionService.t
 import { subscribeToStoreNotifications } from '../../../services/notificationsService.ts';
 import { Product } from '../../../types/index.ts';
 import { useTheme } from '../../../context/ThemeContext.tsx';
+import { useVoiceRecorder } from '../../../context/VoiceRecorderContext.tsx';
+import { formatDuration } from '../../../utils/voiceParser.ts';
 import { createLocalBackup, formatShareOutcomeToast, shareTextEverywhere } from '../../../utils/nativeServices.ts';
 
 interface DashboardScreenProps {
@@ -55,6 +58,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   onNavigate,
 }) => {
   const { isDarkMode, theme } = useTheme();
+  const {
+    status: voiceStatus,
+    elapsedSeconds: voiceElapsed,
+    pendingCount: pendingVoiceNotes,
+    startRecording,
+  } = useVoiceRecorder();
   const [stats, setStats] = useState({
     todaySalesTotal: 0,
     grossSalesTotal: 0,
@@ -445,6 +454,53 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <ArrowLeft className="w-3.5 h-3.5" />
           </div>
         </button>
+
+        {/* Quick Voice Recording Bar */}
+        <div
+          className={`flex items-center gap-2 rounded-2xl border p-2.5 transition-colors ${theme.cardBg}`}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              if (voiceStatus === 'idle') {
+                void startRecording();
+              } else {
+                onNavigate('voiceNotes');
+              }
+            }}
+            className={`flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl px-3 text-xs font-extrabold transition active:scale-[0.98] ${
+              voiceStatus === 'recording' || voiceStatus === 'paused'
+                ? 'bg-[#7A1D1D] text-white'
+                : 'bg-[#0B3D2E] text-[#F5D989] hover:brightness-110'
+            }`}
+          >
+            <Mic className="h-4 w-4 shrink-0" />
+            <span className="truncate">
+              {voiceStatus === 'recording'
+                ? `يسجّل الآن · ${formatDuration(voiceElapsed)}`
+                : voiceStatus === 'paused'
+                  ? `متوقف مؤقتاً · ${formatDuration(voiceElapsed)}`
+                  : 'تسجيل صوتي سريع'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('voiceNotes')}
+            className={`flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition whitespace-nowrap ${
+              isDarkMode
+                ? 'border-[#C9A961]/40 bg-white/5 text-[#F5D989] hover:bg-white/10'
+                : 'border-[#0B3D2E]/15 bg-[#FAF8F3] text-[#0B3D2E] hover:bg-emerald-50'
+            }`}
+          >
+            <span>التسجيلات</span>
+            {pendingVoiceNotes > 0 && (
+              <span className="font-mono text-[11px] font-black tabular-nums">
+                ({pendingVoiceNotes})
+              </span>
+            )}
+          </button>
+        </div>
 
         {expiringProducts.length > 0 && (
           <div className={`border rounded-2xl p-3 flex items-center justify-between text-xs ${isDarkMode ? 'bg-amber-950/40 border-amber-800 text-amber-200' : 'bg-amber-50 border-amber-300 text-amber-900'}`}>

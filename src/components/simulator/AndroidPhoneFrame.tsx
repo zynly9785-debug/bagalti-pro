@@ -11,6 +11,7 @@ interface AndroidPhoneFrameProps {
   children: React.ReactNode;
   currentScreenName?: string;
   bottomNavigation?: React.ReactNode;
+  fixedSize?: boolean;
   onBack?: () => void;
   onHome?: () => void;
   onRecents?: () => void;
@@ -19,6 +20,7 @@ interface AndroidPhoneFrameProps {
 export const AndroidPhoneFrame: React.FC<AndroidPhoneFrameProps> = ({
   children,
   bottomNavigation,
+  fixedSize = false,
   onBack,
   onHome,
   onRecents,
@@ -37,7 +39,11 @@ export const AndroidPhoneFrame: React.FC<AndroidPhoneFrameProps> = ({
   }, []);
 
   return (
-    <div className="relative mx-auto w-full max-w-[420px] h-[860px] bg-black rounded-[46px] p-3 shadow-2xl border-4 border-gray-800 flex flex-col overflow-hidden select-none">
+    <div
+      className={`relative mx-auto bg-black rounded-[44px] p-2.5 shadow-2xl border-4 border-gray-800 flex flex-col overflow-hidden select-none ${
+        fixedSize ? 'w-[400px] h-[800px]' : 'w-full max-w-[400px] h-[min(800px,calc(100dvh-76px))]'
+      }`}
+    >
       {/* Front camera notch */}
       <div className="absolute top-4 left-1/2 -translate-x-1/2 w-28 h-5 bg-black rounded-b-xl z-50 flex items-center justify-center">
         <div className="w-3.5 h-3.5 rounded-full bg-[#111] border border-gray-700 mr-2 flex items-center justify-center">

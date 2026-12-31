@@ -9,11 +9,14 @@ import {
   Archive,
   ArrowRight,
   CalendarClock,
+  ChevronDown,
+  ChevronUp,
   Clock,
   FilePlus2,
   Merge,
   Search,
   Share2,
+  SlidersHorizontal,
   Trash2,
   UserPlus,
   X,
@@ -69,6 +72,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<CustomerFilter>('all');
   const [sort, setSort] = useState<CustomerSort>('recent_activity');
+  const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [toast, setToast] = useState('');
 
   // Modal controls
@@ -454,28 +458,30 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
         .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id)[0]
     : undefined;
 
+  const activeFilterLabel = filterButtons.find(([k]) => k === filter)?.[1] || 'الكل';
+
   return (
-    <div className={`relative flex-1 flex flex-col ${theme.screenBg} ${theme.textPrimary} overflow-hidden`}>
-      {/* Header */}
-      <header className="bg-[#0B3D2E] text-white px-3 py-3 space-y-2.5 border-b border-[#C9A961]/30 shadow-sm shrink-0">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+    <div className={`relative flex-1 h-full min-h-0 flex flex-col ${theme.screenBg} ${theme.textPrimary} overflow-hidden`}>
+      {/* Compact Green Header */}
+      <header className="bg-[#0B3D2E] text-white px-2.5 py-1.5 space-y-1.5 border-b border-[#C9A961]/30 shadow-sm shrink-0">
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
               onClick={() => (onBack ? onBack() : onNavigate('dashboard'))}
               aria-label="رجوع إلى الشاشة السابقة"
-              className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 transition shrink-0"
+              className="h-8 w-8 flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 active:scale-95 transition shrink-0"
             >
-              <ArrowRight className="w-5 h-5" />
+              <ArrowRight className="w-4 h-4" />
             </button>
-            <h2 className="font-extrabold text-[15px] truncate">إدارة العملاء والديون</h2>
+            <h2 className="font-extrabold text-[13px] truncate">العملاء والديون</h2>
           </div>
 
           <button
             type="button"
             onClick={() => setIsOutboxOpen(true)}
             aria-label="طابور الإرسال المحلي"
-            className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border shrink-0 transition active:scale-95 ${
+            className={`h-8 px-2.5 rounded-lg text-[11px] font-bold flex items-center gap-1 border shrink-0 transition active:scale-95 ${
               pendingOutboxCount > 0
                 ? 'bg-amber-500 text-[#0B3D2E] border-amber-300'
                 : 'bg-white/10 text-white border-white/20 hover:bg-white/20'
@@ -484,29 +490,31 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
             <Clock className="w-3.5 h-3.5" />
             <span>الطابور</span>
             {pendingOutboxCount > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-[#0B3D2E] text-white text-[10px] font-mono">
+              <span className="px-1 rounded-full bg-[#0B3D2E] text-white text-[9px] font-mono">
                 {pendingOutboxCount}
               </span>
             )}
           </button>
         </div>
 
-        {/* Two Primary Header Buttons */}
-        <div className="grid grid-cols-2 gap-2">
+        {/* Compact Primary Action Buttons */}
+        <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
-            disabled={isRestricted} onClick={() => setCustomerFormState({ open: true, mode: 'add' })}
-            className="min-h-[46px] flex items-center justify-center gap-1.5 bg-[#C9A961] hover:bg-[#d6b76f] active:scale-[0.98] text-[#0B3D2E] px-3 py-2.5 rounded-xl font-extrabold text-[13px] transition shadow-xs disabled:opacity-40"
+            disabled={isRestricted}
+            onClick={() => setCustomerFormState({ open: true, mode: 'add' })}
+            className="min-h-[34px] flex items-center justify-center gap-1 bg-[#C9A961] hover:bg-[#d6b76f] active:scale-[0.98] text-[#0B3D2E] px-2.5 py-1 rounded-lg font-extrabold text-[12px] transition shadow-xs disabled:opacity-40 whitespace-nowrap"
           >
-            <UserPlus className="w-4 h-4 shrink-0" />
+            <UserPlus className="w-3.5 h-3.5 shrink-0" />
             <span>+ إضافة عميل</span>
           </button>
           <button
             type="button"
-            disabled={isRestricted} onClick={() => setCreditInvoiceState({ open: true, fixedCustomer: null })}
-            className="min-h-[46px] flex items-center justify-center gap-1.5 bg-white text-[#0B3D2E] hover:bg-emerald-50 active:scale-[0.98] px-3 py-2.5 rounded-xl font-extrabold text-[13px] transition shadow-xs disabled:opacity-40"
+            disabled={isRestricted}
+            onClick={() => setCreditInvoiceState({ open: true, fixedCustomer: null })}
+            className="min-h-[34px] flex items-center justify-center gap-1 bg-white text-[#0B3D2E] hover:bg-emerald-50 active:scale-[0.98] px-2.5 py-1 rounded-lg font-extrabold text-[12px] transition shadow-xs disabled:opacity-40 whitespace-nowrap"
           >
-            <FilePlus2 className="w-4 h-4 shrink-0" />
+            <FilePlus2 className="w-3.5 h-3.5 shrink-0" />
             <span>+ فاتورة آجلة</span>
           </button>
         </div>
@@ -515,7 +523,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       {/* Pending Saved Shares Strip (only shown when saved items exist) */}
       {pendingOutboxCount > 0 && (
         <div
-          className={`px-3 py-2 text-[11px] font-bold flex items-center justify-between gap-2 border-b ${
+          className={`shrink-0 px-2.5 py-1.5 text-[11px] font-bold flex items-center justify-between gap-2 border-b ${
             isDarkMode
               ? 'bg-amber-950/70 border-amber-800 text-amber-200'
               : 'bg-amber-50 border-amber-200 text-amber-900'
@@ -530,84 +538,109 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => setIsOutboxOpen(true)}
-            className="px-2 py-1 rounded-lg bg-[#0B3D2E] text-white text-[10px] font-bold shrink-0"
+            className="px-2 py-0.5 rounded-lg bg-[#0B3D2E] text-white text-[10px] font-bold shrink-0"
           >
             مشاركة الآن
           </button>
         </div>
       )}
 
-      {/* Top 6 Compact Live Stat Cards */}
-      <section aria-label="إحصائيات العملاء والديون" className="grid grid-cols-3 gap-1.5 px-2.5 pt-2 pb-1.5 shrink-0">
-        {statCards.map((card) => (
-          <div
-            key={card.label}
-            className={`${theme.cardBg} border ${theme.borderColor} rounded-lg px-1.5 py-1.5 text-center shadow-2xs min-w-0`}
-          >
-            <p className={`text-[9.5px] leading-tight font-bold truncate ${theme.textSecondary}`}>{card.label}</p>
-            <p className={`font-extrabold text-[11px] sm:text-xs leading-tight mt-0.5 font-mono tabular-nums truncate ${card.accent || theme.textPrimary}`}>
-              {card.value}
-            </p>
+      {/* Lifted Search Bar + Collapsible Categories Toggle */}
+      <section aria-label="البحث والفلترة والترتيب" className={`px-2.5 py-1.5 space-y-1.5 border-b shrink-0 ${theme.cardBg} ${theme.borderColor}`}>
+        <div className="flex items-center gap-1.5">
+          <div className="relative flex-1 min-w-0">
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="بحث بالاسم، الهاتف، الفاتورة أو المبلغ..."
+              aria-label="بحث بالاسم، الهاتف، رقم الفاتورة أو المبلغ"
+              className={`w-full min-h-[38px] ${theme.inputBg} border ${theme.borderColor} rounded-xl px-3 py-1.5 pr-9 text-xs focus:outline-none focus:ring-2 focus:ring-[#C9A961]/40 focus:border-[#C9A961] transition`}
+            />
+            <Search className={`w-3.5 h-3.5 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none ${theme.textMuted}`} />
           </div>
-        ))}
-      </section>
 
-      {/* Search, Filters & Sort */}
-      <section aria-label="البحث والفلترة والترتيب" className={`px-3 py-2 space-y-2 border-b shrink-0 ${theme.borderColor}`}>
-        <div className="relative">
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="بحث بالاسم، الهاتف، رقم الفاتورة أو المبلغ"
-            aria-label="بحث بالاسم، الهاتف، رقم الفاتورة أو المبلغ"
-            className={`w-full min-h-[44px] ${theme.inputBg} border ${theme.borderColor} rounded-xl px-3.5 py-2 pr-10 text-[13px] focus:outline-none focus:ring-2 focus:ring-[#C9A961]/40 focus:border-[#C9A961] transition`}
-          />
-          <Search className={`w-4 h-4 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none ${theme.textMuted}`} />
+          <button
+            type="button"
+            onClick={() => setFiltersExpanded((prev) => !prev)}
+            aria-expanded={filtersExpanded}
+            aria-label="إظهار أو إخفاء التصنيفات والترتيب"
+            className={`shrink-0 min-h-[38px] inline-flex items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold transition whitespace-nowrap ${
+              filtersExpanded || filter !== 'all'
+                ? 'border-[#C9A961] bg-[#0B3D2E] text-[#F5D989]'
+                : isDarkMode
+                  ? 'border-emerald-900/70 bg-[#121B17] text-gray-200 hover:bg-emerald-950/60'
+                  : 'border-gray-300 bg-white text-gray-800 hover:bg-gray-100'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+            <span>{filter === 'all' ? 'التصنيفات' : activeFilterLabel}</span>
+            {filtersExpanded ? <ChevronUp className="w-3.5 h-3.5 shrink-0" /> : <ChevronDown className="w-3.5 h-3.5 shrink-0" />}
+          </button>
         </div>
 
-        <div className="flex gap-1.5 overflow-x-auto pb-0.5 text-[11px]" role="tablist" aria-label="فلاتر العملاء">
-          {filterButtons.map(([key, label]) => {
-            const active = filter === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setFilter(key)}
-                className={`whitespace-nowrap min-h-[38px] px-3 py-1.5 rounded-xl border font-bold transition shrink-0 active:scale-95 ${
-                  active
-                    ? 'bg-[#0B3D2E] text-white border-[#C9A961]'
-                    : isDarkMode
-                      ? 'bg-[#121B17] text-gray-200 border-emerald-900/70 hover:bg-emerald-950/60'
-                      : 'bg-white text-gray-800 border-gray-300 hover:bg-gray-100'
-                }`}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
+        {/* Collapsible Categories & Sort Panel (collapsed by default) */}
+        {filtersExpanded && (
+          <div className="space-y-1.5 pt-1 border-t border-gray-500/15">
+            <div className="flex flex-wrap gap-1 text-[11px]" role="tablist" aria-label="فلاتر العملاء">
+              {filterButtons.map(([key, label]) => {
+                const active = filter === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setFilter(key)}
+                    className={`whitespace-nowrap min-h-[32px] px-2.5 py-1 rounded-lg border font-bold transition shrink-0 active:scale-95 ${
+                      active
+                        ? 'bg-[#0B3D2E] text-[#F5D989] border-[#C9A961]'
+                        : isDarkMode
+                          ? 'bg-[#121B17] text-gray-200 border-emerald-900/70 hover:bg-emerald-950/60'
+                          : 'bg-gray-50 text-gray-800 border-gray-300 hover:bg-gray-100'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
 
-        <select
-          value={sort}
-          onChange={(e) => setSort(e.target.value as CustomerSort)}
-          aria-label="ترتيب العملاء"
-          className={`w-full min-h-[42px] ${theme.inputBg} border ${theme.borderColor} rounded-xl px-3 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#C9A961]/40 focus:border-[#C9A961]`}
-        >
-          <option value="debt_desc">أعلى مديونية</option>
-          <option value="debt_asc">أقل مديونية</option>
-          <option value="recent_activity">الأحدث حركة</option>
-          <option value="name">الأبجدي (أ - ي)</option>
-          <option value="due_soon">الأقرب موعد سداد</option>
-        </select>
+            <select
+              value={sort}
+              onChange={(e) => setSort(e.target.value as CustomerSort)}
+              aria-label="ترتيب العملاء"
+              className={`w-full min-h-[36px] ${theme.inputBg} border ${theme.borderColor} rounded-lg px-2.5 py-1 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#C9A961]/40 focus:border-[#C9A961]`}
+            >
+              <option value="debt_desc">أعلى مديونية</option>
+              <option value="debt_asc">أقل مديونية</option>
+              <option value="recent_activity">الأحدث حركة</option>
+              <option value="name">الأبجدي (أ - ي)</option>
+              <option value="due_soon">الأقرب موعد سداد</option>
+            </select>
+          </div>
+        )}
       </section>
 
-      {/* Customer Cards List */}
-      <main className="flex-1 overflow-y-auto p-3 space-y-3 pb-24">
+      {/* Scrollable Area: Live Stat Cards + Customer Cards List */}
+      <main className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2 space-y-2 pb-20">
+        {/* Top 6 Compact Live Stat Cards (scroll smoothly with list) */}
+        <section aria-label="إحصائيات العملاء والديون" className="grid grid-cols-3 gap-1.5">
+          {statCards.map((card) => (
+            <div
+              key={card.label}
+              className={`${theme.cardBg} border ${theme.borderColor} rounded-lg px-1.5 py-1 text-center shadow-2xs min-w-0`}
+            >
+              <p className={`text-[9px] leading-tight font-bold truncate ${theme.textSecondary}`}>{card.label}</p>
+              <p className={`font-extrabold text-[11px] leading-tight mt-0.5 font-mono tabular-nums truncate ${card.accent || theme.textPrimary}`}>
+                {card.value}
+              </p>
+            </div>
+          ))}
+        </section>
+
         {filtered.length === 0 ? (
-          <div className={`text-center py-14 text-xs ${theme.textSecondary} space-y-2`}>
+          <div className={`text-center py-10 text-xs ${theme.textSecondary} space-y-2`}>
             <p className="font-bold">لا توجد نتائج مطابقة</p>
             <p>أضف عميلاً جديداً أو أنشئ فاتورة آجلة مباشرة من الأعلى.</p>
           </div>

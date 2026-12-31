@@ -7,7 +7,8 @@ import {
   Shield,
   Database,
   Printer,
-  Package,
+  Percent,
+  Crown,
   Headphones,
   Info,
   Download,
@@ -27,6 +28,12 @@ import {
   Bluetooth,
   Search,
   Cloud,
+  ChevronLeft,
+  Trash2,
+  ScanBarcode,
+  CalendarClock,
+  KeyRound,
+  HardDrive,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import { db } from '../../../db/sqlite-simulation.ts';
@@ -92,20 +99,91 @@ import { GoogleDriveBackupCard } from '../GoogleDriveBackupCard.tsx';
 
 const sections = [
   ['general', 'بيانات المتجر', Store],
-  ['notifications', 'رسائل إدارة التطبيق', Bell],
-  ['sales', 'البيع والإيصالات', ShoppingCart],
-  ['security', 'الأمان والدخول', Shield],
-  ['peripherals', 'الأجهزة الطرفية', Printer],
-  ['backup', 'النسخ والبيانات', Database],
-  ['google_drive', 'النسخ الاحتياطي السحابي', Cloud],
-  ['inventory_audit', 'جرد المخزون', ClipboardList],
-  ['financial', 'المالية والضرائب', Package],
-  ['subscription', 'الاشتراك والترخيص', Headphones],
-  ['about', 'حول التطبيق', Info],
   ['appearance', 'المظهر والشاشة', Palette],
+  ['sales', 'البيع والإيصالات', ShoppingCart],
+  ['financial', 'المالية والضرائب', Percent],
+  ['inventory_audit', 'الجرد وتنبيهات المخزون', ClipboardList],
+  ['notifications', 'رسائل إدارة التطبيق', Bell],
+  ['reminders', 'رسالة تذكير الديون', MessageSquare],
+  ['peripherals', 'الطابعة والباركود', Printer],
+  ['backup', 'النسخ المحلي والتخزين', Database],
+  ['google_drive', 'النسخ السحابي Google Drive', Cloud],
+  ['security', 'الأمان وكلمة المرور', Shield],
+  ['subscription', 'الاشتراك والترخيص', Crown],
+  ['about', 'حول التطبيق والدعم', Info],
+  ['danger', 'مسح البيانات وحذف الحساب', Trash2],
 ] as const;
 
 export type SettingsSection = (typeof sections)[number][0];
+
+interface SettingsGroupDef {
+  id: string;
+  title: string;
+  description: string;
+  sectionIds: readonly SettingsSection[];
+  tone?: 'default' | 'danger';
+}
+
+const SETTINGS_GROUPS: readonly SettingsGroupDef[] = [
+  {
+    id: 'store_display',
+    title: 'المتجر والمظهر',
+    description: 'هوية البقالة والعنوان ووضع الشاشة',
+    sectionIds: ['general', 'appearance'],
+  },
+  {
+    id: 'sales_finance',
+    title: 'البيع والمالية والمخزون',
+    description: 'العملة والفواتير والضرائب والجرد وتنبيهات المخزون',
+    sectionIds: ['sales', 'financial', 'inventory_audit'],
+  },
+  {
+    id: 'messages_alerts',
+    title: 'الرسائل والتنبيهات',
+    description: 'رسائل الإدارة وتخصيص تذكير الديون للعملاء',
+    sectionIds: ['notifications', 'reminders'],
+  },
+  {
+    id: 'hardware',
+    title: 'الأجهزة الطرفية',
+    description: 'الطابعة الحرارية (Bluetooth) ومصدر مسح الباركود',
+    sectionIds: ['peripherals'],
+  },
+  {
+    id: 'backups_data',
+    title: 'البيانات والنسخ الاحتياطي',
+    description: 'النسخ المحلي اليومي والاستعادة والتخزين السحابي',
+    sectionIds: ['backup', 'google_drive'],
+  },
+  {
+    id: 'security_account',
+    title: 'الأمان والاشتراك والحساب',
+    description: 'الحماية والباقات والدعم الفني وإدارة الحساب',
+    sectionIds: ['security', 'subscription', 'about', 'danger'],
+    tone: 'danger',
+  },
+] as const;
+
+const SECTION_MAP = new Map<SettingsSection, (typeof sections)[number]>(
+  sections.map((item) => [item[0], item]),
+);
+
+const SECTION_DESCRIPTIONS: Record<SettingsSection, string> = {
+  general: 'اسم المتجر، رقم الهاتف، والموقع الجغرافي',
+  appearance: 'التبديل بين الوضع الفاتح والداكن',
+  sales: 'رمز العملة، عرض الإيصال، وعبارة أسفل الفاتورة',
+  financial: 'الرقم الضريبي وتفعيل ونسبة ضريبة القيمة المضافة',
+  inventory_audit: 'تنبيهات انخفاض المخزون وتقرير الجرد الشامل',
+  notifications: 'الرسائل والإشعارات الواردة من إدارة التطبيق',
+  reminders: 'صياغة ومعاينة رسالة تذكير الديون للعملاء',
+  peripherals: 'ربط الطابعة الحرارية واختيار مصدر الباركود',
+  backup: 'المزامنة اليومية، استعادة الملفات، واستهلاك التخزين',
+  google_drive: 'جدولة النسخ السحابي التلقائي وربط Google Drive',
+  security: 'كلمة المرور، البصمة، والقفل التلقائي',
+  subscription: 'حالة الاشتراك، الباقات المتاحة، والتجديد',
+  about: 'الإصدار، مشاركة التطبيق، الدليل، والدعم الفني',
+  danger: 'مسح البيانات المحلية أو تسجيل الخروج وحذف الحساب',
+};
 
 interface Props {
   storeId: number;
@@ -122,6 +200,9 @@ export const SettingsScreen: React.FC<Props> = ({
 }) => {
   const { isDarkMode, setDarkMode, theme } = useTheme();
   const [section, setSection] = useState<SettingsSection>(initialSection || 'general');
+  const [mobileView, setMobileView] = useState<'menu' | 'detail'>(
+    initialSection || initialOpenPasswordModal ? 'detail' : 'menu',
+  );
   const [notice, setNotice] = useState('');
   const [storeName, setStoreName] = useState('');
   const [governorate, setGovernorate] = useState('');
@@ -193,13 +274,22 @@ export const SettingsScreen: React.FC<Props> = ({
   }, [section, dailySyncStatus?.operationCountToday]);
 
   useEffect(() => {
-    if (initialSection) setSection(initialSection);
+    if (initialSection) {
+      setSection(initialSection);
+      setMobileView('detail');
+    }
     if (initialOpenPasswordModal) {
       setSection('security');
+      setMobileView('detail');
       setPasswordError('');
       setShowPassword(true);
     }
   }, [initialSection, initialOpenPasswordModal]);
+
+  const openSection = (target: SettingsSection) => {
+    setSection(target);
+    setMobileView('detail');
+  };
 
   const load = () => {
     const u = db.findUserById(storeId);
@@ -315,9 +405,21 @@ export const SettingsScreen: React.FC<Props> = ({
       currency_symbol: currency,
       receipt_width_mm: receiptWidth,
       receipt_footer: receiptFooter,
-      low_stock_alerts_enabled: lowStock,
     });
     notify('تم حفظ إعدادات البيع والإيصالات');
+  };
+
+  const toggleLowStockAlerts = () => {
+    if (isRestricted) {
+      notify('الحساب مقيد — لا يمكن تعديل تنبيهات المخزون حالياً');
+      return;
+    }
+    setLowStock((prev) => {
+      const next = !prev;
+      db.saveSharedPreferences({ low_stock_alerts_enabled: next });
+      notify(next ? 'تم تفعيل تنبيهات انخفاض المخزون' : 'تم إيقاف تنبيهات انخفاض المخزون');
+      return next;
+    });
   };
 
   const toggleBiometric = async () => {
@@ -604,7 +706,7 @@ export const SettingsScreen: React.FC<Props> = ({
     }
   };
 
-  const card = `rounded-2xl border p-4 sm:p-5 space-y-4 shadow-xs ${theme.cardBg} ${theme.borderColor}`;
+  const card = `rounded-2xl border p-3.5 space-y-3.5 shadow-xs ${theme.cardBg} ${theme.borderColor}`;
   const label = `block text-[13px] font-bold leading-snug ${theme.textPrimary}`;
   const input = `mt-1.5 w-full min-h-[46px] rounded-xl border px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/40 focus:border-emerald-600 transition ${theme.inputBg} ${theme.borderColor}`;
   const switchRow = (title: string, subtitle: string, value: boolean, on: () => void, disabled = false) => (
@@ -629,31 +731,96 @@ export const SettingsScreen: React.FC<Props> = ({
 
   const subStatus = getSubscriptionStatus(subscriptionEnd);
 
+  const activeSectionMeta = SECTION_MAP.get(section) || sections[0];
+  const ActiveSectionIcon = activeSectionMeta[2];
+  const activeGroup = SETTINGS_GROUPS.find((g) => g.sectionIds.includes(section)) || SETTINGS_GROUPS[0];
+
+  const getSectionSummary = (id: SettingsSection): string => {
+    switch (id) {
+      case 'general':
+        return storeName.trim() || 'اسم المتجر والعنوان';
+      case 'appearance':
+        return isDarkMode ? 'الوضع الداكن' : 'الوضع الفاتح';
+      case 'sales':
+        return `${currency} · إيصال ${receiptWidth} مم`;
+      case 'financial':
+        return vatEnabled ? `الضريبة ${vatPercent}%` : 'الضريبة متوقفة';
+      case 'inventory_audit':
+        return `${inventoryAudit.totalSkus} صنف · تنبيهات ${lowStock ? 'مفعّلة' : 'موقفة'}`;
+      case 'notifications':
+        return unreadCount > 0 ? `${unreadCount} رسالة جديدة` : `${notifications.length} رسالة`;
+      case 'reminders':
+        return reminderDraft.trim() && reminderDraft.trim() !== DEFAULT_PAYMENT_REMINDER_TEMPLATE
+          ? 'رسالة مخصّصة'
+          : 'القالب الافتراضي';
+      case 'peripherals':
+        return `${printer === 'غير مربوط' ? 'بدون طابعة' : printer} · ${barcodeSource === 'camera' ? 'كاميرا' : 'ماسح خارجي'}`;
+      case 'backup':
+        return dailyFiles.length > 0 ? `${dailyFiles.length} نسخة يومية` : 'نسخ يدوي ويومي';
+      case 'google_drive':
+        return cloudFrequency === 'manual'
+          ? 'يدوي'
+          : cloudFrequency === 'daily'
+            ? 'يومياً'
+            : cloudFrequency === 'weekly'
+              ? 'أسبوعياً'
+              : 'بعد كل وردية';
+      case 'security':
+        return mustChangePassword
+          ? 'يُنصح بتغيير كلمة المرور'
+          : biometric
+            ? `البصمة مفعّلة · قفل ${autoLock} د`
+            : `قفل تلقائي ${autoLock} د`;
+      case 'subscription':
+        return isRestricted
+          ? restriction.reason === 'expired'
+            ? 'منتهي'
+            : 'موقوف'
+          : subStatus.isExpired
+            ? 'منتهي'
+            : 'نشط';
+      case 'about':
+        return `الإصدار ${APP_VERSION}`;
+      case 'danger':
+        return 'مسح محلي أو حذف الحساب';
+    }
+  };
+
+  const handleHeaderBack = () => {
+    if (mobileView === 'detail') {
+      setMobileView('menu');
+      return;
+    }
+    onNavigate('dashboard');
+  };
+
   return (
-    <div className={`flex-1 flex flex-col overflow-hidden ${theme.screenBg}`}>
-      <header className="flex items-center justify-between gap-2 bg-[#0B3D2E] px-3 py-3 text-white border-b border-[#C9A961]/30 shadow-sm shrink-0">
+    <div className={`h-full min-h-0 flex-1 flex flex-col overflow-hidden ${theme.screenBg}`}>
+      <header className="flex items-center justify-between gap-2 bg-[#0B3D2E] px-3 py-2.5 text-white border-b border-[#C9A961]/30 shadow-sm shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
-            onClick={() => onNavigate('dashboard')}
+            onClick={handleHeaderBack}
             aria-label="رجوع"
-            className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 transition shrink-0"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 transition shrink-0"
           >
             <ArrowRight className="h-5 w-5" />
           </button>
           <div className="min-w-0">
-            <h1 className="text-[15px] font-extrabold leading-tight truncate">الإعدادات والمظهر والنسخ الاحتياطي</h1>
+            <h1 className="text-[15px] font-extrabold leading-tight truncate">
+              {mobileView === 'detail' ? activeSectionMeta[1] : 'الإعدادات'}
+            </h1>
             <p className="mt-0.5 text-[11px] text-emerald-100/90 leading-tight truncate">
               {isRestricted
                 ? restriction.reason === 'expired'
-                  ? 'حالة المتجر: منتهي الاشتراك (النسخ الاحتياطي والتقارير فقط)'
-                  : 'حالة المتجر: موقوف (النسخ الاحتياطي والتقارير فقط)'
+                  ? 'حالة المتجر: منتهي الاشتراك (النسخ والتقارير فقط)'
+                  : 'حالة المتجر: موقوف (النسخ والتقارير فقط)'
                 : 'حالة المتجر: نشط ومتاح للعمل'}
             </p>
           </div>
         </div>
         <span
-          className={`rounded-full border px-2 py-1 text-[10px] font-bold ${
+          className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-bold ${
             isRestricted ? 'border-red-300 bg-red-800/80 text-white' : 'border-emerald-300/50 bg-white/10'
           }`}
         >
@@ -662,241 +829,453 @@ export const SettingsScreen: React.FC<Props> = ({
       </header>
 
       {isRestricted && (
-        <div className="bg-[#8B2E2E] text-white px-3 py-2 text-[11px] font-bold flex items-center gap-1.5">
+        <div className="shrink-0 bg-[#8B2E2E] text-white px-3 py-2 text-[11px] font-bold flex items-center gap-1.5">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>{restriction.message}</span>
         </div>
       )}
 
       {notice && (
-        <div role="status" className="flex items-center justify-center gap-1.5 bg-emerald-700 px-3 py-2 text-xs font-bold text-white">
-          <CheckCircle2 className="h-4 w-4" />
-          {notice}
+        <div role="status" className="shrink-0 flex items-center justify-center gap-1.5 bg-emerald-700 px-3 py-2 text-xs font-bold text-white">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{notice}</span>
         </div>
       )}
 
-      <div className="flex flex-col md:flex-row min-h-0 flex-1">
-        {/* Mobile-first full-width horizontal quick-jump tabs */}
-        <nav
-          aria-label="أقسام الإعدادات"
-          className={`md:hidden shrink-0 border-b px-2.5 py-2 overflow-x-auto ${theme.cardBg} ${theme.borderColor}`}
-        >
-          <div className="flex items-center gap-1.5 w-max">
-            {sections.map(([id, title, Icon]) => {
-              const active = section === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setSection(id)}
-                  aria-current={active ? 'page' : undefined}
-                  className={`min-h-[42px] shrink-0 flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold border whitespace-nowrap transition active:scale-[0.98] ${
-                    active
-                      ? 'bg-[#0B3D2E] text-white border-[#C9A961] shadow-xs'
-                      : isDarkMode
-                        ? 'bg-[#121B17] text-gray-200 border-emerald-900/70 hover:bg-emerald-950/60'
-                        : 'bg-gray-50 text-gray-800 border-gray-200 hover:bg-gray-100'
+      <div className="flex flex-col min-h-0 flex-1 overflow-hidden">
+        {/* Categorized Settings hub menu */}
+        {mobileView === 'menu' && (
+          <nav
+            aria-label="أقسام الإعدادات"
+            className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-4 pb-6"
+          >
+            {SETTINGS_GROUPS.map((group) => (
+              <section key={group.id} className="space-y-1.5">
+                <div className="px-1">
+                  <h2 className={`text-[11px] font-extrabold ${isDarkMode ? 'text-[#C9A961]' : 'text-[#0B3D2E]'}`}>
+                    {group.title}
+                  </h2>
+                  <p className={`text-[10px] leading-snug ${theme.textMuted}`}>{group.description}</p>
+                </div>
+                <div
+                  className={`rounded-2xl border overflow-hidden divide-y shadow-xs ${theme.cardBg} ${theme.borderColor} ${
+                    isDarkMode ? 'divide-white/10' : 'divide-gray-100'
                   }`}
                 >
-                  <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-[#C9A961]' : 'text-emerald-600 dark:text-emerald-400'}`} />
-                  <span>{title}</span>
-                  {id === 'notifications' && unreadCount > 0 && (
-                    <span className="rounded-full bg-red-600 text-white text-[10px] px-1.5 py-0.5 font-mono leading-none">
-                      {unreadCount}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </nav>
+                  {group.sectionIds.map((id) => {
+                    const meta = SECTION_MAP.get(id);
+                    if (!meta) return null;
+                    const [, title, Icon] = meta;
+                    const isDanger = id === 'danger';
+                    const summary = getSectionSummary(id);
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => openSection(id)}
+                        className={`w-full min-h-[58px] px-3 py-2.5 flex items-center gap-3 text-right transition active:scale-[0.99] ${
+                          isDanger
+                            ? 'hover:bg-red-50/70 dark:hover:bg-red-950/30'
+                            : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
+                        }`}
+                      >
+                        <span
+                          className={`h-9 w-9 shrink-0 rounded-xl flex items-center justify-center ${
+                            isDanger
+                              ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                              : isDarkMode
+                                ? 'bg-emerald-950/80 text-[#C9A961] border border-emerald-900/60'
+                                : 'bg-emerald-50 text-[#0B3D2E] border border-emerald-100'
+                          }`}
+                        >
+                          <Icon className="h-[18px] w-[18px]" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className={`block text-[13px] font-bold leading-snug ${isDanger ? 'text-red-700 dark:text-red-300' : theme.textPrimary}`}>
+                            {title}
+                          </span>
+                          <span className={`block text-[11px] truncate mt-0.5 ${isDanger ? 'text-red-600/80 dark:text-red-300/75' : theme.textMuted}`}>
+                            {summary}
+                          </span>
+                        </span>
+                        {id === 'notifications' && unreadCount > 0 && (
+                          <span className="shrink-0 rounded-full bg-red-600 text-white text-[10px] px-1.5 py-0.5 font-mono font-bold leading-none">
+                            {unreadCount}
+                          </span>
+                        )}
+                        {id === 'security' && mustChangePassword && (
+                          <span className="shrink-0 h-2.5 w-2.5 rounded-full bg-amber-500" aria-label="تنبيه أمان" />
+                        )}
+                        <ChevronLeft className={`h-4 w-4 shrink-0 ${isDanger ? 'text-red-400' : theme.textMuted}`} />
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+          </nav>
+        )}
 
-        {/* Tablet/Desktop vertical sidebar */}
-        <aside className={`hidden md:block w-56 shrink-0 overflow-y-auto border-l p-2.5 ${theme.cardBg} ${theme.borderColor}`}>
-          {sections.map(([id, title, Icon]) => (
+        {/* Active section content pane */}
+        {mobileView === 'detail' && (
+        <main className="flex-1 min-h-0 overflow-y-auto">
+          {/* Quick back-to-categories strip */}
+          <div className={`sticky top-0 z-10 flex items-center justify-between gap-2 border-b px-3 py-2 ${theme.cardBg} ${theme.borderColor}`}>
             <button
-              key={id}
               type="button"
-              onClick={() => setSection(id)}
-              aria-current={section === id ? 'page' : undefined}
-              className={`mb-1 flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-right text-xs font-bold transition ${
-                section === id
-                  ? 'bg-[#0B3D2E] text-white border border-[#C9A961]/70 shadow-xs'
-                  : 'hover:bg-black/5 dark:hover:bg-white/5'
-              }`}
+              onClick={() => setMobileView('menu')}
+              className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border border-emerald-600/30 bg-emerald-50/70 dark:bg-emerald-950/40 px-3 text-xs font-bold text-[#0B3D2E] dark:text-emerald-200 active:scale-[0.98] transition"
             >
-              <span className="flex items-center gap-2 min-w-0">
-                <Icon className={`h-4 w-4 shrink-0 ${section === id ? 'text-[#C9A961]' : ''}`} />
-                <span className="leading-snug text-right">{title}</span>
-              </span>
-              {id === 'notifications' && unreadCount > 0 && (
-                <span className="shrink-0 rounded-full bg-red-600 text-white text-[10px] px-1.5 py-0.5 font-mono leading-none">
-                  {unreadCount}
-                </span>
-              )}
+              <ArrowRight className="h-3.5 w-3.5" />
+              <span>كل الأقسام</span>
             </button>
-          ))}
-        </aside>
+            <span className={`text-[11px] font-bold truncate ${theme.textMuted}`}>{activeGroup.title}</span>
+          </div>
 
-        <main className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4 pb-8 max-w-2xl w-full mx-auto">
-          {section === 'general' && (
-            <div className={card}>
-              <h2 className="text-sm font-bold">بيانات المتجر</h2>
-              <form onSubmit={(e) => void saveStore(e)} className="grid gap-3 sm:grid-cols-2">
-                <label className={label}>
-                  اسم البقالة / المتجر
-                  <input value={storeName} onChange={(e) => setStoreName(e.target.value)} required className={input} disabled={isRestricted} />
-                </label>
-                <label className={label}>
-                  رقم هاتف المتجر
-                  <input value={phone} onChange={(e) => setPhone(e.target.value)} dir="ltr" className={input} disabled={isRestricted} />
-                </label>
-                <label className={label}>
-                  المحافظة
-                  <input value={governorate} onChange={(e) => setGovernorate(e.target.value)} className={input} disabled={isRestricted} />
-                </label>
-                <label className={label}>
-                  المديرية
-                  <input value={district} onChange={(e) => setDistrict(e.target.value)} className={input} disabled={isRestricted} />
-                </label>
-                <label className={`${label} sm:col-span-2`}>
-                  الحارة / الشارع
-                  <input value={neighborhood} onChange={(e) => setNeighborhood(e.target.value)} className={input} disabled={isRestricted} />
-                </label>
-                <button
-                  type="submit"
-                  disabled={isRestricted}
-                  className="sm:col-span-2 min-h-[48px] rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] py-3 text-sm font-bold text-white shadow-xs transition disabled:opacity-40"
-                >
-                  حفظ التعديلات
-                </button>
-              </form>
+          <div className="p-3 space-y-3.5 pb-6 w-full">
+            {/* Consistent section identity header */}
+            <div className={`flex items-center gap-3 rounded-2xl border px-3.5 py-3 ${theme.cardBg} ${theme.borderColor}`}>
+              <span
+                className={`h-10 w-10 shrink-0 rounded-xl flex items-center justify-center ${
+                  section === 'danger'
+                    ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                    : isDarkMode
+                      ? 'bg-emerald-950/80 text-[#C9A961] border border-emerald-900/60'
+                      : 'bg-[#0B3D2E] text-[#C9A961]'
+                }`}
+              >
+                <ActiveSectionIcon className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className={`text-[10px] font-bold ${theme.textMuted}`}>{activeGroup.title}</p>
+                <h2 className={`text-sm font-extrabold leading-tight truncate ${section === 'danger' ? 'text-red-700 dark:text-red-300' : theme.textPrimary}`}>
+                  {activeSectionMeta[1]}
+                </h2>
+                <p className={`text-[11px] leading-snug mt-0.5 ${theme.textSecondary}`}>
+                  {SECTION_DESCRIPTIONS[section]}
+                </p>
+              </div>
             </div>
-          )}
 
-          {section === 'notifications' && (
-            <div className={card}>
-              <div className="flex flex-col gap-2">
-                <h2 className="text-sm font-bold leading-snug">رسائل إدارة التطبيق والإشعارات</h2>
-                <div className="flex items-center justify-between gap-2 flex-wrap">
+            {section === 'general' && (
+              <div className={card}>
+                <h3 className="text-sm font-bold">الهوية والعنوان</h3>
+                <form onSubmit={(e) => void saveStore(e)} className="grid gap-3">
+                  <label className={label}>
+                    اسم البقالة / المتجر
+                    <input value={storeName} onChange={(e) => setStoreName(e.target.value)} required className={input} disabled={isRestricted} />
+                  </label>
+                  <label className={label}>
+                    رقم هاتف المتجر
+                    <input value={phone} onChange={(e) => setPhone(e.target.value)} dir="ltr" className={input} disabled={isRestricted} />
+                  </label>
+                  <label className={label}>
+                    المحافظة
+                    <input value={governorate} onChange={(e) => setGovernorate(e.target.value)} className={input} disabled={isRestricted} />
+                  </label>
+                  <label className={label}>
+                    المديرية
+                    <input value={district} onChange={(e) => setDistrict(e.target.value)} className={input} disabled={isRestricted} />
+                  </label>
+                  <label className={label}>
+                    الحارة / الشارع
+                    <input value={neighborhood} onChange={(e) => setNeighborhood(e.target.value)} className={input} disabled={isRestricted} />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={isRestricted}
+                    className="min-h-[48px] rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] py-3 text-sm font-bold text-white shadow-xs transition disabled:opacity-40"
+                  >
+                    حفظ التعديلات
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {section === 'appearance' && (
+              <div className={card}>
+                <h3 className="text-sm font-bold">اختر وضع العرض</h3>
+                <div className="grid grid-cols-2 gap-3">
                   <button
                     type="button"
-                    disabled={notifSyncing}
-                    onClick={() => void refreshNotifications(true)}
-                    className="whitespace-nowrap rounded-lg border border-emerald-600/40 bg-emerald-50/70 dark:bg-emerald-950/30 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5 disabled:opacity-60"
+                    disabled={isRestricted}
+                    onClick={() => setDarkMode(false)}
+                    className={`rounded-2xl border p-5 text-xs font-bold transition disabled:opacity-40 ${
+                      !isDarkMode
+                        ? 'bg-[#0B3D2E] text-white border-[#C9A961] shadow-xs'
+                        : `${theme.secondaryBox} ${theme.borderColor}`
+                    }`}
                   >
-                    <RefreshCw className={`w-3 h-3 shrink-0 ${notifSyncing ? 'animate-spin' : ''}`} />
-                    <span>تحديث الرسائل</span>
+                    <Sun className={`mx-auto mb-2 h-6 w-6 ${!isDarkMode ? 'text-[#C9A961]' : ''}`} />
+                    <span className="block text-[13px]">الوضع الفاتح</span>
+                    {!isDarkMode && <span className="mt-1 inline-block text-[10px] text-emerald-200">مفعّل حالياً</span>}
                   </button>
-                  {unreadCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void markAllCloudNotificationsRead(storeId, notifications).then((updated) => {
-                          setNotifications(updated);
-                        });
-                      }}
-                      className="whitespace-nowrap text-[11px] font-bold text-emerald-700 underline"
-                    >
-                      تحديد الكل كمقروء
-                    </button>
+                  <button
+                    type="button"
+                    disabled={isRestricted}
+                    onClick={() => setDarkMode(true)}
+                    className={`rounded-2xl border p-5 text-xs font-bold transition disabled:opacity-40 ${
+                      isDarkMode
+                        ? 'bg-[#0B3D2E] text-white border-[#C9A961] shadow-xs'
+                        : `${theme.secondaryBox} ${theme.borderColor}`
+                    }`}
+                  >
+                    <Moon className={`mx-auto mb-2 h-6 w-6 ${isDarkMode ? 'text-[#C9A961]' : ''}`} />
+                    <span className="block text-[13px]">الوضع الداكن</span>
+                    {isDarkMode && <span className="mt-1 inline-block text-[10px] text-emerald-200">مفعّل حالياً</span>}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {section === 'sales' && (
+              <div className={card}>
+                <h3 className="text-sm font-bold">العملة والإيصال الحراري</h3>
+                <div className="grid gap-3">
+                  <label className={label}>
+                    رمز العملة
+                    <select value={currency} onChange={(e) => setCurrency(e.target.value)} className={input} disabled={isRestricted}>
+                      <option>ر.ي</option>
+                      <option>ر.س</option>
+                      <option>$</option>
+                      <option>ر.ع</option>
+                    </select>
+                  </label>
+                  <label className={label}>
+                    عرض الإيصال الحراري
+                    <select value={receiptWidth} onChange={(e) => setReceiptWidth(e.target.value as '58' | '80')} className={input} disabled={isRestricted}>
+                      <option value="58">58 مم</option>
+                      <option value="80">80 مم</option>
+                    </select>
+                  </label>
+                  <label className={label}>
+                    عبارة أسفل الفاتورة
+                    <textarea value={receiptFooter} onChange={(e) => setReceiptFooter(e.target.value)} maxLength={120} rows={3} className={input} disabled={isRestricted} />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  disabled={isRestricted}
+                  onClick={saveSales}
+                  className="w-full min-h-[48px] rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] py-3 text-sm font-bold text-white shadow-xs transition disabled:opacity-40"
+                >
+                  حفظ إعدادات البيع والإيصالات
+                </button>
+              </div>
+            )}
+
+            {section === 'financial' && (
+              <div className={card}>
+                <h3 className="text-sm font-bold">الضرائب والسجل الرسمي</h3>
+                <label className={label}>
+                  الرقم الضريبي / السجل التجاري
+                  <input disabled={isRestricted} value={taxNumber} onChange={(e) => setTaxNumber(e.target.value)} placeholder="أدخل الرقم الرسمي" className={input} />
+                </label>
+                {switchRow('تفعيل الضريبة النسبية (VAT)', 'إضافة الضريبة إلى الفواتير المحسوبة', vatEnabled, () => setVatEnabled((v) => !v), isRestricted)}
+                <label className={label}>
+                  نسبة الضريبة %
+                  <input disabled={isRestricted} type="number" min="0" max="100" value={vatPercent} onChange={(e) => setVatPercent(e.target.value)} className={input} />
+                </label>
+                <button
+                  type="button"
+                  disabled={isRestricted}
+                  onClick={() => {
+                    db.saveSharedPreferences({
+                      tax_registration_number: taxNumber.trim(),
+                      vat_enabled: vatEnabled,
+                      vat_percent: Number(vatPercent) || 0,
+                    });
+                    notify('تم حفظ إعدادات الضريبة والرقم الرسمي');
+                  }}
+                  className="w-full min-h-[48px] rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] py-3 text-sm font-bold text-white shadow-xs transition disabled:opacity-40"
+                >
+                  حفظ إعدادات الإدارة المالية
+                </button>
+              </div>
+            )}
+
+            {section === 'inventory_audit' && (
+              <>
+                <div className={card}>
+                  <h3 className="text-sm font-bold">تنبيهات المخزون</h3>
+                  {switchRow(
+                    'إظهار تنبيهات انخفاض المخزون',
+                    'تنبيه تلقائي عند اقتراب نفاد المنتجات (يُحفظ فوراً)',
+                    lowStock,
+                    toggleLowStockAlerts,
+                    isRestricted,
                   )}
                 </div>
-              </div>
-              {notifError && (
-                <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-2.5 text-[11px] font-semibold text-red-800">
-                  {notifError}
-                </p>
-              )}
-              {notifications.length === 0 ? (
-                <p className={`text-xs py-6 text-center ${theme.textMuted}`}>لا توجد رسائل أو إشعارات من إدارة التطبيق حالياً.</p>
-              ) : (
-                <div className="space-y-2">
-                  {notifications.map((n) => (
-                    <div
-                      key={n.id}
+
+                <div className={card}>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold">جرد المخزون الشامل</h3>
+                    <button
+                      type="button"
+                      disabled={isRestricted}
                       onClick={() => {
-                        void markCloudNotificationRead(storeId, n).then(() => {
-                          setNotifications(db.getStoreNotifications(storeId));
-                        });
+                        void shareTextEverywhere(`جرد المخزون - ${storeName}`, inventoryAudit.formattedText).then((outcome) =>
+                          notify(
+                            outcome === 'shared'
+                              ? 'تمت مشاركة تقرير الجرد بدون إنترنت'
+                              : outcome === 'downloaded'
+                                ? 'تم حفظ تقرير الجرد كملف نصي بدون إنترنت'
+                                : 'تم نسخ تقرير الجرد للمشاركة بدون إنترنت',
+                          ),
+                        );
                       }}
-                      className={`rounded-xl border p-3 cursor-pointer space-y-1 ${
-                        n.read_at ? theme.secondaryBox : 'border-[#C9A961] bg-amber-50/70 dark:bg-amber-950/30'
-                      }`}
+                      className="rounded-xl bg-[#0B3D2E] text-white px-3 py-2 text-xs font-bold flex items-center gap-1.5 disabled:opacity-40"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <strong className="text-xs">{n.title}</strong>
-                        {!n.read_at && <span className="text-[9px] bg-red-600 text-white px-1.5 py-0.5 rounded-full font-bold">جديد</span>}
-                      </div>
-                      <p className={`text-xs leading-relaxed ${theme.textPrimary}`}>{n.message}</p>
-                      <p className={`text-[10px] font-mono ${theme.textMuted}`}>
-                        {n.sender ? `${n.sender} · ` : ''}
-                        {n.created_at.replace('T', ' ').slice(0, 16)}
-                      </p>
+                      <Share2 className="w-3.5 h-3.5 text-[#C9A961]" />
+                      <span>مشاركة الجرد</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className={`rounded-xl border p-3 ${theme.secondaryBox}`}>
+                      <span className={`text-[10px] block ${theme.textSecondary}`}>الأصناف النشطة</span>
+                      <strong className="text-base font-mono">{inventoryAudit.totalSkus} صنف</strong>
                     </div>
-                  ))}
+                    <div className={`rounded-xl border p-3 ${theme.secondaryBox}`}>
+                      <span className={`text-[10px] block ${theme.textSecondary}`}>إجمالي الوحدات الأساسية</span>
+                      <strong className="text-base font-mono">{inventoryAudit.totalBaseUnits}</strong>
+                    </div>
+                    <div className={`rounded-xl border p-3 ${theme.secondaryBox}`}>
+                      <span className={`text-[10px] block ${theme.textSecondary}`}>قيمة التكلفة</span>
+                      <strong className="text-sm font-mono">{formatCurrency(inventoryAudit.totalCostValue)}</strong>
+                    </div>
+                    <div className={`rounded-xl border p-3 ${theme.secondaryBox}`}>
+                      <span className={`text-[10px] block ${theme.textSecondary}`}>القيمة البيعية</span>
+                      <strong className="text-sm font-mono text-[#C9A961]">{formatCurrency(inventoryAudit.totalRetailValue)}</strong>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-emerald-400/50 bg-emerald-50/70 dark:bg-emerald-950/30 p-3 flex items-center justify-between text-xs">
+                    <span className="font-bold">الربح المتوقع من المخزون:</span>
+                    <strong className="font-mono text-sm text-emerald-700 dark:text-emerald-300">
+                      {formatCurrency(inventoryAudit.expectedGrossProfit)}
+                    </strong>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
+                    <div className="rounded-xl border p-2">
+                      <strong className="block font-mono text-amber-600 text-sm">{inventoryAudit.lowStockProducts.length}</strong>
+                      <span>منخفض المخزون</span>
+                    </div>
+                    <div className="rounded-xl border p-2">
+                      <strong className="block font-mono text-red-600 text-sm">{inventoryAudit.expiredProducts.length}</strong>
+                      <span>منتهي الصلاحية</span>
+                    </div>
+                    <div className="rounded-xl border p-2">
+                      <strong className="block font-mono text-amber-500 text-sm">{inventoryAudit.nearExpiryProducts.length}</strong>
+                      <span>قريب الانتهاء</span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <h4 className="text-xs font-bold">ملخص التصنيفات:</h4>
+                    {inventoryAudit.categories.map((cat) => (
+                      <div key={cat.category} className={`rounded-xl border p-2.5 flex items-center justify-between text-xs ${theme.secondaryBox}`}>
+                        <div>
+                          <b className="block">{cat.category}</b>
+                          <span className={`text-[10px] ${theme.textMuted}`}>
+                            {cat.productCount} صنف · {cat.totalUnits} وحدة
+                          </span>
+                        </div>
+                        <span className="font-mono font-bold text-[#C9A961]">{formatCurrency(cat.retailValue)}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              )}
-            </div>
-          )}
+              </>
+            )}
 
-          {section === 'appearance' && (
-            <div className={card}>
-              <h2 className="text-sm font-bold">المظهر والشاشة</h2>
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  disabled={isRestricted}
-                  onClick={() => setDarkMode(false)}
-                  className={`rounded-xl border p-5 text-xs font-bold disabled:opacity-40 ${!isDarkMode ? 'bg-emerald-700 text-white' : ''}`}
-                >
-                  <Sun className="mx-auto mb-2 h-5 w-5" />
-                  الوضع الفاتح
-                </button>
-                <button
-                  disabled={isRestricted}
-                  onClick={() => setDarkMode(true)}
-                  className={`rounded-xl border p-5 text-xs font-bold disabled:opacity-40 ${isDarkMode ? 'bg-emerald-700 text-white' : ''}`}
-                >
-                  <Moon className="mx-auto mb-2 h-5 w-5" />
-                  الوضع الداكن
-                </button>
+            {section === 'notifications' && (
+              <div className={card}>
+                <div className="flex flex-col gap-2">
+                  <h3 className="text-sm font-bold leading-snug">صندوق رسائل الإدارة</h3>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      disabled={notifSyncing}
+                      onClick={() => void refreshNotifications(true)}
+                      className="whitespace-nowrap rounded-lg border border-emerald-600/40 bg-emerald-50/70 dark:bg-emerald-950/30 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5 disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3 h-3 shrink-0 ${notifSyncing ? 'animate-spin' : ''}`} />
+                      <span>تحديث الرسائل</span>
+                    </button>
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void markAllCloudNotificationsRead(storeId, notifications).then((updated) => {
+                            setNotifications(updated);
+                          });
+                        }}
+                        className="whitespace-nowrap text-[11px] font-bold text-emerald-700 dark:text-emerald-300 underline"
+                      >
+                        تحديد الكل كمقروء
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {notifError && (
+                  <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-2.5 text-[11px] font-semibold text-red-800">
+                    {notifError}
+                  </p>
+                )}
+                {notifications.length === 0 ? (
+                  <p className={`text-xs py-6 text-center ${theme.textMuted}`}>لا توجد رسائل أو إشعارات من إدارة التطبيق حالياً.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {notifications.map((n) => (
+                      <div
+                        key={n.id}
+                        onClick={() => {
+                          void markCloudNotificationRead(storeId, n).then(() => {
+                            setNotifications(db.getStoreNotifications(storeId));
+                          });
+                        }}
+                        className={`rounded-xl border p-3 cursor-pointer space-y-1 ${
+                          n.read_at ? theme.secondaryBox : 'border-[#C9A961] bg-amber-50/70 dark:bg-amber-950/30'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <strong className="text-xs">{n.title}</strong>
+                          {!n.read_at && <span className="text-[9px] bg-red-600 text-white px-1.5 py-0.5 rounded-full font-bold">جديد</span>}
+                        </div>
+                        <p className={`text-xs leading-relaxed ${theme.textPrimary}`}>{n.message}</p>
+                        <p className={`text-[10px] font-mono ${theme.textMuted}`}>
+                          {n.sender ? `${n.sender} · ` : ''}
+                          {n.created_at.replace('T', ' ').slice(0, 16)}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-            </div>
-          )}
+            )}
 
-          {section === 'sales' && (
-            <div className={card}>
-              <h2 className="text-sm font-bold">إعدادات البيع والإيصالات</h2>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className={label}>
-                  رمز العملة
-                  <select value={currency} onChange={(e) => setCurrency(e.target.value)} className={input} disabled={isRestricted}>
-                    <option>ر.ي</option>
-                    <option>ر.س</option>
-                    <option>$</option>
-                    <option>ر.ع</option>
-                  </select>
-                </label>
-                <label className={label}>
-                  عرض الإيصال الحراري
-                  <select value={receiptWidth} onChange={(e) => setReceiptWidth(e.target.value as '58' | '80')} className={input} disabled={isRestricted}>
-                    <option value="58">58 مم</option>
-                    <option value="80">80 مم</option>
-                  </select>
-                </label>
-                <label className={`${label} sm:col-span-2`}>
-                  عبارة أسفل الفاتورة
-                  <textarea value={receiptFooter} onChange={(e) => setReceiptFooter(e.target.value)} maxLength={120} rows={3} className={input} disabled={isRestricted} />
-                </label>
-              </div>
-              {switchRow('إظهار تنبيهات انخفاض المخزون', 'تنبيه عند اقتراب نفاد المنتجات', lowStock, () => setLowStock((v) => !v), isRestricted)}
-              <button disabled={isRestricted} onClick={saveSales} className="w-full min-h-[48px] rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] py-3 text-sm font-bold text-white shadow-xs transition disabled:opacity-40">
-                حفظ إعدادات البيع والإيصالات
-              </button>
-              <div className="border-t pt-3 space-y-2 border-black/10 dark:border-white/10">
-                <p className={`text-xs ${theme.textSecondary}`}>
-                  يمكنك تخصيص نص رسالة تذكير الديون التي تُرسل للعملاء من شاشة العملاء والديون.
+            {section === 'reminders' && (
+              <div className={card}>
+                <h3 className="text-sm font-bold">تخصيص رسالة تذكير الديون</h3>
+                <p className={`text-xs leading-relaxed ${theme.textSecondary}`}>
+                  تُستخدم هذه الرسالة عند إرسال تذكير بالسداد للعملاء من شاشة العملاء والديون، وتُستبدل المتغيرات تلقائياً ببيانات كل عميل.
                 </p>
+                <div className={`rounded-xl border p-3 space-y-1.5 text-xs ${isDarkMode ? 'bg-[#0E1613] border-emerald-900/60 text-gray-200' : 'bg-gray-50 border-gray-200 text-gray-800'}`}>
+                  <p className="text-[11px] font-bold opacity-75">معاينة القالب الحالي:</p>
+                  <p className="whitespace-pre-wrap leading-relaxed">
+                    {renderCustomPaymentReminderTemplate(
+                      reminderDraft.trim() ? reminderDraft : DEFAULT_PAYMENT_REMINDER_TEMPLATE,
+                      {
+                        storeName: storeName || 'متجرك',
+                        customerName: 'أحمد محمد',
+                        totalDebtText: formatCurrency(5000),
+                        formattedDue: '2026-12-30',
+                      },
+                    )}
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={() => {
@@ -904,720 +1283,664 @@ export const SettingsScreen: React.FC<Props> = ({
                     setReminderDraft(current && current.trim() ? current : DEFAULT_PAYMENT_REMINDER_TEMPLATE);
                     setShowReminderEditor(true);
                   }}
-                  className="w-full min-h-[48px] rounded-xl border border-emerald-700/40 dark:border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/40 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/50 py-2.5 px-3 text-sm font-bold text-emerald-900 dark:text-emerald-100 flex items-center justify-center gap-2 transition"
+                  className="w-full min-h-[48px] rounded-xl bg-emerald-700 hover:bg-emerald-800 py-2.5 px-3 text-sm font-bold text-white flex items-center justify-center gap-2 transition"
                 >
                   <MessageSquare className="h-4 w-4 shrink-0" />
                   <span>تعديل رسالة تذكير الديون</span>
                 </button>
               </div>
-            </div>
-          )}
+            )}
 
-          {section === 'security' && (
-            <div className={card}>
-              <h2 className="text-sm font-bold">الأمان وحماية الدخول</h2>
-              {mustChangePassword && (
-                <div role="alert" className="rounded-xl border border-amber-400 bg-amber-50 dark:bg-amber-950/50 p-3 text-xs text-amber-950 dark:text-amber-100 space-y-1">
-                  <p className="font-bold">تم تعيين كلمة مرور مؤقتة لحسابك من الإدارة</p>
-                  <p className="text-[11px] leading-relaxed">يُنصح بتغيير كلمة المرور المؤقتة الآن إلى كلمة مرور خاصة بك لا تقل عن 8 أحرف لضمان أمان حسابك.</p>
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={openPasswordModal}
-                className="w-full min-h-[48px] rounded-xl border border-[#C9A961]/60 px-3.5 py-3 text-right text-[13px] font-bold flex items-center justify-between gap-2 hover:bg-amber-50/40 dark:hover:bg-amber-950/20 transition"
-              >
-                <span>تغيير كلمة المرور</span>
-                {mustChangePassword && <span className="rounded-full bg-amber-600 px-2 py-0.5 text-[10px] text-white">موصى به الآن</span>}
-              </button>
-              {switchRow('تفعيل البصمة (Biometric)', 'حماية الدخول والتأكيدات الحساسة', biometric, toggleBiometric, isRestricted)}
-              <label className={label}>
-                القفل التلقائي
-                <select
-                  disabled={isRestricted}
-                  value={autoLock}
-                  onChange={(e) => {
-                    const v = Number(e.target.value) as 1 | 5 | 15 | 30 | 60;
-                    setAutoLock(v);
-                    db.saveSharedPreferences({ auto_lock_minutes: v });
-                  }}
-                  className={input}
-                >
-                  <option value={1}>بعد دقيقة واحدة</option>
-                  <option value={5}>بعد 5 دقائق</option>
-                  <option value={15}>بعد 15 دقيقة</option>
-                  <option value={30}>بعد 30 دقيقة</option>
-                  <option value={60}>بعد ساعة</option>
-                </select>
-              </label>
-            </div>
-          )}
-
-          {section === 'peripherals' && (
-            <div className={card}>
-              <h2 className="text-sm font-bold">الأجهزة الطرفية</h2>
-              <div className="rounded-xl border p-3 space-y-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-bold">ربط الطابعة الحرارية</p>
-                    <p className="mt-1 text-[10px] text-gray-500">
-                      الطابعة الحالية: {printer}
-                      {printerAddress ? ` • ${printerAddress}` : ''}
-                    </p>
-                  </div>
-                  {printerAddress && (
-                    <button
-                      type="button"
-                      disabled={printerBusy || isRestricted}
-                      onClick={() => void unbindPrinter()}
-                      className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[10px] font-bold text-red-700 hover:bg-red-100 disabled:opacity-40"
-                    >
-                      فصل الطابعة
-                    </button>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  disabled={bluetoothSettingsBusy}
-                  onClick={() => void showBluetoothSettings()}
-                  className="w-full min-h-[46px] rounded-xl border py-2.5 px-3.5 text-[13px] font-bold flex items-center justify-center gap-2 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-40 transition"
-                >
-                  <Bluetooth className="h-4 w-4 text-blue-600 shrink-0" />
-                  <span>{bluetoothSettingsBusy ? 'جارٍ فتح الإعدادات…' : 'فتح إعدادات اقتران Bluetooth'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={printerBusy}
-                  onClick={() => void pairPrinter()}
-                  className="w-full min-h-[46px] rounded-xl bg-emerald-700 hover:bg-emerald-800 py-2.5 px-3.5 text-[13px] font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50 transition"
-                >
-                  <Search className="h-4 w-4 shrink-0" />
-                  <span>{printerBusy ? 'جارٍ البحث…' : 'البحث عن الطابعات المقترنة'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={printerBusy}
-                  onClick={() => void discoverPrinters()}
-                  className="w-full min-h-[46px] rounded-xl border border-emerald-600/60 py-2.5 px-3.5 text-[13px] font-bold text-emerald-800 dark:text-emerald-200 flex items-center justify-center gap-2 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/30 disabled:opacity-50 transition"
-                >
-                  <Bluetooth className="h-4 w-4 shrink-0" />
-                  <span>{printerBusy ? 'جارٍ المسح…' : 'البحث عن طابعات قريبة'}</span>
-                </button>
-
-                {printerAddress && (
-                  <button
-                    type="button"
-                    disabled={printerBusy}
-                    onClick={() => void runTestPrint()}
-                    className="w-full min-h-[46px] rounded-xl bg-[#0B3D2E] hover:bg-[#093125] border border-[#C9A961]/70 py-2.5 px-3.5 text-[13px] font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50 transition"
-                  >
-                    <Printer className="h-4 w-4 text-[#C9A961] shrink-0" />
-                    <span>{printerBusy ? 'جارٍ الطباعة…' : 'اختبار الطباعة الآن'}</span>
-                  </button>
-                )}
-
-                {printerFeedback && (
-                  <div
-                    role={printerFeedback.type === 'error' ? 'alert' : 'status'}
-                    className={`rounded-xl border p-2.5 text-[11px] font-semibold leading-5 ${
-                      printerFeedback.type === 'error'
-                        ? 'border-red-200 bg-red-50 text-red-800'
-                        : printerFeedback.type === 'success'
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                          : 'border-amber-200 bg-amber-50 text-amber-900'
-                    }`}
-                  >
-                    <p>{printerFeedback.text}</p>
-                    {printerPermissionDenied && (
+            {section === 'peripherals' && (
+              <>
+                <div className={card}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Printer className="h-4 w-4 text-emerald-700 dark:text-[#C9A961] shrink-0" />
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-bold">الطابعة الحرارية (Bluetooth)</h3>
+                        <p className={`mt-0.5 text-[11px] truncate ${theme.textMuted}`}>
+                          الحالية: {printer}
+                          {printerAddress ? ` • ${printerAddress}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                    {printerAddress && (
                       <button
                         type="button"
-                        onClick={() => void openBluetoothAppSettings().catch(() => undefined)}
-                        className="mt-2 rounded-lg bg-red-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-red-800"
+                        disabled={printerBusy || isRestricted}
+                        onClick={() => void unbindPrinter()}
+                        className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-bold text-red-700 hover:bg-red-100 disabled:opacity-40"
                       >
-                        فتح إعدادات أذونات التطبيق
+                        فصل الطابعة
                       </button>
                     )}
                   </div>
-                )}
 
-                {pairedPrinters.map((device) => (
-                  <button
-                    type="button"
-                    key={device.address}
-                    disabled={printerBusy || isRestricted}
-                    onClick={() => void connectPrinter(device)}
-                    className={`w-full rounded-xl border p-2.5 text-right text-xs flex items-center justify-between gap-2 ${
-                      printerAddress === device.address ? 'border-emerald-600 bg-emerald-50 text-emerald-950' : 'border-gray-300'
-                    }`}
-                  >
-                    <div>
-                      <span className="font-bold block">{device.name}</span>
-                      <span className="block text-[10px] text-gray-500" dir="ltr">
-                        {device.address}
-                      </span>
-                    </div>
-                    {printerAddress === device.address && (
-                      <span className="rounded-full bg-emerald-700 px-2 py-0.5 text-[10px] font-bold text-white shrink-0">
-                        متصل
-                      </span>
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      disabled={bluetoothSettingsBusy}
+                      onClick={() => void showBluetoothSettings()}
+                      className="w-full min-h-[46px] rounded-xl border py-2.5 px-3.5 text-[13px] font-bold flex items-center justify-center gap-2 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-40 transition"
+                    >
+                      <Bluetooth className="h-4 w-4 text-blue-600 shrink-0" />
+                      <span>{bluetoothSettingsBusy ? 'جارٍ فتح الإعدادات…' : 'فتح إعدادات اقتران Bluetooth'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={printerBusy}
+                      onClick={() => void pairPrinter()}
+                      className="w-full min-h-[46px] rounded-xl bg-emerald-700 hover:bg-emerald-800 py-2.5 px-3.5 text-[13px] font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50 transition"
+                    >
+                      <Search className="h-4 w-4 shrink-0" />
+                      <span>{printerBusy ? 'جارٍ البحث…' : 'البحث عن الطابعات المقترنة'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={printerBusy}
+                      onClick={() => void discoverPrinters()}
+                      className="w-full min-h-[46px] rounded-xl border border-emerald-600/60 py-2.5 px-3.5 text-[13px] font-bold text-emerald-800 dark:text-emerald-200 flex items-center justify-center gap-2 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/30 disabled:opacity-50 transition"
+                    >
+                      <Bluetooth className="h-4 w-4 shrink-0" />
+                      <span>{printerBusy ? 'جارٍ المسح…' : 'البحث عن طابعات قريبة'}</span>
+                    </button>
+
+                    {printerAddress && (
+                      <button
+                        type="button"
+                        disabled={printerBusy}
+                        onClick={() => void runTestPrint()}
+                        className="w-full min-h-[46px] rounded-xl bg-[#0B3D2E] hover:bg-[#093125] border border-[#C9A961]/70 py-2.5 px-3.5 text-[13px] font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50 transition"
+                      >
+                        <Printer className="h-4 w-4 text-[#C9A961] shrink-0" />
+                        <span>{printerBusy ? 'جارٍ الطباعة…' : 'اختبار الطباعة الآن'}</span>
+                      </button>
                     )}
-                  </button>
-                ))}
-              </div>
-              <label className={label}>
-                إعدادات ماسح الباركود
-                <select
-                  disabled={isRestricted}
-                  value={barcodeSource}
-                  onChange={(e) => {
-                    const v = e.target.value as 'camera' | 'external';
-                    setBarcodeSource(v);
-                    db.saveSharedPreferences({ barcode_source: v });
-                  }}
-                  className={input}
-                >
-                  <option value="camera">كاميرا الهاتف (مستمر تلقائي)</option>
-                  <option value="external">ماسح خارجي</option>
-                </select>
-              </label>
-            </div>
-          )}
 
-          {section === 'backup' && (
-            <div className={card}>
-              <div
-                data-testid="daily-local-sync-card"
-                className={`rounded-xl border p-3 space-y-2.5 ${
-                  isDarkMode
-                    ? 'border-emerald-700/60 bg-emerald-950/30 text-emerald-100'
-                    : 'border-emerald-200 bg-emerald-50/70 text-[#0B3D2E]'
-                }`}
-              >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="flex items-start gap-2 min-w-0">
-                    <Database className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                    <div className="min-w-0">
-                      <p className="text-xs font-extrabold leading-snug">المزامنة المحلية اليومية التلقائية</p>
-                      <p className="text-[11px] opacity-80 leading-relaxed mt-0.5">
-                        تعمل تلقائياً فور كل عملية وتدور الملف عند 12:00 ليلاً
-                      </p>
-                    </div>
+                    {printerFeedback && (
+                      <div
+                        role={printerFeedback.type === 'error' ? 'alert' : 'status'}
+                        className={`rounded-xl border p-2.5 text-[11px] font-semibold leading-5 ${
+                          printerFeedback.type === 'error'
+                            ? 'border-red-200 bg-red-50 text-red-800'
+                            : printerFeedback.type === 'success'
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                              : 'border-amber-200 bg-amber-50 text-amber-900'
+                        }`}
+                      >
+                        <p>{printerFeedback.text}</p>
+                        {printerPermissionDenied && (
+                          <button
+                            type="button"
+                            onClick={() => void openBluetoothAppSettings().catch(() => undefined)}
+                            className="mt-2 rounded-lg bg-red-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-red-800"
+                          >
+                            فتح إعدادات أذونات التطبيق
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {pairedPrinters.map((device) => (
+                      <button
+                        type="button"
+                        key={device.address}
+                        disabled={printerBusy || isRestricted}
+                        onClick={() => void connectPrinter(device)}
+                        className={`w-full rounded-xl border p-2.5 text-right text-xs flex items-center justify-between gap-2 ${
+                          printerAddress === device.address ? 'border-emerald-600 bg-emerald-50 text-emerald-950' : theme.borderColor
+                        }`}
+                      >
+                        <div>
+                          <span className="font-bold block">{device.name}</span>
+                          <span className="block text-[10px] text-gray-500" dir="ltr">
+                            {device.address}
+                          </span>
+                        </div>
+                        {printerAddress === device.address && (
+                          <span className="rounded-full bg-emerald-700 px-2 py-0.5 text-[10px] font-bold text-white shrink-0">
+                            متصل
+                          </span>
+                        )}
+                      </button>
+                    ))}
                   </div>
-                  <span className="rounded-lg bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white shrink-0">
-                    {dailySyncStatus?.activeFileStatus === 'open' ? 'نشط اليوم' : 'جاهز'}
-                  </span>
                 </div>
 
-                {dailySyncStatus && (
-                  <div className="grid grid-cols-1 gap-1.5 text-[11px]">
-                    <div className="rounded-lg bg-white/75 dark:bg-slate-900/50 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
-                      <span className="opacity-70">المجلد الرئيسي</span>
-                      <strong className="font-bold">{dailySyncStatus.folderName}</strong>
-                    </div>
-                    <div className="rounded-lg bg-white/75 dark:bg-slate-900/50 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
-                      <span className="opacity-70">ملف اليوم المفتوح</span>
-                      <strong dir="ltr" className="font-bold break-all">{dailySyncStatus.activeFileName}</strong>
-                    </div>
-                    <div className="rounded-lg bg-white/75 dark:bg-slate-900/50 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
-                      <span className="opacity-70">العمليات المزامنة اليوم</span>
-                      <strong className="font-bold">{dailySyncStatus.operationCountToday} عملية</strong>
-                    </div>
-                    <div className="rounded-lg bg-white/75 dark:bg-slate-900/50 px-2.5 py-1.5 flex flex-col gap-0.5">
-                      <span className="opacity-70">مسار الحفظ</span>
-                      <strong className="font-bold break-words">{dailySyncStatus.storageLocationLabel}</strong>
-                    </div>
+                <div className={card}>
+                  <div className="flex items-center gap-2">
+                    <ScanBarcode className="h-4 w-4 text-emerald-700 dark:text-[#C9A961] shrink-0" />
+                    <h3 className="text-sm font-bold">مصدر مسح الباركود</h3>
                   </div>
-                )}
+                  <label className={label}>
+                    اختر جهاز قراءة الباركود المستخدم في البيع والمخزون
+                    <select
+                      disabled={isRestricted}
+                      value={barcodeSource}
+                      onChange={(e) => {
+                        const v = e.target.value as 'camera' | 'external';
+                        setBarcodeSource(v);
+                        db.saveSharedPreferences({ barcode_source: v });
+                        notify(v === 'camera' ? 'تم اختيار كاميرا الهاتف لمسح الباركود' : 'تم اختيار الماسح الخارجي للباركود');
+                      }}
+                      className={input}
+                    >
+                      <option value="camera">كاميرا الهاتف (مستمر تلقائي)</option>
+                      <option value="external">ماسح خارجي</option>
+                    </select>
+                  </label>
+                </div>
+              </>
+            )}
 
-                {dailySyncStatus?.lastClosedFile && (
-                  <p className="text-[11px] opacity-85">
-                    آخر ملف يوم سابق مغلق ومثبّت: <span dir="ltr" className="font-bold">{dailySyncStatus.lastClosedFile}</span>
-                  </p>
-                )}
-
-                {dailySyncStatus && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                    <span className="text-[10px] opacity-75">
-                      آخر تحديث:{' '}
-                      {dailySyncStatus.lastSyncedAt
-                        ? new Date(dailySyncStatus.lastSyncedAt).toLocaleTimeString('ar-YE')
-                        : 'الآن'}
-                    </span>
+            {section === 'backup' && (
+              <>
+                <div className={card}>
+                  <h3 className="text-sm font-bold">النسخ الاحتياطي اليدوي والاستعادة</h3>
+                  <div className="grid grid-cols-3 gap-2">
                     <button
                       type="button"
                       onClick={async () => {
-                        const doc = await dailyLocalSync.readDailyFile(dailySyncStatus.activeDate);
-                        if (!doc) {
-                          notify('تعذر قراءة ملف اليوم المحلي');
-                          return;
-                        }
-                        if (downloadDailySyncFileOffline(doc)) {
-                          notify(`تم تنزيل ملف المزامنة اليومي: ${doc.fileName}`);
+                        try {
+                          notify(await createLocalBackup(storeId));
+                        } catch (e) {
+                          notify(e instanceof Error ? e.message : 'تعذر حفظ النسخة');
                         }
                       }}
-                      className="rounded-lg border border-emerald-600/40 bg-white/85 dark:bg-slate-900/70 px-2.5 py-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap"
+                      className="rounded-xl border border-emerald-600 bg-emerald-50/40 dark:bg-emerald-950/30 p-3 text-xs font-bold"
                     >
-                      تصدير ملف اليوم
+                      <Download className="mx-auto mb-2 h-5 w-5 text-emerald-700 dark:text-emerald-400" />
+                      حفظ نسخة على الهاتف
+                    </button>
+
+                    <label className={`rounded-xl border p-3 text-center text-xs font-bold ${theme.borderColor} ${isRestricted ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}>
+                      <Upload className="mx-auto mb-2 h-5 w-5" />
+                      استرجاع من ملف
+                      <input type="file" accept=".zip,.json" onChange={restore} className="hidden" disabled={isRestricted} />
+                    </label>
+
+                    <button
+                      type="button"
+                      disabled={isRestricted}
+                      onClick={async () => {
+                        try {
+                          await shareBackupEverywhere(storeId);
+                          notify('تم فتح مشاركة النسخة');
+                        } catch (e) {
+                          notify(e instanceof Error ? e.message : 'تعذرت المشاركة');
+                        }
+                      }}
+                      className={`rounded-xl border p-3 text-xs font-bold disabled:opacity-40 ${theme.borderColor}`}
+                    >
+                      <Send className="mx-auto mb-2 h-5 w-5" />
+                      مشاركة نسخة احتياطية
                     </button>
                   </div>
-                )}
-                {dailyFiles.length > 0 && (
-                  <div className="pt-2 border-t border-emerald-500/20 space-y-1.5">
-                    <p className="text-[11px] font-bold">النسخ اليومية المحفوظة ({dailyFiles.length})</p>
-                    <div className="space-y-1.5 max-h-56 overflow-y-auto">
-                      {dailyFiles.map((file) => (
-                        <div
-                          key={file.fileName}
-                          className="rounded-xl bg-white/80 dark:bg-slate-900/60 border border-emerald-500/20 p-2 text-[11px] space-y-1"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <strong dir="ltr" className="font-mono text-[11px]">{file.fileName}</strong>
-                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${file.status === 'closed' ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-800'}`}>
-                              {file.status === 'closed' ? 'مغلق' : 'مفتوح'}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] opacity-80">
-                            <span>{(file.sizeBytes / 1024).toFixed(1)} KB · {file.operationCount} عملية</span>
-                            <span>{new Date(file.lastSyncedAt).toLocaleTimeString('ar-YE')}</span>
-                          </div>
-                          <div className="flex items-center justify-between gap-2 pt-0.5">
-                            <span className="text-[10px] opacity-75">
-                              {file.productsCount} صنف · {file.customersCount} عميل · {file.salesCount} فاتورة
-                            </span>
-                            {confirmRestoreDate === file.date ? (
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  disabled={restoreBusy || isRestricted}
-                                  onClick={() => void handleRestoreDailyFile(file.date)}
-                                  className="rounded-lg bg-emerald-700 px-2 py-1 text-[10px] font-bold text-white disabled:opacity-40"
-                                >
-                                  {restoreBusy ? 'جارٍ...' : 'تأكيد'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmRestoreDate(null)}
-                                  className="rounded-lg border px-2 py-1 text-[10px] font-bold"
-                                >
-                                  إلغاء
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={isRestricted}
-                                onClick={() => setConfirmRestoreDate(file.date)}
-                                className="rounded-lg border border-emerald-600/40 px-2 py-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 disabled:opacity-40"
-                              >
-                                استعادة
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+
+                  <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs leading-relaxed">
+                    <p className="font-bold text-emerald-800 dark:text-emerald-200">
+                      تعمل بيانات المتجر محلياً بالكامل (Local-First)
+                    </p>
+                    <p className="mt-1 opacity-80">
+                      تُحفظ المنتجات والمبيعات والعملاء والديون والمصروفات على الجهاز مباشرة، ويمكنك ربط <b>Google Drive</b> من قسم النسخ السحابي للحماية الإضافية.
+                    </p>
                   </div>
-                )}
-              </div>
-
-              {storageUsage && (
-                <div className={`rounded-xl border p-3 space-y-1.5 text-[11px] ${
-                  storageUsage.level === 'critical'
-                    ? 'border-red-400 bg-red-50 text-red-900 dark:bg-red-950/30 dark:text-red-200'
-                    : storageUsage.level === 'high' || storageUsage.level === 'warning'
-                      ? 'border-amber-400 bg-amber-50 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200'
-                      : 'border-emerald-300/60 bg-emerald-50/40 dark:bg-emerald-950/20'
-                }`}>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold">استهلاك التخزين (مرجع 1GB)</span>
-                    <strong dir="ltr" className="font-mono">
-                      {(storageUsage.totalBytes / 1024).toFixed(1)} KB ({storageUsage.usagePercent}%)
-                    </strong>
-                  </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
-                    <div
-                      className={`h-full rounded-full transition-all ${
-                        storageUsage.level === 'critical'
-                          ? 'bg-red-600'
-                          : storageUsage.level === 'high' || storageUsage.level === 'warning'
-                            ? 'bg-amber-500'
-                            : 'bg-emerald-600'
-                      }`}
-                      style={{ width: `${Math.max(2, Math.min(100, storageUsage.usagePercent))}%` }}
-                    />
-                  </div>
-                  <p className="text-[10px] opacity-80">
-                    {storageUsage.source === 'supabase_rpc' ? 'قياس سحابي مباشر من Supabase' : 'تقدير محلي لبيانات المتجر'} · {storageUsage.syncRows} سجل
-                  </p>
-                  {storageUsage.warningAr && <p className="text-[10px] font-bold">{storageUsage.warningAr}</p>}
                 </div>
-              )}
 
-              <h2 className="text-sm font-bold pt-1">النسخ الاحتياطي وقاعدة البيانات</h2>
-              <div className="grid gap-2 sm:grid-cols-3">
-                <button
-                  onClick={async () => {
-                    try {
-                      notify(await createLocalBackup(storeId));
-                    } catch (e) {
-                      notify(e instanceof Error ? e.message : 'تعذر حفظ النسخة');
-                    }
-                  }}
-                  className="rounded-xl border border-emerald-600 bg-emerald-50/40 p-3 text-xs font-bold"
-                >
-                  <Download className="mx-auto mb-2 h-5 w-5 text-emerald-700" />
-                  حفظ نسخة على الهاتف
-                </button>
-
-                <label className={`rounded-xl border p-3 text-center text-xs font-bold ${isRestricted ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}>
-                  <Upload className="mx-auto mb-2 h-5 w-5" />
-                  استرجاع من ملف
-                  <input type="file" accept=".zip,.json" onChange={restore} className="hidden" disabled={isRestricted} />
-                </label>
-
-                <button
-                  disabled={isRestricted}
-                  onClick={async () => {
-                    try {
-                      await shareBackupEverywhere(storeId);
-                      notify('تم فتح مشاركة النسخة');
-                    } catch (e) {
-                      notify(e instanceof Error ? e.message : 'تعذرت المشاركة');
-                    }
-                  }}
-                  className="rounded-xl border p-3 text-xs font-bold disabled:opacity-40"
-                >
-                  <Send className="mx-auto mb-2 h-5 w-5" />
-                  مشاركة نسخة احتياطية
-                </button>
-              </div>
-
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs leading-relaxed">
-                <p className="font-bold text-emerald-800 dark:text-emerald-200">
-                  تعمل بيانات المتجر محلياً بالكامل (Local-First)
-                </p>
-                <p className="mt-1 opacity-80">
-                  تُحفظ المنتجات والمبيعات والعملاء والديون والمصروفات في SQLite على الجهاز فقط، بينما يتم النسخ الاحتياطي والاستعادة الكاملة عبر <b>Google Drive</b> بالأسفل.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setSection('inventory_audit')}
-                className="w-full rounded-xl border border-[#C9A961] bg-amber-50/70 py-2.5 text-xs font-bold text-[#0B3D2E] flex items-center justify-center gap-1.5"
-              >
-                <ClipboardList className="w-4 h-4 text-[#C9A961]" />
-                <span>جرد المخزون الشامل</span>
-              </button>
-
-              <label className={label}>
-                تكرار النسخ السحابي التلقائي
-                <select
-                  disabled={isRestricted}
-                  value={cloudFrequency}
-                  onChange={(e) => {
-                    const v = e.target.value as typeof cloudFrequency;
-                    setCloudFrequency(v);
-                    db.saveSharedPreferences({ cloud_backup_frequency: v });
-                  }}
-                  className={input}
-                >
-                  <option value="manual">متوقف (يدوي فقط)</option>
-                  <option value="daily">يومياً تلقائياً</option>
-                  <option value="weekly">أسبوعياً</option>
-                  <option value="shift_close">بعد كل إغلاق وردية</option>
-                </select>
-              </label>
-
-              <label className={label}>
-                عدد النسخ المحلية للاحتفاظ بها
-                <input
-                  disabled={isRestricted}
-                  type="number"
-                  min="1"
-                  max="3650"
-                  value={retainCount}
-                  onChange={(e) => {
-                    const raw = e.target.value;
-                    setRetainCount(raw);
-                    const parsed = Number.parseInt(raw, 10);
-                    if (raw.trim() !== '' && Number.isFinite(parsed) && parsed >= 1) {
-                      db.saveSharedPreferences({ backup_retain_count: Math.min(3650, parsed) });
-                    }
-                  }}
-                  onBlur={() => {
-                    const parsed = Number.parseInt(retainCount, 10);
-                    const safe = Number.isFinite(parsed) && parsed >= 1 ? Math.min(3650, parsed) : (db.getSharedPreferences().backup_retain_count || 7);
-                    setRetainCount(String(safe));
-                    db.saveSharedPreferences({ backup_retain_count: safe });
-                  }}
-                  className={input}
-                />
-              </label>
-
-              <button
-                type="button"
-                disabled={isRestricted}
-                onClick={() => setShowClearConfirm(true)}
-                className="w-full min-h-[48px] rounded-xl border border-red-300 bg-red-50 hover:bg-red-100 py-3 text-sm font-bold text-red-700 transition disabled:opacity-40"
-              >
-                مسح بيانات المتجر من هذا الجهاز
-              </button>
-
-              <button
-                type="button"
-                disabled={isRestricted}
-                onClick={() => setShowDeleteAccountConfirm(true)}
-                className="w-full min-h-[48px] rounded-xl bg-[#8B2E2E] hover:bg-[#732323] py-3 text-sm font-bold text-white flex items-center justify-center gap-2 transition disabled:opacity-40"
-              >
-                <LogOut className="w-4 h-4" />
-                <span>تسجيل الخروج وحذف حسابي</span>
-              </button>
-            </div>
-          )}
-
-          {section === 'google_drive' && (
-            <GoogleDriveBackupCard
-              cardClass={card}
-              subTextClass={theme.textSecondary}
-              isRestricted={isRestricted}
-              onNotify={notify}
-              onRestored={() => {
-                load();
-                const restoredPrefs = db.getSharedPreferences();
-                if (typeof restoredPrefs.dark_mode === 'boolean') {
-                  setDarkMode(restoredPrefs.dark_mode);
-                }
-                if (typeof window !== 'undefined') {
-                  window.dispatchEvent(new CustomEvent('bagalati:store-restored', {
-                    detail: { storeId: restoredPrefs.store_id },
-                  }));
-                }
-              }}
-            />
-          )}
-
-          {section === 'inventory_audit' && (
-            <div className={card}>
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold">جرد المخزون الشامل</h2>
-                <button
-                  type="button"
-                  disabled={isRestricted}
-                  onClick={() => {
-                    void shareTextEverywhere(`جرد المخزون - ${storeName}`, inventoryAudit.formattedText).then((outcome) =>
-                      notify(
-                        outcome === 'shared'
-                          ? 'تمت مشاركة تقرير الجرد بدون إنترنت'
-                          : outcome === 'downloaded'
-                            ? 'تم حفظ تقرير الجرد كملف نصي بدون إنترنت'
-                            : 'تم نسخ تقرير الجرد للمشاركة بدون إنترنت',
-                      ),
-                    );
-                  }}
-                  className="rounded-xl bg-[#0B3D2E] text-white px-3 py-1.5 text-xs font-bold flex items-center gap-1 disabled:opacity-40"
-                >
-                  <Share2 className="w-3.5 h-3.5 text-[#C9A961]" />
-                  <span>مشاركة الجرد</span>
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className={`rounded-xl border p-3 ${theme.secondaryBox}`}>
-                  <span className={`text-[10px] block ${theme.textSecondary}`}>الأصناف النشطة</span>
-                  <strong className="text-base font-mono">{inventoryAudit.totalSkus} صنف</strong>
-                </div>
-                <div className={`rounded-xl border p-3 ${theme.secondaryBox}`}>
-                  <span className={`text-[10px] block ${theme.textSecondary}`}>إجمالي الوحدات الأساسية</span>
-                  <strong className="text-base font-mono">{inventoryAudit.totalBaseUnits}</strong>
-                </div>
-                <div className={`rounded-xl border p-3 ${theme.secondaryBox}`}>
-                  <span className={`text-[10px] block ${theme.textSecondary}`}>قيمة التكلفة</span>
-                  <strong className="text-sm font-mono">{formatCurrency(inventoryAudit.totalCostValue)}</strong>
-                </div>
-                <div className={`rounded-xl border p-3 ${theme.secondaryBox}`}>
-                  <span className={`text-[10px] block ${theme.textSecondary}`}>القيمة البيعية</span>
-                  <strong className="text-sm font-mono text-[#C9A961]">{formatCurrency(inventoryAudit.totalRetailValue)}</strong>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-emerald-400/50 bg-emerald-50/70 dark:bg-emerald-950/30 p-3 flex items-center justify-between text-xs">
-                <span className="font-bold">الربح المتوقع من المخزون:</span>
-                <strong className="font-mono text-sm text-emerald-700 dark:text-emerald-300">
-                  {formatCurrency(inventoryAudit.expectedGrossProfit)}
-                </strong>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
-                <div className="rounded-xl border p-2">
-                  <strong className="block font-mono text-amber-600 text-sm">{inventoryAudit.lowStockProducts.length}</strong>
-                  <span>منخفض المخزون</span>
-                </div>
-                <div className="rounded-xl border p-2">
-                  <strong className="block font-mono text-red-600 text-sm">{inventoryAudit.expiredProducts.length}</strong>
-                  <span>منتهي الصلاحية</span>
-                </div>
-                <div className="rounded-xl border p-2">
-                  <strong className="block font-mono text-amber-500 text-sm">{inventoryAudit.nearExpiryProducts.length}</strong>
-                  <span>قريب الانتهاء</span>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <h3 className="text-xs font-bold">ملخص التصنيفات:</h3>
-                {inventoryAudit.categories.map((cat) => (
-                  <div key={cat.category} className={`rounded-xl border p-2.5 flex items-center justify-between text-xs ${theme.secondaryBox}`}>
-                    <div>
-                      <b className="block">{cat.category}</b>
-                      <span className={`text-[10px] ${theme.textMuted}`}>
-                        {cat.productCount} صنف · {cat.totalUnits} وحدة
-                      </span>
-                    </div>
-                    <span className="font-mono font-bold text-[#C9A961]">{formatCurrency(cat.retailValue)}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {section === 'financial' && (
-            <div className={card}>
-              <h2 className="text-sm font-bold">الإدارة المالية والضرائب</h2>
-              <label className={label}>
-                الرقم الضريبي / السجل التجاري
-                <input disabled={isRestricted} value={taxNumber} onChange={(e) => setTaxNumber(e.target.value)} placeholder="أدخل الرقم الرسمي" className={input} />
-              </label>
-              {switchRow('تفعيل الضريبة النسبية (VAT)', 'إضافة الضريبة إلى الفواتير المحسوبة', vatEnabled, () => setVatEnabled((v) => !v), isRestricted)}
-              <label className={label}>
-                نسبة الضريبة %
-                <input disabled={isRestricted} type="number" min="0" max="100" value={vatPercent} onChange={(e) => setVatPercent(e.target.value)} className={input} />
-              </label>
-              <button
-                disabled={isRestricted}
-                onClick={() => {
-                  db.saveSharedPreferences({
-                    tax_registration_number: taxNumber.trim(),
-                    vat_enabled: vatEnabled,
-                    vat_percent: Number(vatPercent) || 0,
-                  });
-                  notify('تم حفظ إعدادات الضريبة والرقم الرسمي');
-                }}
-                className="w-full min-h-[48px] rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] py-3 text-sm font-bold text-white shadow-xs transition disabled:opacity-40"
-              >
-                حفظ إعدادات الإدارة المالية
-              </button>
-            </div>
-          )}
-
-          {section === 'subscription' && (
-            <div className={card}>
-              <h2 className="text-sm font-bold">حالة الاشتراك والترخيص والباقات</h2>
-              <div className={`rounded-xl border p-3 space-y-1 text-xs ${theme.secondaryBox}`}>
-                <p>
-                  الحالة الحالية: <b>{isRestricted ? (restriction.reason === 'expired' ? 'منتهي' : 'موقوف') : subStatus.isExpired ? 'منتهي' : 'نشط'}</b>
-                </p>
-                {subscriptionStart && (
-                  <p>
-                    تاريخ بدء الاشتراك: <b>{new Date(subscriptionStart).toLocaleDateString('ar-YE')}</b>
-                  </p>
-                )}
-                <p>
-                  تاريخ الانتهاء: <b>{new Date(subscriptionEnd).toLocaleDateString('ar-YE')}</b>
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <h3 className="text-xs font-bold text-[#C9A961]">الباقات المتاحة للتفعيل:</h3>
-                {packages.length === 0 ? (
-                  <p className={`text-xs ${theme.textMuted}`}>لا توجد باقات مضافة حالياً.</p>
-                ) : (
-                  packages.map((pkg) => (
-                    <div key={pkg.id} className={`rounded-xl border p-3 flex items-center justify-between gap-2 ${theme.secondaryBox}`}>
-                      <div>
-                        <b className="text-xs block">{pkg.name}</b>
-                        <span className={`text-[10px] ${theme.textSecondary}`}>
-                          {pkg.duration_days} يوم · {formatCurrency(pkg.price)}
-                        </span>
-                        {pkg.description && <p className={`text-[10px] mt-0.5 ${theme.textMuted}`}>{pkg.description}</p>}
+                <div className={card} data-testid="daily-local-sync-card">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <Database className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-bold leading-snug">المزامنة المحلية اليومية التلقائية</h3>
+                        <p className={`text-[11px] leading-relaxed mt-0.5 ${theme.textSecondary}`}>
+                          تعمل تلقائياً فور كل عملية وتدور الملف عند 12:00 ليلاً
+                        </p>
                       </div>
-                      <a
-                        href={`https://wa.me/${OWNER_SUPPORT_WHATSAPP_DIGITS}?text=${encodeURIComponent(
-                          buildPackageActivationMessage(pkg.name, pkg.duration_days, pkg.price, storeName),
-                        )}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="shrink-0 rounded-xl bg-[#25D366] text-white px-3 py-2 text-[11px] font-bold"
-                      >
-                        تفعيل الباقة
-                      </a>
                     </div>
-                  ))
+                    <span className="rounded-lg bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white shrink-0">
+                      {dailySyncStatus?.activeFileStatus === 'open' ? 'نشط اليوم' : 'جاهز'}
+                    </span>
+                  </div>
+
+                  {dailySyncStatus && (
+                    <div className="grid grid-cols-1 gap-1.5 text-[11px]">
+                      <div className={`rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 ${theme.secondaryBox}`}>
+                        <span className="opacity-70">المجلد الرئيسي</span>
+                        <strong className="font-bold">{dailySyncStatus.folderName}</strong>
+                      </div>
+                      <div className={`rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 ${theme.secondaryBox}`}>
+                        <span className="opacity-70">ملف اليوم المفتوح</span>
+                        <strong dir="ltr" className="font-bold break-all">{dailySyncStatus.activeFileName}</strong>
+                      </div>
+                      <div className={`rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 ${theme.secondaryBox}`}>
+                        <span className="opacity-70">العمليات المزامنة اليوم</span>
+                        <strong className="font-bold">{dailySyncStatus.operationCountToday} عملية</strong>
+                      </div>
+                      <div className={`rounded-lg px-2.5 py-1.5 flex flex-col gap-0.5 ${theme.secondaryBox}`}>
+                        <span className="opacity-70">مسار الحفظ</span>
+                        <strong className="font-bold break-words">{dailySyncStatus.storageLocationLabel}</strong>
+                      </div>
+                    </div>
+                  )}
+
+                  {dailySyncStatus?.lastClosedFile && (
+                    <p className="text-[11px] opacity-85">
+                      آخر ملف يوم سابق مغلق ومثبّت: <span dir="ltr" className="font-bold">{dailySyncStatus.lastClosedFile}</span>
+                    </p>
+                  )}
+
+                  {dailySyncStatus && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <span className="text-[10px] opacity-75">
+                        آخر تحديث:{' '}
+                        {dailySyncStatus.lastSyncedAt
+                          ? new Date(dailySyncStatus.lastSyncedAt).toLocaleTimeString('ar-YE')
+                          : 'الآن'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const doc = await dailyLocalSync.readDailyFile(dailySyncStatus.activeDate);
+                          if (!doc) {
+                            notify('تعذر قراءة ملف اليوم المحلي');
+                            return;
+                          }
+                          if (downloadDailySyncFileOffline(doc)) {
+                            notify(`تم تنزيل ملف المزامنة اليومي: ${doc.fileName}`);
+                          }
+                        }}
+                        className="rounded-lg border border-emerald-600/40 bg-emerald-50/70 dark:bg-emerald-950/40 px-2.5 py-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap"
+                      >
+                        تصدير ملف اليوم
+                      </button>
+                    </div>
+                  )}
+
+                  {dailyFiles.length > 0 && (
+                    <div className="pt-2 border-t border-emerald-500/20 space-y-1.5">
+                      <p className="text-[11px] font-bold">النسخ اليومية المحفوظة ({dailyFiles.length})</p>
+                      <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                        {dailyFiles.map((file) => (
+                          <div
+                            key={file.fileName}
+                            className={`rounded-xl border border-emerald-500/20 p-2 text-[11px] space-y-1 ${theme.secondaryBox}`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <strong dir="ltr" className="font-mono text-[11px]">{file.fileName}</strong>
+                              <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${file.status === 'closed' ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-800'}`}>
+                                {file.status === 'closed' ? 'مغلق' : 'مفتوح'}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] opacity-80">
+                              <span>{(file.sizeBytes / 1024).toFixed(1)} KB · {file.operationCount} عملية</span>
+                              <span>{new Date(file.lastSyncedAt).toLocaleTimeString('ar-YE')}</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 pt-0.5">
+                              <span className="text-[10px] opacity-75">
+                                {file.productsCount} صنف · {file.customersCount} عميل · {file.salesCount} فاتورة
+                              </span>
+                              {confirmRestoreDate === file.date ? (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={restoreBusy || isRestricted}
+                                    onClick={() => void handleRestoreDailyFile(file.date)}
+                                    className="rounded-lg bg-emerald-700 px-2 py-1 text-[10px] font-bold text-white disabled:opacity-40"
+                                  >
+                                    {restoreBusy ? 'جارٍ...' : 'تأكيد'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmRestoreDate(null)}
+                                    className="rounded-lg border px-2 py-1 text-[10px] font-bold"
+                                  >
+                                    إلغاء
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={isRestricted}
+                                  onClick={() => setConfirmRestoreDate(file.date)}
+                                  className="rounded-lg border border-emerald-600/40 px-2 py-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 disabled:opacity-40"
+                                >
+                                  استعادة
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <label className={label}>
+                    عدد النسخ المحلية للاحتفاظ بها
+                    <input
+                      disabled={isRestricted}
+                      type="number"
+                      min="1"
+                      max="3650"
+                      value={retainCount}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setRetainCount(raw);
+                        const parsed = Number.parseInt(raw, 10);
+                        if (raw.trim() !== '' && Number.isFinite(parsed) && parsed >= 1) {
+                          db.saveSharedPreferences({ backup_retain_count: Math.min(3650, parsed) });
+                        }
+                      }}
+                      onBlur={() => {
+                        const parsed = Number.parseInt(retainCount, 10);
+                        const safe = Number.isFinite(parsed) && parsed >= 1 ? Math.min(3650, parsed) : (db.getSharedPreferences().backup_retain_count || 7);
+                        setRetainCount(String(safe));
+                        db.saveSharedPreferences({ backup_retain_count: safe });
+                      }}
+                      className={input}
+                    />
+                  </label>
+                </div>
+
+                {storageUsage && (
+                  <div className={card}>
+                    <div className="flex items-center gap-2">
+                      <HardDrive className="h-4 w-4 text-emerald-700 dark:text-[#C9A961] shrink-0" />
+                      <h3 className="text-sm font-bold">مساحة التخزين</h3>
+                    </div>
+                    <div className={`rounded-xl border p-3 space-y-1.5 text-[11px] ${
+                      storageUsage.level === 'critical'
+                        ? 'border-red-400 bg-red-50 text-red-900 dark:bg-red-950/30 dark:text-red-200'
+                        : storageUsage.level === 'high' || storageUsage.level === 'warning'
+                          ? 'border-amber-400 bg-amber-50 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200'
+                          : 'border-emerald-300/60 bg-emerald-50/40 dark:bg-emerald-950/20'
+                    }`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold">استهلاك التخزين (مرجع 1GB)</span>
+                        <strong dir="ltr" className="font-mono">
+                          {(storageUsage.totalBytes / 1024).toFixed(1)} KB ({storageUsage.usagePercent}%)
+                        </strong>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            storageUsage.level === 'critical'
+                              ? 'bg-red-600'
+                              : storageUsage.level === 'high' || storageUsage.level === 'warning'
+                                ? 'bg-amber-500'
+                                : 'bg-emerald-600'
+                          }`}
+                          style={{ width: `${Math.max(2, Math.min(100, storageUsage.usagePercent))}%` }}
+                        />
+                      </div>
+                      <p className="text-[10px] opacity-80">
+                        {storageUsage.source === 'supabase_rpc' ? 'قياس سحابي مباشر من Supabase' : 'تقدير محلي لبيانات المتجر'} · {storageUsage.syncRows} سجل
+                      </p>
+                      {storageUsage.warningAr && <p className="text-[10px] font-bold">{storageUsage.warningAr}</p>}
+                    </div>
+                  </div>
                 )}
-              </div>
+              </>
+            )}
 
-              <div className="grid grid-cols-3 gap-2">
-                <a href={`tel:${OWNER_SUPPORT_PHONE}`} className="rounded-xl bg-emerald-700 p-3 text-center text-xs font-bold text-white">
-                  <PhoneCall className="mx-auto mb-1 h-4 w-4" />
-                  اتصال
-                </a>
-                <a
-                  href={`https://wa.me/${OWNER_SUPPORT_WHATSAPP_DIGITS}?text=${encodeURIComponent('أريد تجديد اشتراك متجري: ' + storeName)}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="rounded-xl bg-[#25D366] p-3 text-center text-xs font-bold text-white"
-                >
-                  <MessageSquare className="mx-auto mb-1 h-4 w-4" />
-                  واتساب
-                </a>
-                <a href={`sms:${OWNER_SUPPORT_PHONE}`} className="rounded-xl bg-slate-700 p-3 text-center text-xs font-bold text-white">
-                  <Send className="mx-auto mb-1 h-4 w-4" />
-                  SMS
-                </a>
-              </div>
-              <p className="text-center text-xs" dir="ltr">
-                {OWNER_SUPPORT_PHONE}
-              </p>
-            </div>
-          )}
+            {section === 'google_drive' && (
+              <>
+                <div className={card}>
+                  <div className="flex items-center gap-2">
+                    <CalendarClock className="h-4 w-4 text-emerald-700 dark:text-[#C9A961] shrink-0" />
+                    <h3 className="text-sm font-bold">جدولة النسخ السحابي التلقائي</h3>
+                  </div>
+                  <label className={label}>
+                    تكرار النسخ السحابي التلقائي
+                    <select
+                      disabled={isRestricted}
+                      value={cloudFrequency}
+                      onChange={(e) => {
+                        const v = e.target.value as typeof cloudFrequency;
+                        setCloudFrequency(v);
+                        db.saveSharedPreferences({ cloud_backup_frequency: v });
+                        notify('تم تحديث جدولة النسخ السحابي التلقائي');
+                      }}
+                      className={input}
+                    >
+                      <option value="manual">متوقف (يدوي فقط)</option>
+                      <option value="daily">يومياً تلقائياً</option>
+                      <option value="weekly">أسبوعياً</option>
+                      <option value="shift_close">بعد كل إغلاق وردية</option>
+                    </select>
+                  </label>
+                </div>
 
-          {section === 'about' && (
-            <div className={card}>
-              <h2 className="text-sm font-bold">حول التطبيق والدعم</h2>
-              <p className="text-xs">
-                رقم إصدار التطبيق الحالي: <b className="font-mono">{APP_VERSION}</b>
-              </p>
-              <div className="grid gap-2">
+                <GoogleDriveBackupCard
+                  cardClass={card}
+                  subTextClass={theme.textSecondary}
+                  isRestricted={isRestricted}
+                  onNotify={notify}
+                  onRestored={() => {
+                    load();
+                    const restoredPrefs = db.getSharedPreferences();
+                    if (typeof restoredPrefs.dark_mode === 'boolean') {
+                      setDarkMode(restoredPrefs.dark_mode);
+                    }
+                    if (typeof window !== 'undefined') {
+                      window.dispatchEvent(new CustomEvent('bagalati:store-restored', {
+                        detail: { storeId: restoredPrefs.store_id },
+                      }));
+                    }
+                  }}
+                />
+              </>
+            )}
+
+            {section === 'security' && (
+              <div className={card}>
+                <h3 className="text-sm font-bold">حماية الدخول والتطبيق</h3>
+                {mustChangePassword && (
+                  <div role="alert" className="rounded-xl border border-amber-400 bg-amber-50 dark:bg-amber-950/50 p-3 text-xs text-amber-950 dark:text-amber-100 space-y-1">
+                    <p className="font-bold">تم تعيين كلمة مرور مؤقتة لحسابك من الإدارة</p>
+                    <p className="text-[11px] leading-relaxed">يُنصح بتغيير كلمة المرور المؤقتة الآن إلى كلمة مرور خاصة بك لا تقل عن 8 أحرف لضمان أمان حسابك.</p>
+                  </div>
+                )}
                 <button
                   type="button"
-                  disabled={isRestricted}
-                  onClick={() => void handleShareApp()}
-                  className="rounded-xl bg-[#0B3D2E] text-white p-3 text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-40"
+                  onClick={openPasswordModal}
+                  className="w-full min-h-[48px] rounded-xl border border-[#C9A961]/60 px-3.5 py-3 text-right text-[13px] font-bold flex items-center justify-between gap-2 hover:bg-amber-50/40 dark:hover:bg-amber-950/20 transition"
                 >
-                  <Share2 className="w-4 h-4 text-[#C9A961]" />
-                  <span>مشاركة التطبيق (رابط التحميل الرسمي)</span>
-                </button>
-                <button type="button" onClick={() => setShowQuickGuide(true)} className="rounded-xl border p-3 text-right text-xs font-bold">
-                  دليل الاستخدام السريع
-                </button>
-                <a
-                  href={`https://wa.me/${OWNER_SUPPORT_WHATSAPP_DIGITS}?text=${encodeURIComponent('طلب دعم فني لتطبيق بقالتي برو')}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="rounded-xl border p-3 text-xs font-bold"
-                >
-                  التواصل مع الدعم الفني للمنصة (
-                  <span dir="ltr" className="inline-block font-mono">
-                    {OWNER_SUPPORT_PHONE}
+                  <span className="flex items-center gap-2">
+                    <KeyRound className="h-4 w-4 text-[#C9A961] shrink-0" />
+                    <span>تغيير كلمة المرور</span>
                   </span>
-                  )
-                </a>
+                  {mustChangePassword && <span className="rounded-full bg-amber-600 px-2 py-0.5 text-[10px] text-white">موصى به الآن</span>}
+                </button>
+                {switchRow('تفعيل البصمة (Biometric)', 'حماية الدخول والتأكيدات الحساسة', biometric, toggleBiometric, isRestricted)}
+                <label className={label}>
+                  القفل التلقائي
+                  <select
+                    disabled={isRestricted}
+                    value={autoLock}
+                    onChange={(e) => {
+                      const v = Number(e.target.value) as 1 | 5 | 15 | 30 | 60;
+                      setAutoLock(v);
+                      db.saveSharedPreferences({ auto_lock_minutes: v });
+                    }}
+                    className={input}
+                  >
+                    <option value={1}>بعد دقيقة واحدة</option>
+                    <option value={5}>بعد 5 دقائق</option>
+                    <option value={15}>بعد 15 دقيقة</option>
+                    <option value={30}>بعد 30 دقيقة</option>
+                    <option value={60}>بعد ساعة</option>
+                  </select>
+                </label>
               </div>
-            </div>
-          )}
+            )}
+
+            {section === 'subscription' && (
+              <>
+                <div className={card}>
+                  <h3 className="text-sm font-bold">حالة الاشتراك الحالية</h3>
+                  <div className={`rounded-xl border p-3 space-y-1.5 text-xs ${theme.secondaryBox}`}>
+                    <p>
+                      الحالة الحالية: <b>{isRestricted ? (restriction.reason === 'expired' ? 'منتهي' : 'موقوف') : subStatus.isExpired ? 'منتهي' : 'نشط'}</b>
+                    </p>
+                    {subscriptionStart && (
+                      <p>
+                        تاريخ بدء الاشتراك: <b>{new Date(subscriptionStart).toLocaleDateString('ar-YE')}</b>
+                      </p>
+                    )}
+                    <p>
+                      تاريخ الانتهاء: <b>{new Date(subscriptionEnd).toLocaleDateString('ar-YE')}</b>
+                    </p>
+                  </div>
+                </div>
+
+                <div className={card}>
+                  <h3 className="text-sm font-bold text-[#C9A961]">الباقات المتاحة للتفعيل</h3>
+                  <div className="space-y-2">
+                    {packages.length === 0 ? (
+                      <p className={`text-xs ${theme.textMuted}`}>لا توجد باقات مضافة حالياً.</p>
+                    ) : (
+                      packages.map((pkg) => (
+                        <div key={pkg.id} className={`rounded-xl border p-3 flex items-center justify-between gap-2 ${theme.secondaryBox}`}>
+                          <div>
+                            <b className="text-xs block">{pkg.name}</b>
+                            <span className={`text-[10px] ${theme.textSecondary}`}>
+                              {pkg.duration_days} يوم · {formatCurrency(pkg.price)}
+                            </span>
+                            {pkg.description && <p className={`text-[10px] mt-0.5 ${theme.textMuted}`}>{pkg.description}</p>}
+                          </div>
+                          <a
+                            href={`https://wa.me/${OWNER_SUPPORT_WHATSAPP_DIGITS}?text=${encodeURIComponent(
+                              buildPackageActivationMessage(pkg.name, pkg.duration_days, pkg.price, storeName),
+                            )}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="shrink-0 rounded-xl bg-[#25D366] text-white px-3 py-2 text-[11px] font-bold"
+                          >
+                            تفعيل الباقة
+                          </a>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                <div className={card}>
+                  <h3 className="text-sm font-bold">التجديد والتواصل المباشر</h3>
+                  <div className="grid grid-cols-3 gap-2">
+                    <a href={`tel:${OWNER_SUPPORT_PHONE}`} className="rounded-xl bg-emerald-700 p-3 text-center text-xs font-bold text-white">
+                      <PhoneCall className="mx-auto mb-1 h-4 w-4" />
+                      اتصال
+                    </a>
+                    <a
+                      href={`https://wa.me/${OWNER_SUPPORT_WHATSAPP_DIGITS}?text=${encodeURIComponent('أريد تجديد اشتراك متجري: ' + storeName)}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded-xl bg-[#25D366] p-3 text-center text-xs font-bold text-white"
+                    >
+                      <MessageSquare className="mx-auto mb-1 h-4 w-4" />
+                      واتساب
+                    </a>
+                    <a href={`sms:${OWNER_SUPPORT_PHONE}`} className="rounded-xl bg-slate-700 p-3 text-center text-xs font-bold text-white">
+                      <Send className="mx-auto mb-1 h-4 w-4" />
+                      SMS
+                    </a>
+                  </div>
+                  <p className="text-center text-xs font-mono" dir="ltr">
+                    {OWNER_SUPPORT_PHONE}
+                  </p>
+                </div>
+              </>
+            )}
+
+            {section === 'about' && (
+              <>
+                <div className={card}>
+                  <h3 className="text-sm font-bold">معلومات التطبيق والمشاركة</h3>
+                  <p className="text-xs">
+                    رقم إصدار التطبيق الحالي: <b className="font-mono">{APP_VERSION}</b>
+                  </p>
+                  <button
+                    type="button"
+                    disabled={isRestricted}
+                    onClick={() => void handleShareApp()}
+                    className="w-full min-h-[48px] rounded-xl bg-[#0B3D2E] text-white p-3 text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-40"
+                  >
+                    <Share2 className="w-4 h-4 text-[#C9A961]" />
+                    <span>مشاركة التطبيق (رابط التحميل الرسمي)</span>
+                  </button>
+                </div>
+
+                <div className={card}>
+                  <div className="flex items-center gap-2">
+                    <Headphones className="h-4 w-4 text-emerald-700 dark:text-[#C9A961] shrink-0" />
+                    <h3 className="text-sm font-bold">المساعدة والدعم الفني</h3>
+                  </div>
+                  <div className="grid gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickGuide(true)}
+                      className={`min-h-[46px] rounded-xl border p-3 text-right text-xs font-bold hover:bg-black/5 dark:hover:bg-white/5 transition ${theme.borderColor}`}
+                    >
+                      دليل الاستخدام السريع
+                    </button>
+                    <a
+                      href={`https://wa.me/${OWNER_SUPPORT_WHATSAPP_DIGITS}?text=${encodeURIComponent('طلب دعم فني لتطبيق بقالتي برو')}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={`min-h-[46px] rounded-xl border p-3 text-xs font-bold flex items-center justify-between gap-2 hover:bg-black/5 dark:hover:bg-white/5 transition ${theme.borderColor}`}
+                    >
+                      <span>التواصل مع الدعم الفني للمنصة</span>
+                      <span dir="ltr" className="font-mono text-[11px] opacity-80">
+                        {OWNER_SUPPORT_PHONE}
+                      </span>
+                    </a>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {section === 'danger' && (
+              <div className="rounded-2xl border-2 border-red-300 dark:border-red-900/80 bg-red-50/40 dark:bg-red-950/20 p-3.5 space-y-3.5 shadow-xs">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-extrabold text-red-700 dark:text-red-300">منطقة الإجراءات الحساسة</h3>
+                    <p className={`text-xs leading-relaxed ${theme.textSecondary}`}>
+                      يُرجى حفظ نسخة احتياطية قبل تنفيذ أي من الإجراءات التالية. حذف البيانات من الجهاز لا يمس النسخ الاحتياطية السحابية المحفوظة مسبقاً.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    disabled={isRestricted}
+                    onClick={() => setShowClearConfirm(true)}
+                    className="w-full min-h-[48px] rounded-xl border border-red-300 bg-white dark:bg-red-950/40 hover:bg-red-50 dark:hover:bg-red-950/60 py-3 px-3 text-sm font-bold text-red-700 dark:text-red-200 flex items-center justify-center gap-2 transition disabled:opacity-40"
+                  >
+                    <Trash2 className="w-4 h-4 shrink-0" />
+                    <span>مسح بيانات المتجر من هذا الجهاز</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isRestricted}
+                    onClick={() => setShowDeleteAccountConfirm(true)}
+                    className="w-full min-h-[48px] rounded-xl bg-[#8B2E2E] hover:bg-[#732323] py-3 px-3 text-sm font-bold text-white flex items-center justify-center gap-2 transition disabled:opacity-40"
+                  >
+                    <LogOut className="w-4 h-4 shrink-0" />
+                    <span>تسجيل الخروج وحذف حسابي</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </main>
+        )}
       </div>
 
       {showQuickGuide && (
@@ -1638,11 +1961,12 @@ export const SettingsScreen: React.FC<Props> = ({
               <article><h3 className="font-bold">المرتجعات</h3><p>اختر «مرتجع من فاتورة» للبحث عن فاتورة وصنف وكمية مرتجعة، أو «مرتجع دائن» لتحديد العميل المدين والمبلغ المراد خصمه. راجع سجل العمليات بعد الحفظ.</p></article>
               <article><h3 className="font-bold">المصروفات</h3><p>أضف مصروفاً مع تفاصيله ومبلغه وتاريخه، واستخدم البحث وفلاتر التاريخ لمراجعة السجل. يمكن فتح الإيصال أو حذف السجل من إجراءاته.</p></article>
               <article><h3 className="font-bold">التقارير</h3><p>حدد فترة «من تاريخ» و«إلى تاريخ»، ثم اضغط «تحديث» لعرض المبيعات والمرتجعات وصافي المبيعات والربح التقديري والديون والمخزون المنخفض. استخدم «مشاركة التقرير» أو النسخ عند توفرهما.</p></article>
-              <article><h3 className="font-bold">الإعدادات</h3><p>تضم القائمة الجانبية بيانات المتجر، رسائل الإدارة، البيع والإيصالات، الأمان، الأجهزة الطرفية، النسخ الاحتياطي، جرد المخزون، المالية، الاشتراك، حول التطبيق، والمظهر. اضغط «حفظ» بعد تعديل البيانات أو إعدادات الإيصال. من الأمان غيّر كلمة المرور والبصمة والقفل؛ ومن النسخ أنشئ نسخة أو استعدها. «مشاركة التطبيق» يرسل رابط التنزيل الرسمي، والدليل الحالي يشرح بقية الشاشات.</p></article>
+              <article><h3 className="font-bold">الإعدادات</h3><p>الإعدادات مرتّبة في 6 مجموعات واضحة: المتجر والمظهر، البيع والمالية والمخزون، الرسائل والتنبيهات (بما فيها رسالة تذكير الديون)، الأجهزة الطرفية (الطابعة والباركود)، البيانات والنسخ الاحتياطي (المحلي والسحابي)، والأمان والاشتراك والحساب (بما فيها مسح البيانات وحذف الحساب).</p></article>
             </div>
           </section>
         </div>
       )}
+
 
       {showBiometricPrompt && (
         <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 overflow-y-auto overscroll-contain">
