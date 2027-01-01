@@ -1,13 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, RefreshCw, Search, Store, Clock, Check, Ban, Plus, MessageSquare, Bell, Copy, Megaphone, KeyRound, LockKeyhole, Eye, EyeOff, HardDrive, History, LogIn } from 'lucide-react';
+import { ArrowRight, RefreshCw, Search, Store, Clock, Check, Ban, Plus, MessageSquare, Bell, Copy, Megaphone, KeyRound, LockKeyhole, Eye, EyeOff } from 'lucide-react';
 import { supabase } from '../../../supabaseClient.ts';
 import { formatCurrency, validatePackageInput } from '../../../utils/pureLogic.ts';
-import {
-  formatByteSizeAr,
-  formatLastLoginAr,
-  formatLoginCountAr,
-  resolveCloudStoreTelemetryDisplay,
-} from '../../../utils/storeUsageTelemetry.ts';
 import { useTheme } from '../../../context/ThemeContext.tsx';
 import { changeOwnerPassword } from '../../../services/ownerPasswordService.ts';
 import {
@@ -36,54 +30,7 @@ type CloudStore = {
   subscription_price: number;
   suspension_reason: string | null;
   created_at: string;
-  login_count?: number | null;
-  last_login_at?: string | null;
-  last_usage_bytes?: number | null;
-  last_usage_records?: number | null;
-  last_usage_summary?: Record<string, unknown> | null;
-  last_usage_synced_at?: string | null;
 };
-type StoreTelemetryRow = {
-  store_id: string;
-  login_count?: number | null;
-  last_login_at?: string | null;
-  auth_last_sign_in_at?: string | null;
-  sync_rows?: number | null;
-  sync_bytes?: number | null;
-  backup_rows?: number | null;
-  backup_bytes?: number | null;
-  last_usage_bytes?: number | null;
-  last_usage_records?: number | null;
-  last_usage_summary?: Record<string, unknown> | null;
-};
-const TELEMETRY_SETUP_SQL = `-- شغّل هذا الكود مرة واحدة في Supabase SQL Editor لتفعيل عداد الدخول وحجم الاستخدام لكل متجر
-alter table public.stores
-  add column if not exists login_count integer not null default 0,
-  add column if not exists last_login_at timestamptz,
-  add column if not exists last_usage_bytes bigint not null default 0,
-  add column if not exists last_usage_records integer not null default 0,
-  add column if not exists last_usage_summary jsonb not null default '{}'::jsonb,
-  add column if not exists last_usage_synced_at timestamptz;
-update public.stores s set last_login_at = coalesce(s.last_login_at, u.last_sign_in_at), login_count = case when coalesce(s.login_count, 0) = 0 and u.last_sign_in_at is not null then 1 else coalesce(s.login_count, 0) end from auth.users u where s.owner_user_id = u.id and u.last_sign_in_at is not null;
-create or replace function public.record_store_login_and_usage(p_store_id uuid, p_increment_login boolean default true, p_usage_bytes bigint default null, p_usage_records integer default null, p_usage_summary jsonb default null)
-returns jsonb language plpgsql security definer set search_path = '' as $$
-declare v_uid uuid := (select auth.uid()); v_cnt integer; v_last timestamptz;
-begin
-  if v_uid is null then raise exception 'Authentication required'; end if;
-  if not (exists (select 1 from public.stores s where s.id = p_store_id and s.owner_user_id = v_uid) or (select private.is_store_member(p_store_id))) then raise exception 'Store access denied'; end if;
-  update public.stores s set login_count = case when coalesce(p_increment_login,true) then coalesce(s.login_count,0)+1 else coalesce(s.login_count,0) end, last_login_at = case when coalesce(p_increment_login,true) then now() else coalesce(s.last_login_at,now()) end, last_usage_bytes = coalesce(p_usage_bytes, s.last_usage_bytes), last_usage_records = coalesce(p_usage_records, s.last_usage_records), last_usage_summary = coalesce(p_usage_summary, s.last_usage_summary), last_usage_synced_at = now() where s.id = p_store_id returning s.login_count, s.last_login_at into v_cnt, v_last;
-  return jsonb_build_object('store_id', p_store_id, 'login_count', coalesce(v_cnt,0), 'last_login_at', v_last);
-end; $$;
-create or replace function public.admin_get_stores_usage_telemetry()
-returns table (store_id uuid, login_count integer, last_login_at timestamptz, auth_last_sign_in_at timestamptz, sync_rows bigint, sync_bytes bigint, backup_rows bigint, backup_bytes bigint, last_usage_bytes bigint, last_usage_records integer, last_usage_summary jsonb, last_usage_synced_at timestamptz)
-language plpgsql stable security definer set search_path = '' as $$
-begin
-  if (select auth.uid()) is null or not (select private.is_platform_owner()) then raise exception 'Platform owner permission required'; end if;
-  return query select s.id, coalesce(s.login_count,0)::integer, s.last_login_at, u.last_sign_in_at, coalesce((select count(*) from public.sync_records r where r.store_id = s.id),0)::bigint, coalesce((select sum(pg_column_size(r.record_data)) from public.sync_records r where r.store_id = s.id),0)::bigint, coalesce((select count(*) from public.cloud_backups b where b.store_id = s.id),0)::bigint, coalesce((select sum(pg_column_size(b.payload)) from public.cloud_backups b where b.store_id = s.id),0)::bigint, coalesce(s.last_usage_bytes,0)::bigint, coalesce(s.last_usage_records,0)::integer, coalesce(s.last_usage_summary,'{}'::jsonb), s.last_usage_synced_at from public.stores s left join auth.users u on u.id = s.owner_user_id;
-end; $$;
-grant execute on function public.record_store_login_and_usage(uuid,boolean,bigint,integer,jsonb) to authenticated;
-grant execute on function public.admin_get_stores_usage_telemetry() to authenticated;
-notify pgrst, 'reload schema';`;
 type CloudPackage = { id: string; name: string; duration_days: number; price: number; description: string; is_active: boolean };
 type StoreFilter = 'all' | 'active' | 'expired' | 'suspended' | 'soon';
 
@@ -144,115 +91,39 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
   const [showOwnerPasswords, setShowOwnerPasswords] = useState(false);
   const [ownerPasswordError, setOwnerPasswordError] = useState('');
   const [ownerPasswordBusy, setOwnerPasswordBusy] = useState(false);
-  const [telemetryByStore, setTelemetryByStore] = useState<Record<string, StoreTelemetryRow>>({});
-  const [telemetrySqlPending, setTelemetrySqlPending] = useState(false);
-  const [telemetrySqlCopied, setTelemetrySqlCopied] = useState(false);
 
-  const fetchStoresPage = async (pageIndex: number, append: boolean): Promise<CloudStore[]> => {
-    if (!supabase) return [];
+  const fetchStoresPage = async (pageIndex: number, append: boolean) => {
+    if (!supabase) return;
     const from = pageIndex * STORES_PAGE_SIZE;
     const to = from + STORES_PAGE_SIZE - 1;
-    const telemetryCols = 'id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_start,last_renewed_at,subscription_duration_days,subscription_price,suspension_reason,created_at,login_count,last_login_at,last_usage_bytes,last_usage_records,last_usage_summary,last_usage_synced_at';
     const extendedCols = 'id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_start,last_renewed_at,subscription_duration_days,subscription_price,suspension_reason,created_at';
     const legacyCols = 'id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_price,suspension_reason,created_at';
-    const sTelemetry = await supabase
+    const sInitial = await supabase
       .from('stores')
-      .select(telemetryCols, { count: 'exact' })
+      .select(extendedCols, { count: 'exact' })
       .order('created_at', { ascending: false })
       .range(from, to);
     let storesData: CloudStore[] = [];
     let totalCount = totalStoresCount ?? 0;
-    let storesError: { code?: string; message?: string } | null = sTelemetry.error;
-    if (!sTelemetry.error) {
-      storesData = (sTelemetry.data || []) as CloudStore[];
-      if (typeof sTelemetry.count === 'number') totalCount = sTelemetry.count;
-    } else if (sTelemetry.error.code === '42703' || sTelemetry.error.code === 'PGRST204') {
-      const sInitial = await supabase
+    let storesError: { code?: string; message?: string } | null = sInitial.error;
+    if (!sInitial.error) {
+      storesData = (sInitial.data || []) as CloudStore[];
+      if (typeof sInitial.count === 'number') totalCount = sInitial.count;
+    } else if (sInitial.error.code === '42703' || sInitial.error.code === 'PGRST204') {
+      const sFallback = await supabase
         .from('stores')
-        .select(extendedCols, { count: 'exact' })
+        .select(legacyCols, { count: 'exact' })
         .order('created_at', { ascending: false })
         .range(from, to);
-      storesError = sInitial.error;
-      if (!sInitial.error) {
-        storesData = (sInitial.data || []) as CloudStore[];
-        if (typeof sInitial.count === 'number') totalCount = sInitial.count;
-      } else if (sInitial.error.code === '42703' || sInitial.error.code === 'PGRST204') {
-        const sFallback = await supabase
-          .from('stores')
-          .select(legacyCols, { count: 'exact' })
-          .order('created_at', { ascending: false })
-          .range(from, to);
-        storesError = sFallback.error;
-        storesData = (sFallback.data || []) as CloudStore[];
-        if (typeof sFallback.count === 'number') totalCount = sFallback.count;
-      }
+      storesError = sFallback.error;
+      storesData = (sFallback.data || []) as CloudStore[];
+      if (typeof sFallback.count === 'number') totalCount = sFallback.count;
     }
     if (storesError) throw storesError;
     setTotalStoresCount(totalCount);
     setStoresPage(pageIndex);
     setHasMoreStores(to + 1 < totalCount && storesData.length === STORES_PAGE_SIZE);
     setStores((prev) => (append ? [...prev, ...storesData] : storesData));
-    return storesData;
-  };
-
-  const loadTelemetry = async (loadedStores: CloudStore[]) => {
-    const client = supabase;
-    if (!client) return;
-    try {
-      const { data, error: rpcErr } = await client.rpc('admin_get_stores_usage_telemetry');
-      if (!rpcErr && Array.isArray(data)) {
-        const nextMap: Record<string, StoreTelemetryRow> = {};
-        for (const row of data as StoreTelemetryRow[]) {
-          if (row?.store_id) nextMap[row.store_id] = row;
-        }
-        setTelemetryByStore(nextMap);
-        setTelemetrySqlPending(false);
-        return;
-      }
-      if (rpcErr) {
-        const code = String((rpcErr as { code?: string }).code || '');
-        const msg = String(rpcErr.message || '').toLowerCase();
-        if (code === '42883' || code === 'PGRST202' || msg.includes('could not find the function') || msg.includes('does not exist')) {
-          setTelemetrySqlPending(true);
-        }
-      }
-    } catch {
-      // Fallback to existing per-store storage RPC below
-    }
-
-    // Graceful fallback: query existing get_store_storage_usage for visible stores (max 15 at once)
-    const slice = loadedStores.slice(0, 15);
-    if (slice.length === 0) return;
-    const entries = await Promise.all(
-      slice.map(async (st) => {
-        try {
-          const { data } = await client.rpc('get_store_storage_usage', { p_store_id: st.id });
-          if (data && typeof data === 'object') {
-            const payload = data as Record<string, unknown>;
-            return [
-              st.id,
-              {
-                store_id: st.id,
-                sync_rows: Number(payload.sync_rows || 0),
-                sync_bytes: Number(payload.sync_bytes || 0),
-                backup_rows: Number(payload.backup_rows || 0),
-                backup_bytes: Number(payload.backup_bytes || 0),
-              } satisfies StoreTelemetryRow,
-            ] as const;
-          }
-        } catch {
-          // Ignore individual store usage lookup failure
-        }
-        return null;
-      }),
-    );
-    setTelemetryByStore((prev) => {
-      const merged = { ...prev };
-      for (const entry of entries) {
-        if (entry) merged[entry[0]] = entry[1];
-      }
-      return merged;
-    });
   };
 
   const load = async () => {
@@ -264,7 +135,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
       return;
     }
     try {
-      const [firstPageStores, p, activeCountRes, suspendedCountRes] = await Promise.all([
+      const [, p, activeCountRes, suspendedCountRes] = await Promise.all([
         fetchStoresPage(0, false),
         supabase
           .from('subscription_packages')
@@ -286,7 +157,6 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
       if (typeof activeCountRes.count === 'number') setActiveStoresCount(activeCountRes.count);
       if (typeof suspendedCountRes.count === 'number') setSuspendedStoresCount(suspendedCountRes.count);
       setPackages(((p.data || []) as CloudPackage[]).filter((pkg) => !isNotificationRelayPackage(pkg)));
-      void loadTelemetry(firstPageStores);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'تعذر تحميل بيانات الإدارة. تحقق من حساب مالك التطبيق.');
     } finally {
@@ -614,7 +484,7 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
 
   return (
     <div className={`flex-1 flex flex-col ${theme.screenBg} ${theme.textPrimary}`}>
-      <header className="bg-[#0B3D2E] text-white p-3 flex items-center justify-between border-b border-[#C9A961]/40">
+      <header className="bp-brand-header text-white p-3 flex items-center justify-between">
         <button onClick={() => onNavigate('login')} aria-label="عودة">
           <ArrowRight className="w-5 h-5" />
         </button>
@@ -712,37 +582,9 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
               ))}
             </div>
 
-            {telemetrySqlPending && (
-              <div className={`rounded-xl border p-2.5 text-[11px] space-y-2 ${isDarkMode ? 'border-amber-700/50 bg-amber-950/30 text-amber-200' : 'border-amber-300 bg-amber-50 text-amber-900'}`}>
-                <p className="font-bold">لتفعيل عداد مرات الدخول وآخر دخول وحجم الاستخدام السحابي في Supabase، نفّذ كود التحديث لمرة واحدة:</p>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(TELEMETRY_SETUP_SQL);
-                      setTelemetrySqlCopied(true);
-                    } catch {
-                      setTelemetrySqlCopied(false);
-                    }
-                  }}
-                  className="w-full rounded-lg bg-[#0B3D2E] text-white py-1.5 px-2.5 text-[11px] font-bold flex items-center justify-center gap-1.5"
-                >
-                  <Copy className="w-3.5 h-3.5 text-[#C9A961]" />
-                  <span>{telemetrySqlCopied ? 'تم نسخ كود SQL — الصقه في Supabase SQL Editor' : 'نسخ كود تهيئة إحصائيات الاستخدام والدخول (SQL)'}</span>
-                </button>
-              </div>
-            )}
-
             {filtered.map((s) => {
               const daysLeft = left(s.subscription_end);
               const isExpired = s.status === 'active' && daysLeft <= 0;
-              const telemetry = resolveCloudStoreTelemetryDisplay({
-                store: s,
-                telemetry: telemetryByStore[s.id],
-              });
-              const lastLogin = formatLastLoginAr(telemetry.lastLoginAt);
-              const loginCountLabel = formatLoginCountAr(telemetry.loginCount);
-
               return (
                 <article key={s.id} className={`${theme.cardBg} border ${theme.borderColor} rounded-2xl p-3 space-y-2`}>
                   <div className="flex justify-between gap-2">
@@ -768,54 +610,6 @@ export const CloudOwnerScreen: React.FC<{ onNavigate: (screen: string, params?: 
                       {s.subscription_duration_days ? ` · المدة الإجمالية: ${s.subscription_duration_days} يوم` : ''}
                     </p>
                   )}
-
-                  {/* Per-Store Usage Volume & Login Activity Telemetry */}
-                  <div
-                    className={`grid grid-cols-2 gap-2 rounded-xl border p-2.5 ${
-                      isDarkMode ? 'border-emerald-900/60 bg-[#0F1B17]' : 'border-stone-200/90 bg-[#FAF8F3]'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <span className={`flex items-center gap-1 text-[10px] font-bold ${theme.textMuted}`}>
-                        <History className="h-3 w-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                        <span>آخر دخول</span>
-                      </span>
-                      <strong className={`mt-0.5 block text-[11px] font-extrabold ${theme.textPrimary}`}>
-                        {lastLogin.label}
-                      </strong>
-                      <span className={`block text-[9px] tabular-nums ${theme.textSecondary}`} dir="ltr">
-                        {lastLogin.detail}
-                      </span>
-                    </div>
-
-                    <div className="min-w-0 border-r border-stone-200/70 dark:border-emerald-900/50 pr-2">
-                      <span className={`flex items-center gap-1 text-[10px] font-bold ${theme.textMuted}`}>
-                        <LogIn className="h-3 w-3 text-[#C9A961] shrink-0" />
-                        <span>مرات الدخول</span>
-                      </span>
-                      <strong className={`mt-0.5 block text-[11px] font-extrabold tabular-nums ${theme.textPrimary}`}>
-                        {loginCountLabel}
-                      </strong>
-                      <span className={`block text-[9px] ${theme.textSecondary}`}>
-                        منذ إنشاء الحساب
-                      </span>
-                    </div>
-
-                    <div className="col-span-2 min-w-0 border-t border-stone-200/70 dark:border-emerald-900/50 pt-2 flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <span className={`flex items-center gap-1 text-[10px] font-bold ${theme.textMuted}`}>
-                          <HardDrive className="h-3 w-3 text-[#C9A961] shrink-0" />
-                          <span>حجم الاستخدام</span>
-                        </span>
-                        <span className={`mt-0.5 block text-[10px] ${theme.textSecondary}`}>
-                          {telemetry.activitySummaryText}
-                        </span>
-                      </div>
-                      <strong className={`shrink-0 text-xs font-extrabold tabular-nums ${theme.textPrimary}`}>
-                        {formatByteSizeAr(telemetry.usageBytes)}
-                      </strong>
-                    </div>
-                  </div>
 
                   <div className="flex justify-between text-[11px]">
                     <span className="flex gap-1 items-center">

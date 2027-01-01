@@ -209,8 +209,8 @@ export function getThemeClasses(isDark: boolean) {
     textMuted: isDark ? 'text-gray-400' : 'text-gray-500',
     textBrand: isDark ? 'text-[#E5C878]' : 'text-[#0B3D2E]',
     // Status Bar & Bottom Nav
-    statusBar: isDark ? 'bg-[#081813] text-emerald-200 border-b border-emerald-950' : 'bg-[#0B3D2E] text-white',
-    bottomNav: isDark ? 'bg-[#050D0A] text-gray-300 border-t border-emerald-950/80' : 'bg-[#06231A] text-gray-300 border-t border-emerald-950/40',
+    statusBar: isDark ? 'bg-[#072347] text-emerald-100 border-b border-[#C9A961]/25' : 'bg-[#072347] text-emerald-100 border-b border-[#C9A961]/25',
+    bottomNav: isDark ? 'bg-[#061E2E] text-gray-300 border-t border-[#C9A961]/25' : 'bg-[#061E2E] text-gray-300 border-t border-[#C9A961]/25',
   };
 }
 

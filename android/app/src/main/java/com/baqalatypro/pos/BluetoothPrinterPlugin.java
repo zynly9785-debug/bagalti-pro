@@ -20,10 +20,25 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintManager;
 import android.provider.Settings;
+import android.text.Layout;
+import android.text.StaticLayout;
+import android.text.TextDirectionHeuristics;
+import android.text.TextPaint;
+import android.text.TextUtils;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import androidx.activity.result.ActivityResult;
 import androidx.annotation.Nullable;
 import com.getcapacitor.JSArray;
@@ -35,6 +50,7 @@ import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.lang.reflect.Method;
@@ -70,6 +86,9 @@ public class BluetoothPrinterPlugin extends Plugin {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Map<String, String> pendingPrintTexts = new ConcurrentHashMap<>();
+    private final Map<String, String> pendingPrintAddresses = new ConcurrentHashMap<>();
+    private final Map<String, Integer> pendingPrintWidths = new ConcurrentHashMap<>();
+    @Nullable private WebView activePrintWebView;
 
     @Nullable private BluetoothSocket socket;
     @Nullable private BluetoothDevice connectedDevice;
@@ -166,10 +185,6 @@ public class BluetoothPrinterPlugin extends Plugin {
             if (ctx == null) return false;
             Intent intent = new Intent(action);
             Activity activity = getActivity();
-            PackageManager pm = ctx.getPackageManager();
-            if (pm != null && intent.resolveActivity(pm) == null) {
-                return false;
-            }
             if (activity != null) {
                 activity.startActivity(intent);
             } else {
@@ -180,6 +195,75 @@ public class BluetoothPrinterPlugin extends Plugin {
         } catch (ActivityNotFoundException | SecurityException ignored) {
             return false;
         }
+    }
+
+    @PluginMethod
+    public void systemPrint(PluginCall call) {
+        final String jobName = nonEmpty(call.getString("jobName"), "Baqalaty Pro Receipt");
+        final int widthMm = parseWidthMm(call.getInt("widthMm", 58));
+        final String providedHtml = call.getString("html");
+        final String providedText = call.getString("text");
+        final String htmlContent = (providedHtml != null && !providedHtml.trim().isEmpty())
+            ? providedHtml
+            : buildPrintableReceiptHtml(nonEmpty(providedText, DEFAULT_TEST_RECEIPT), widthMm);
+
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("No active Android screen available for printing");
+            return;
+        }
+
+        activity.runOnUiThread(() -> {
+            try {
+                final WebView printWebView = new WebView(activity);
+                printWebView.getSettings().setJavaScriptEnabled(false);
+                printWebView.getSettings().setAllowFileAccess(false);
+                printWebView.getSettings().setAllowContentAccess(false);
+                activePrintWebView = printWebView;
+
+                final boolean[] handled = new boolean[]{false};
+                printWebView.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                        return true;
+                    }
+
+                    @Override
+                    public void onPageFinished(WebView view, String url) {
+                        if (handled[0]) return;
+                        handled[0] = true;
+                        try {
+                            PrintManager printManager = (PrintManager) activity.getSystemService(Context.PRINT_SERVICE);
+                            if (printManager == null) {
+                                activePrintWebView = null;
+                                call.reject("Android print service is unavailable on this device");
+                                return;
+                            }
+                            PrintDocumentAdapter adapter = printWebView.createPrintDocumentAdapter(jobName);
+                            PrintAttributes.Builder attrBuilder = new PrintAttributes.Builder()
+                                .setColorMode(PrintAttributes.COLOR_MODE_MONOCHROME)
+                                .setMinMargins(PrintAttributes.Margins.NO_MARGINS);
+                            if (widthMm >= 72) {
+                                attrBuilder.setMediaSize(new PrintAttributes.MediaSize("ROLL_80", "80mm", 3150, 8270));
+                            } else {
+                                attrBuilder.setMediaSize(new PrintAttributes.MediaSize("ROLL_58", "58mm", 2280, 7870));
+                            }
+                            printManager.print(jobName, adapter, attrBuilder.build());
+                            JSObject res = new JSObject();
+                            res.put("started", true);
+                            call.resolve(res);
+                        } catch (Exception e) {
+                            activePrintWebView = null;
+                            call.reject("Unable to launch Android print dialog: " + messageOf(e), e);
+                        }
+                    }
+                });
+                printWebView.loadDataWithBaseURL(null, htmlContent, "text/html", "UTF-8", null);
+            } catch (Exception e) {
+                activePrintWebView = null;
+                call.reject("Unable to prepare receipt for printing: " + messageOf(e), e);
+            }
+        });
     }
 
     @PluginMethod
@@ -294,6 +378,9 @@ public class BluetoothPrinterPlugin extends Plugin {
                 ensureEnabledAndList(call);
                 return;
             }
+        } else if (!hasLegacyLocationPermission()) {
+            ensureEnabledAndList(call);
+            return;
         }
         ensureEnabledAndDiscover(call);
     }
@@ -680,21 +767,30 @@ public class BluetoothPrinterPlugin extends Plugin {
     public void print(PluginCall call) {
         String text = call.getString("text");
         String address = call.getString("address");
+        int widthMm = parseWidthMm(call.getInt("widthMm", 58));
         if (text == null || text.isEmpty()) {
             call.reject("Receipt text is required");
             return;
         }
         if (needsConnectPermission()) {
-            pendingPrintTexts.put(call.getCallbackId(), text);
+            String cid = call.getCallbackId();
+            pendingPrintTexts.put(cid, text);
+            if (address != null && !address.trim().isEmpty()) {
+                pendingPrintAddresses.put(cid, address.trim());
+            }
+            pendingPrintWidths.put(cid, widthMm);
             requestPermissionForAlias("bluetoothConnect", call, "printAfterPermission");
         } else {
-            printText(call, text, address);
+            printText(call, text, address, widthMm);
         }
     }
 
     @PermissionCallback
     private void printAfterPermission(PluginCall call) {
-        String savedText = pendingPrintTexts.remove(call.getCallbackId());
+        String cid = call.getCallbackId();
+        String savedText = pendingPrintTexts.remove(cid);
+        String savedAddress = pendingPrintAddresses.remove(cid);
+        Integer savedWidth = pendingPrintWidths.remove(cid);
         if (!hasRequiredConnectPermission()) {
             call.reject("Bluetooth connect permission was denied");
             return;
@@ -704,17 +800,29 @@ public class BluetoothPrinterPlugin extends Plugin {
             text = savedText != null ? savedText : DEFAULT_TEST_RECEIPT;
         }
         String address = call.getString("address");
-        printText(call, text, address);
+        if (address == null || address.trim().isEmpty()) {
+            address = savedAddress;
+        }
+        int widthMm = parseWidthMm(savedWidth != null ? savedWidth : call.getInt("widthMm", 58));
+        printText(call, text, address, widthMm);
     }
 
     @PluginMethod
     public void testPrint(PluginCall call) {
         String address = call.getString("address");
+        String customText = call.getString("text");
+        String text = (customText != null && !customText.trim().isEmpty()) ? customText : DEFAULT_TEST_RECEIPT;
+        int widthMm = parseWidthMm(call.getInt("widthMm", 58));
         if (needsConnectPermission()) {
-            pendingPrintTexts.put(call.getCallbackId(), DEFAULT_TEST_RECEIPT);
+            String cid = call.getCallbackId();
+            pendingPrintTexts.put(cid, text);
+            if (address != null && !address.trim().isEmpty()) {
+                pendingPrintAddresses.put(cid, address.trim());
+            }
+            pendingPrintWidths.put(cid, widthMm);
             requestPermissionForAlias("bluetoothConnect", call, "printAfterPermission");
         } else {
-            printText(call, DEFAULT_TEST_RECEIPT, address);
+            printText(call, text, address, widthMm);
         }
     }
 
@@ -722,10 +830,18 @@ public class BluetoothPrinterPlugin extends Plugin {
         if (socket != null && socket.isConnected()) {
             OutputStream output = socket.getOutputStream();
             output.write(ESC_POS_INIT);
-            output.write(payload);
+            int chunkSize = 512;
+            for (int offset = 0; offset < payload.length; offset += chunkSize) {
+                int len = Math.min(chunkSize, payload.length - offset);
+                output.write(payload, offset, len);
+                output.flush();
+                if (payload.length > chunkSize) {
+                    try { Thread.sleep(12); } catch (InterruptedException ignored) {}
+                }
+            }
             output.write(ESC_POS_FEED);
             output.flush();
-            try { Thread.sleep(200); } catch (InterruptedException ignored) {}
+            try { Thread.sleep(220); } catch (InterruptedException ignored) {}
             return;
         }
         if (activeGatt != null && gattReady && activeGattWriteChar != null) {
@@ -771,11 +887,18 @@ public class BluetoothPrinterPlugin extends Plugin {
         return 0;
     }
 
-    private void printText(PluginCall call, String text, @Nullable String address) {
+    private void printText(PluginCall call, String text, @Nullable String address, int widthMm) {
         executor.execute(() -> {
             String normalized = text.replace("\r\n", "\n").replace("\n", "\r\n");
-            byte[] payload = normalized.getBytes(StandardCharsets.UTF_8);
+            byte[] payload;
             try {
+                if (containsNonAscii(normalized)) {
+                    // Render RTL Arabic text as a crisp 1-bit ESC/POS GS v 0 raster bitmap
+                    // so 58mm/80mm thermal printers print connected Arabic letters accurately.
+                    payload = renderTextToEscPosRaster(text.replace("\r\n", "\n"), widthMm);
+                } else {
+                    payload = normalized.getBytes(StandardCharsets.UTF_8);
+                }
                 ensurePrinterConnected(address);
                 try {
                     writePayloadOverCurrentTransport(payload);
@@ -787,6 +910,7 @@ public class BluetoothPrinterPlugin extends Plugin {
                 }
                 JSObject result = new JSObject();
                 result.put("printed", true);
+                result.put("rasterized", containsNonAscii(normalized));
                 result.put("address", lastConnectedAddress != null ? lastConnectedAddress : "");
                 result.put("name", lastConnectedName != null ? lastConnectedName : "");
                 call.resolve(result);
@@ -795,6 +919,109 @@ public class BluetoothPrinterPlugin extends Plugin {
                 call.reject("Unable to print receipt: " + messageOf(e), e);
             }
         });
+    }
+
+    private static boolean containsNonAscii(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) > 127) return true;
+        }
+        return false;
+    }
+
+    private static int parseWidthMm(@Nullable Integer raw) {
+        if (raw != null && raw >= 72) return 80;
+        return 58;
+    }
+
+    private static String nonEmpty(@Nullable String value, String fallback) {
+        return (value != null && !value.trim().isEmpty()) ? value : fallback;
+    }
+
+    private static String buildPrintableReceiptHtml(String text, int widthMm) {
+        String safe = TextUtils.htmlEncode(text.replace("\r\n", "\n")).replace("\n", "<br/>");
+        int cssWidth = widthMm >= 72 ? 72 : 52;
+        return "<!DOCTYPE html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"UTF-8\"/>"
+            + "<style>"
+            + "@page { margin: 2mm; }"
+            + "body { margin: 0; padding: 6px 8px; background: #fff; color: #000; font-family: sans-serif; direction: rtl; }"
+            + ".receipt { width: " + cssWidth + "mm; margin: 0 auto; font-size: 12px; line-height: 1.55; font-weight: 600; word-wrap: break-word; }"
+            + "</style></head><body><div class=\"receipt\">" + safe + "</div></body></html>";
+    }
+
+    private static byte[] renderTextToEscPosRaster(String text, int widthMm) {
+        int canvasWidth = widthMm >= 72 ? 576 : 384;
+        int paddingX = 12;
+        int paddingY = 10;
+        int contentWidth = canvasWidth - (paddingX * 2);
+        float textSize = widthMm >= 72 ? 25f : 22f;
+
+        TextPaint paint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
+        paint.setColor(Color.BLACK);
+        paint.setTextSize(textSize);
+        paint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+
+        StaticLayout layout;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            layout = StaticLayout.Builder.obtain(text, 0, text.length(), paint, contentWidth)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setTextDirection(TextDirectionHeuristics.RTL)
+                .setLineSpacing(4f, 1.05f)
+                .setIncludePad(true)
+                .build();
+        } else {
+            layout = new StaticLayout(text, paint, contentWidth, Layout.Alignment.ALIGN_CENTER, 1.05f, 4f, true);
+        }
+
+        int totalHeight = Math.max(24, layout.getHeight() + (paddingY * 2));
+        Bitmap bitmap = Bitmap.createBitmap(canvasWidth, totalHeight, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        canvas.drawColor(Color.WHITE);
+        canvas.save();
+        canvas.translate(paddingX, paddingY);
+        layout.draw(canvas);
+        canvas.restore();
+
+        try {
+            int bytesPerRow = (canvasWidth + 7) / 8;
+            int[] pixels = new int[canvasWidth * totalHeight];
+            bitmap.getPixels(pixels, 0, canvasWidth, 0, 0, canvasWidth, totalHeight);
+
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            int maxBandRows = 160;
+            for (int startY = 0; startY < totalHeight; startY += maxBandRows) {
+                int bandHeight = Math.min(maxBandRows, totalHeight - startY);
+                // ESC/POS GS v 0 raster bit image header: 1D 76 30 00 xL xH yL yH
+                out.write(0x1D);
+                out.write(0x76);
+                out.write(0x30);
+                out.write(0x00);
+                out.write(bytesPerRow & 0xFF);
+                out.write((bytesPerRow >> 8) & 0xFF);
+                out.write(bandHeight & 0xFF);
+                out.write((bandHeight >> 8) & 0xFF);
+
+                for (int y = 0; y < bandHeight; y++) {
+                    int rowOffset = (startY + y) * canvasWidth;
+                    for (int byteX = 0; byteX < bytesPerRow; byteX++) {
+                        int b = 0;
+                        for (int bit = 0; bit < 8; bit++) {
+                            int x = byteX * 8 + bit;
+                            if (x < canvasWidth) {
+                                int px = pixels[rowOffset + x];
+                                int lum = ((px >> 16) & 0xFF) * 30 + ((px >> 8) & 0xFF) * 59 + (px & 0xFF) * 11;
+                                if (lum < 16500) {
+                                    b |= (0x80 >> bit);
+                                }
+                            }
+                        }
+                        out.write(b);
+                    }
+                }
+            }
+            return out.toByteArray();
+        } finally {
+            bitmap.recycle();
+        }
     }
 
     @PluginMethod
@@ -883,6 +1110,7 @@ public class BluetoothPrinterPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         stopDiscoveryReceiver();
+        activePrintWebView = null;
         executor.execute(this::closeConnections);
         executor.shutdown();
         super.handleOnDestroy();

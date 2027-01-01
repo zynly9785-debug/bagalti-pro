@@ -22,22 +22,10 @@ import {
   Bell,
   Megaphone,
   KeyRound,
-  HardDrive,
-  LogIn,
-  History,
 } from 'lucide-react';
 import { db } from '../../../db/sqlite-simulation.ts';
 import { User, SubscriptionPackage } from '../../../types/index.ts';
 import { formatCurrency, validatePackageInput } from '../../../utils/pureLogic.ts';
-import {
-  buildUsageBreakdownLabel,
-  computeLocalStoreUsageSummary,
-  formatByteSizeAr,
-  formatLastLoginAr,
-  formatLoginCountAr,
-  type StoreUsageSummary,
-} from '../../../utils/storeUsageTelemetry.ts';
-import { loadVoiceNotes } from '../../../services/voiceNotesStore.ts';
 import { useTheme } from '../../../context/ThemeContext.tsx';
 import { grantLocalStoreTemporaryPassword } from '../../../services/authService.ts';
 
@@ -54,7 +42,6 @@ export const OwnerScreen: React.FC<OwnerScreenProps> = ({ onNavigate }) => {
   const [stores, setStores] = useState<User[]>([]);
   const [packages, setPackages] = useState<SubscriptionPackage[]>([]);
   const [stats, setStats] = useState({ trialCount: 0, paidCount: 0, totalStores: 0 });
-  const [usageByStoreId, setUsageByStoreId] = useState<Record<number, StoreUsageSummary>>({});
 
   // Store Edit / Activation Modal
   const [editingStore, setEditingStore] = useState<User | null>(null);
@@ -106,21 +93,7 @@ export const OwnerScreen: React.FC<OwnerScreenProps> = ({ onNavigate }) => {
 
   const loadAll = () => {
     const allStores = db.getAllStores();
-    const rawState = db.getRawState();
-    const usageMap: Record<number, StoreUsageSummary> = {};
-    for (const st of allStores) {
-      const notes = loadVoiceNotes(st.id);
-      const notesBytes = notes.reduce(
-        (sum, item) => sum + ((item.title?.length || 0) + (item.transcript?.length || 0)) * 2 + 128,
-        0,
-      );
-      usageMap[st.id] = computeLocalStoreUsageSummary(rawState, st.id, {
-        voiceNotesCount: notes.length,
-        voiceNotesBytes: notesBytes,
-      });
-    }
     setStores(allStores);
-    setUsageByStoreId(usageMap);
     setPackages(db.getSubscriptionPackages());
     setStats(db.getOwnerStats());
   };
@@ -349,7 +322,7 @@ export const OwnerScreen: React.FC<OwnerScreenProps> = ({ onNavigate }) => {
 
   return (
     <div className={`flex-1 flex flex-col ${theme.screenBg} ${theme.textPrimary} overflow-hidden relative`}>
-      <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between shadow-md border-b border-[#C9A961]/30">
+      <div className="bp-brand-header text-white p-3.5 flex items-center justify-between shadow-md border-b border-[#C9A961]/40">
         <div className="flex items-center gap-2">
           <button onClick={() => onNavigate('dashboard')} className="p-1 hover:bg-white/10 rounded-full">
             <ArrowRight className="w-5 h-5" />
@@ -467,20 +440,6 @@ export const OwnerScreen: React.FC<OwnerScreenProps> = ({ onNavigate }) => {
                 const isExpired = !isSuspended && daysLeft <= 0;
                 const isNearExpiry = !isSuspended && daysLeft > 0 && daysLeft <= 10;
                 const startDateTs = store.subscription_start || (store.created_at ? Date.parse(store.created_at) : undefined);
-                const usage = usageByStoreId[store.id] || {
-                  productsCount: 0,
-                  salesCount: 0,
-                  customersCount: 0,
-                  returnsCount: 0,
-                  expensesCount: 0,
-                  paymentsCount: 0,
-                  shiftsCount: 0,
-                  voiceNotesCount: 0,
-                  totalRecords: 0,
-                  estimatedBytes: 0,
-                };
-                const lastLogin = formatLastLoginAr(store.last_login_at);
-                const loginCountLabel = formatLoginCountAr(store.login_count);
 
                 return (
                   <div
@@ -525,54 +484,6 @@ export const OwnerScreen: React.FC<OwnerScreenProps> = ({ onNavigate }) => {
                         <span className={`text-xs font-bold ${daysLeft <= 0 ? 'text-[#8B2E2E]' : isNearExpiry ? 'text-amber-500' : 'text-emerald-500'}`}>
                           {daysLeft > 0 ? `${daysLeft} يوم` : 'منتهي'}
                         </span>
-                      </div>
-                    </div>
-
-                    {/* Usage Volume & Login Activity Telemetry */}
-                    <div
-                      className={`mt-2.5 grid grid-cols-2 gap-2 rounded-xl border p-2.5 ${
-                        isDarkMode ? 'border-emerald-900/60 bg-[#0F1B17]' : 'border-stone-200/90 bg-[#FAF8F3]'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <span className={`flex items-center gap-1 text-[10px] font-bold ${theme.textMuted}`}>
-                          <History className="h-3 w-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                          <span>آخر دخول</span>
-                        </span>
-                        <strong className={`mt-0.5 block text-[11px] font-extrabold ${theme.textPrimary}`}>
-                          {lastLogin.label}
-                        </strong>
-                        <span className={`block text-[9px] tabular-nums ${theme.textSecondary}`} dir="ltr">
-                          {lastLogin.detail}
-                        </span>
-                      </div>
-
-                      <div className="min-w-0 border-r border-stone-200/70 dark:border-emerald-900/50 pr-2">
-                        <span className={`flex items-center gap-1 text-[10px] font-bold ${theme.textMuted}`}>
-                          <LogIn className="h-3 w-3 text-[#C9A961] shrink-0" />
-                          <span>مرات الدخول</span>
-                        </span>
-                        <strong className={`mt-0.5 block text-[11px] font-extrabold tabular-nums ${theme.textPrimary}`}>
-                          {loginCountLabel}
-                        </strong>
-                        <span className={`block text-[9px] ${theme.textSecondary}`}>
-                          منذ إنشاء الحساب
-                        </span>
-                      </div>
-
-                      <div className="col-span-2 min-w-0 border-t border-stone-200/70 dark:border-emerald-900/50 pt-2 flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <span className={`flex items-center gap-1 text-[10px] font-bold ${theme.textMuted}`}>
-                            <HardDrive className="h-3 w-3 text-[#C9A961] shrink-0" />
-                            <span>حجم الاستخدام</span>
-                          </span>
-                          <span className={`mt-0.5 block text-[10px] ${theme.textSecondary}`}>
-                            {buildUsageBreakdownLabel(usage)}
-                          </span>
-                        </div>
-                        <strong className={`shrink-0 text-xs font-extrabold tabular-nums ${theme.textPrimary}`}>
-                          {formatByteSizeAr(usage.estimatedBytes)}
-                        </strong>
                       </div>
                     </div>
 

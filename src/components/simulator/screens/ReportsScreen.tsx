@@ -30,6 +30,7 @@ import {
   formatShareOutcomeToast,
   shareTextEverywhere,
 } from '../../../utils/nativeServices.ts';
+import { AnimatedNumber, MicroProgressBar } from '../../motion/MotionPrimitives.tsx';
 
 interface ReportsScreenProps {
   storeId: number;
@@ -202,12 +203,12 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
     }
   };
 
-  const card = 'rounded-2xl border border-[#e8e4d9] dark:border-emerald-800/70 bg-white dark:bg-[#18221E] text-gray-900 dark:text-gray-100 p-3 shadow-sm';
+  const card = 'bp-lux-card rounded-2xl border border-[#e8e4d9] dark:border-emerald-800/70 bg-white dark:bg-[#18221E] text-gray-900 dark:text-gray-100 p-3 shadow-sm';
   const dateInput = 'mt-1 w-full rounded-xl border border-[#ddd8ca] dark:border-emerald-500/55 bg-white dark:bg-[#0D1613] px-3 py-2 text-xs font-mono font-semibold text-gray-900 dark:text-gray-100 outline-none focus:border-[#0B3D2E] dark:focus:border-[#C9A961]';
 
   return (
     <div dir="rtl" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#f7f6f1] dark:bg-[#0F1715] text-gray-900 dark:text-gray-100">
-      <header className="flex items-center justify-between border-b border-[#C9A961]/30 bg-[#0B3D2E] px-3 py-3 text-white shadow-md">
+      <header className="bp-brand-header flex items-center justify-between px-3 py-3 text-white shadow-md">
         <div className="flex items-center gap-2">
           <button onClick={() => onNavigate('dashboard')} aria-label="عودة" className="rounded-full p-1 hover:bg-white/10">
             <ArrowRight className="h-5 w-5" />
@@ -234,8 +235,10 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
         <button
           type="button"
           onClick={() => setActiveTab('summary')}
-          className={`py-2 rounded-xl text-xs font-bold transition ${
-            activeTab === 'summary' ? 'bg-[#0B3D2E] text-white' : 'bg-[#f7f6f1] text-gray-700'
+          className={`bp-pressable py-2 rounded-xl text-xs font-bold transition ${
+            activeTab === 'summary'
+              ? 'bg-[#0B3D2E] text-white border border-[#C9A961]/50 shadow-xs'
+              : 'bg-[#f7f6f1] dark:bg-[#18221E] text-gray-700 dark:text-gray-200 border border-transparent dark:border-emerald-900/60'
           }`}
         >
           ملخص الأداء والمخزون
@@ -243,8 +246,10 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
         <button
           type="button"
           onClick={() => setActiveTab('drawer_reports')}
-          className={`py-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1 ${
-            activeTab === 'drawer_reports' ? 'bg-[#0B3D2E] text-white' : 'bg-[#f7f6f1] text-gray-700'
+          className={`bp-pressable py-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1 ${
+            activeTab === 'drawer_reports'
+              ? 'bg-[#0B3D2E] text-white border border-[#C9A961]/50 shadow-xs'
+              : 'bg-[#f7f6f1] dark:bg-[#18221E] text-gray-700 dark:text-gray-200 border border-transparent dark:border-emerald-900/60'
           }`}
         >
           <FileSpreadsheet className="w-3.5 h-3.5 text-[#C9A961]" />
@@ -253,13 +258,13 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
       </div>
 
       {toast && (
-        <div role="status" className="mx-3 mt-2 rounded-xl bg-gray-900 px-3 py-2 text-center text-xs font-bold text-white shadow-lg">
+        <div role="status" className="bp-scale-pop mx-3 mt-2 rounded-xl bg-gray-900 px-3 py-2 text-center text-xs font-bold text-white shadow-lg">
           {toast}
         </div>
       )}
 
       {activeTab === 'summary' ? (
-        <main className="flex-1 space-y-3 overflow-y-auto p-3 pb-5">
+        <main key="summary-tab" className="bp-enter-up flex-1 space-y-3 overflow-y-auto p-3 pb-5">
           <section className={`${card} grid grid-cols-2 gap-3`}>
             <label className="text-[11px] font-bold text-gray-600 dark:text-gray-300">
               من تاريخ
@@ -271,11 +276,11 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
             </label>
           </section>
 
-          <section className="grid grid-cols-2 gap-2">
-            <MetricCard title="إجمالي المبيعات" value={formatCurrency(totals.salesAmount)} icon={<BarChart3 className="h-4 w-4" />} tone="green" />
-            <MetricCard title="إجمالي المرتجعات" value={formatCurrency(totals.returnsAmount)} icon={<RefreshCw className="h-4 w-4" />} tone="red" />
-            <MetricCard title="مجمل الربح" value={formatCurrency(totals.grossProfit)} icon={<Wallet className="h-4 w-4" />} tone="blue" />
-            <MetricCard title="صافي الربح" value={formatCurrency(totals.estimatedProfit)} icon={<TrendingUp className="h-4 w-4" />} tone="gold" />
+          <section key={`${fromDate}-${toDate}`} className="grid grid-cols-2 gap-2">
+            <MetricCard title="إجمالي المبيعات" numericValue={totals.salesAmount} value={formatCurrency(totals.salesAmount)} icon={<BarChart3 className="h-4 w-4" />} tone="green" delayIndex={0} />
+            <MetricCard title="إجمالي المرتجعات" numericValue={totals.returnsAmount} value={formatCurrency(totals.returnsAmount)} icon={<RefreshCw className="h-4 w-4" />} tone="red" delayIndex={1} />
+            <MetricCard title="مجمل الربح" numericValue={totals.grossProfit} value={formatCurrency(totals.grossProfit)} icon={<Wallet className="h-4 w-4" />} tone="blue" delayIndex={2} />
+            <MetricCard title="صافي الربح" numericValue={totals.estimatedProfit} value={formatCurrency(totals.estimatedProfit)} icon={<TrendingUp className="h-4 w-4" />} tone="gold" delayIndex={3} />
           </section>
           <div className="grid grid-cols-2 gap-2">
             <div className={`${card} flex items-center justify-between`}>
@@ -293,13 +298,17 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
             </div>
           )}
           <div className="grid grid-cols-2 gap-2">
-            <div className={`${card} flex items-center justify-between`}>
+            <div className={`${card} bp-pressable flex items-center justify-between`}>
               <span className="text-[11px] font-semibold text-gray-600 dark:text-gray-300">عدد الفواتير</span>
-              <span className="text-lg font-extrabold font-mono text-[#0B3D2E] dark:text-[#E5C878]">{totals.count}</span>
+              <span className="text-lg font-extrabold font-mono text-[#0B3D2E] dark:text-[#E5C878]">
+                <AnimatedNumber value={totals.count} formatter={(v) => String(Math.round(v))} />
+              </span>
             </div>
-            <div className={`${card} flex items-center justify-between`}>
+            <div className={`${card} bp-pressable flex items-center justify-between`}>
               <span className="text-[11px] font-semibold text-gray-600 dark:text-gray-300">قيمة المديونيات</span>
-              <span className="text-sm font-extrabold font-mono text-[#8B2E2E] dark:text-red-300">{formatCurrency(debtTotal)}</span>
+              <span className="text-sm font-extrabold font-mono text-[#8B2E2E] dark:text-red-300">
+                <AnimatedNumber value={debtTotal} formatter={formatCurrency} />
+              </span>
             </div>
           </div>
 
@@ -307,16 +316,22 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
             <SectionTitle icon={<Package className="h-4 w-4" />} title="أكثر المنتجات مبيعاً" subtitle="مرتبة حسب الكمية المباعة" />
             {bestSellers.length ? (
               <div className="mt-2 divide-y divide-gray-100 dark:divide-emerald-900/50">
-                {bestSellers.map((item, index) => (
-                  <div key={item.id} className="flex items-center gap-2 py-2">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#edf4ef] text-[10px] font-extrabold text-[#0B3D2E] dark:text-[#E5C878]">
-                      {index + 1}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-xs font-semibold">{item.name}</span>
-                    <span className="text-left text-[10px] text-gray-500 dark:text-gray-400">{item.qty} وحدة</span>
-                    <span className="min-w-[68px] text-left text-[10px] font-bold">{formatCurrency(item.revenue)}</span>
-                  </div>
-                ))}
+                {bestSellers.map((item, index) => {
+                  const maxQty = bestSellers[0]?.qty || 1;
+                  return (
+                    <div key={item.id} className="bp-stagger-card py-2 space-y-1" style={{ '--bp-delay': `${index * 24}ms` } as React.CSSProperties}>
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#edf4ef] text-[10px] font-extrabold text-[#0B3D2E] dark:text-[#E5C878]">
+                          {index + 1}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-xs font-semibold">{item.name}</span>
+                        <span className="text-left text-[10px] text-gray-500 dark:text-gray-400">{item.qty} وحدة</span>
+                        <span className="min-w-[68px] text-left text-[10px] font-bold">{formatCurrency(item.revenue)}</span>
+                      </div>
+                      <MicroProgressBar percent={item.qty / Math.max(maxQty, 1)} tone={index === 0 ? 'gold' : 'emerald'} delayIndex={index} />
+                    </div>
+                  );
+                })}
               </div>
             ) : (
               <EmptyText>لا توجد مبيعات في هذه الفترة</EmptyText>
@@ -361,7 +376,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
             <button
               onClick={() => void handleCopy()}
               disabled={isWorking}
-              className="flex items-center justify-center gap-2 rounded-xl border border-[#0B3D2E] dark:border-[#C9A961]/70 bg-white dark:bg-[#18221E] px-3 py-2.5 text-xs font-bold text-[#0B3D2E] dark:text-[#E5C878] disabled:opacity-40"
+              className="bp-pressable flex items-center justify-center gap-2 rounded-xl border border-[#0B3D2E] dark:border-[#C9A961]/70 bg-white dark:bg-[#18221E] px-3 py-2.5 text-xs font-bold text-[#0B3D2E] dark:text-[#E5C878] disabled:opacity-40"
             >
               <Clipboard className="h-4 w-4" />
               نسخ التقرير
@@ -369,7 +384,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
             <button
               onClick={() => void handleShare()}
               disabled={isWorking}
-              className="flex items-center justify-center gap-2 rounded-xl bg-[#0B3D2E] px-3 py-2.5 text-xs font-bold text-white shadow-sm disabled:opacity-40"
+              className="bp-pressable flex items-center justify-center gap-2 rounded-xl bg-[#0B3D2E] px-3 py-2.5 text-xs font-bold text-white shadow-sm disabled:opacity-40"
             >
               <Share2 className="h-4 w-4" />
               مشاركة التقرير
@@ -381,7 +396,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
           </p>
         </main>
       ) : (
-        <main className="flex-1 space-y-3 overflow-y-auto p-3 pb-5">
+        <main key="drawer-tab" className="bp-enter-up flex-1 space-y-3 overflow-y-auto p-3 pb-5">
           {drawerReports.length === 0 ? (
             <div className={`${card} py-10 text-center`}>
               <FileSpreadsheet className="w-10 h-10 text-gray-400 mx-auto mb-2" />
@@ -464,11 +479,20 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
   );
 };
 
-const MetricCard: React.FC<{ title: string; value: string; icon: React.ReactNode; tone: 'green' | 'red' | 'blue' | 'gold' }> = ({
+const MetricCard: React.FC<{
+  title: string;
+  value: string;
+  numericValue?: number;
+  icon: React.ReactNode;
+  tone: 'green' | 'red' | 'blue' | 'gold';
+  delayIndex?: number;
+}> = ({
   title,
   value,
+  numericValue,
   icon,
   tone,
+  delayIndex = 0,
 }) => {
   const styles = {
     green: 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300',
@@ -477,12 +501,17 @@ const MetricCard: React.FC<{ title: string; value: string; icon: React.ReactNode
     gold: 'bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300',
   };
   return (
-    <div className="rounded-2xl border border-[#e8e4d9] dark:border-emerald-800/70 bg-white dark:bg-[#18221E] p-3 shadow-sm">
+    <div
+      className="bp-stagger-card bp-pressable rounded-2xl border border-[#e8e4d9] dark:border-emerald-800/70 bg-white dark:bg-[#18221E] p-3 shadow-sm"
+      style={{ '--bp-delay': `${delayIndex * 28}ms` } as React.CSSProperties}
+    >
       <div className="flex items-center justify-between">
         <span className="text-[10px] font-semibold text-gray-500 dark:text-gray-400">{title}</span>
         <span className={`rounded-lg p-1.5 ${styles[tone]}`}>{icon}</span>
       </div>
-      <div className="mt-2 text-sm font-extrabold font-mono text-gray-900 dark:text-gray-100">{value}</div>
+      <div className="mt-2 text-sm font-extrabold font-mono text-gray-900 dark:text-gray-100">
+        {typeof numericValue === 'number' ? <AnimatedNumber value={numericValue} formatter={formatCurrency} /> : value}
+      </div>
     </div>
   );
 };

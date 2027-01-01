@@ -22,8 +22,6 @@ export interface User {
   status: 'active' | 'suspended';
   suspension_reason?: string | null;
   subscription_price?: number;
-  last_login_at?: string | null;
-  login_count?: number;
 }
 
 export interface StoreNotification {
@@ -388,6 +386,7 @@ export interface SharedPreferences {
   biometric_enabled?: boolean;
   current_pin?: string;
   dark_mode?: boolean;
+  motion_mode?: 'pro' | 'light' | 'off' | 'system';
   last_phone?: string;
   username?: string;
   currency_symbol?: string;

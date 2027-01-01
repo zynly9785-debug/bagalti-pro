@@ -41,6 +41,7 @@ import { useTheme } from '../../../context/ThemeContext.tsx';
 import { useVoiceRecorder } from '../../../context/VoiceRecorderContext.tsx';
 import { formatDuration } from '../../../utils/voiceParser.ts';
 import { createLocalBackup, formatShareOutcomeToast, shareTextEverywhere } from '../../../utils/nativeServices.ts';
+import { AnimatedNumber, MicroProgressBar } from '../../motion/MotionPrimitives.tsx';
 
 interface DashboardScreenProps {
   storeId: number;
@@ -259,10 +260,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   return (
     <div className={`flex-1 flex flex-col overflow-hidden transition-colors duration-300 ${theme.screenBg}`}>
       {/* Top Toolbar */}
-      <div className="bg-[#0B3D2E] text-white px-3 py-2.5 flex flex-col gap-2 shadow-md">
+      <div className="bp-brand-header text-white px-3 py-2.5 flex flex-col gap-2 shadow-md">
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center text-[#C9A961] font-bold shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-white/10 border border-[#C9A961]/45 shadow-inner flex items-center justify-center text-[#C9A961] font-bold shrink-0">
               🏪
             </div>
             <div className="min-w-0">
@@ -371,60 +372,83 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       {/* Main Content Area */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
         <div className="grid grid-cols-2 gap-3">
-          <div className={`rounded-2xl p-3.5 border flex flex-col justify-between transition-colors duration-300 ${theme.cardBg}`}>
+          <div
+            className={`bp-stagger-card bp-pressable bp-lux-card rounded-2xl p-3.5 border border-t-2 border-t-emerald-500 flex flex-col justify-between transition-colors duration-300 ${theme.cardBg}`}
+            style={{ '--bp-delay': '0ms' } as React.CSSProperties}
+          >
             <div className="flex items-center justify-between">
               <span className={`text-xs font-semibold ${theme.textSecondary}`}>مبيعات اليوم</span>
               <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${isDarkMode ? 'bg-emerald-950 text-emerald-300' : 'bg-emerald-50 text-[#0B3D2E]'}`}>
                 <TrendingUp className="w-4 h-4" />
               </div>
             </div>
-            <div className="mt-2">
+            <div className="mt-2 space-y-1.5">
               <p className={`text-sm font-extrabold ${isDarkMode ? 'text-emerald-300' : 'text-[#0B3D2E]'}`}>
-                {formatCurrency(stats.todaySalesTotal)}
+                <AnimatedNumber value={stats.todaySalesTotal} formatter={formatCurrency} />
               </p>
+              <MicroProgressBar percent={stats.todaySalesTotal > 0 ? Math.min(1, stats.todaySalesTotal / Math.max(stats.grossSalesTotal || stats.todaySalesTotal, 1)) : 0.12} tone="emerald" delayIndex={0} />
               <p className={`text-[9px] font-semibold mt-0.5 ${isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`}>إجمالي المبيعات المسجلة</p>
             </div>
           </div>
 
-          <div className={`rounded-2xl p-3.5 border flex flex-col justify-between transition-colors duration-300 ${theme.cardBg}`}>
+          <div
+            className={`bp-stagger-card bp-pressable bp-lux-card rounded-2xl p-3.5 border border-t-2 border-t-rose-500 flex flex-col justify-between transition-colors duration-300 ${theme.cardBg}`}
+            style={{ '--bp-delay': '30ms' } as React.CSSProperties}
+          >
             <div className="flex items-center justify-between">
               <span className={`text-xs font-semibold ${theme.textSecondary}`}>إجمالي الديون</span>
               <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${isDarkMode ? 'bg-red-950 text-red-300' : 'bg-red-50 text-[#8B2E2E]'}`}>
                 <Coins className="w-4 h-4" />
               </div>
             </div>
-            <div className="mt-2">
-              <p className="text-sm font-extrabold text-[#EF4444]">{formatCurrency(stats.totalDebt)}</p>
+            <div className="mt-2 space-y-1.5">
+              <p className="text-sm font-extrabold text-[#EF4444]">
+                <AnimatedNumber value={stats.totalDebt} formatter={formatCurrency} />
+              </p>
+              <MicroProgressBar percent={stats.totalDebt > 0 ? Math.min(1, stats.totalDebt / Math.max(stats.totalDebt + stats.todaySalesTotal, 1)) : 0.08} tone="red" delayIndex={1} />
               <p className="text-[9px] text-red-400 font-semibold mt-0.5">ديون مستحقة على الزبائن</p>
             </div>
           </div>
 
-          <div className={`rounded-2xl p-3.5 border flex flex-col justify-between transition-colors duration-300 ${theme.cardBg}`}>
+          <div
+            className={`bp-stagger-card bp-pressable bp-lux-card rounded-2xl p-3.5 border border-t-2 border-t-[#C9A961] flex flex-col justify-between transition-colors duration-300 ${theme.cardBg}`}
+            style={{ '--bp-delay': '60ms' } as React.CSSProperties}
+          >
             <div className="flex items-center justify-between">
               <span className={`text-xs font-semibold ${theme.textSecondary}`}>عدد الفواتير</span>
               <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${isDarkMode ? 'bg-amber-950 text-[#C9A961]' : 'bg-amber-50 text-[#C9A961]'}`}>
                 <Receipt className="w-4 h-4" />
               </div>
             </div>
-            <div className="mt-2">
+            <div className="mt-2 space-y-1.5">
               <p className={`text-base font-extrabold ${theme.textPrimary}`}>
-                {stats.invoiceCount} <span className={`text-xs font-normal ${theme.textSecondary}`}>فاتورة</span>
+                <AnimatedNumber value={stats.invoiceCount} formatter={(v) => String(Math.round(v))} />{' '}
+                <span className={`text-xs font-normal ${theme.textSecondary}`}>فاتورة</span>
               </p>
+              <MicroProgressBar percent={stats.invoiceCount > 0 ? Math.min(1, stats.invoiceCount / 25) : 0.1} tone="gold" delayIndex={2} />
               <p className="text-[9px] text-[#C9A961] font-semibold mt-0.5">فواتير اليوم الصادرة</p>
             </div>
           </div>
 
-          <div className={`rounded-2xl p-3.5 border flex flex-col justify-between transition-colors duration-300 ${theme.cardBg}`}>
+          <div
+            className={`bp-stagger-card bp-pressable bp-lux-card rounded-2xl p-3.5 border border-t-2 border-t-sky-500 flex flex-col justify-between transition-colors duration-300 ${theme.cardBg}`}
+            style={{ '--bp-delay': '90ms' } as React.CSSProperties}
+          >
             <div className="flex items-center justify-between">
               <span className={`text-xs font-semibold ${theme.textSecondary}`}>صافي الربح</span>
               <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${isDarkMode ? 'bg-emerald-950 text-emerald-300' : 'bg-emerald-50 text-[#0B3D2E]'}`}>
                 <Coins className="w-4 h-4" />
               </div>
             </div>
-            <div className="mt-2">
+            <div className="mt-2 space-y-1.5">
               <p className={`text-sm font-extrabold ${stats.netProfit < 0 ? 'text-red-500' : (isDarkMode ? 'text-emerald-300' : 'text-[#0B3D2E]')}`}>
-                {formatCurrency(stats.netProfit)}
+                <AnimatedNumber value={stats.netProfit} formatter={formatCurrency} />
               </p>
+              <MicroProgressBar
+                percent={stats.todaySalesTotal > 0 ? Math.min(1, Math.max(0.1, stats.netProfit / stats.todaySalesTotal)) : 0.15}
+                tone={stats.netProfit < 0 ? 'red' : 'blue'}
+                delayIndex={3}
+              />
               <p className={`text-[9px] font-semibold mt-0.5 ${isDarkMode ? 'text-emerald-400' : 'text-emerald-800'}`}>
                 صافي الربح (مجمل: {formatCurrency(stats.grossProfit)})
               </p>
@@ -436,7 +460,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <button
           type="button"
           onClick={() => setIsTodayOperationsOpen(true)}
-          className="w-full rounded-2xl bg-gradient-to-r from-[#0B3D2E] to-[#135742] text-white p-3.5 shadow-md flex items-center justify-between border-2 border-[#C9A961]/60 hover:brightness-105 active:scale-[0.99] transition"
+          className="bp-enter-up bp-pressable bp-sheen-btn w-full rounded-2xl bg-gradient-to-r from-[#082C59] via-[#0B3D2E] to-[#135742] text-white p-3.5 shadow-md flex items-center justify-between border-2 border-[#C9A961]/60 hover:brightness-105 transition"
+          style={{ '--bp-delay': '80ms' } as React.CSSProperties}
         >
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-[#E5C878] shrink-0 shadow-inner">
@@ -457,7 +482,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
         {/* Quick Voice Recording Bar */}
         <div
-          className={`flex items-center gap-2 rounded-2xl border p-2.5 transition-colors ${theme.cardBg}`}
+          className={`bp-enter-up flex items-center gap-2 rounded-2xl border p-2.5 transition-colors ${theme.cardBg}`}
+          style={{ '--bp-delay': '100ms' } as React.CSSProperties}
         >
           <button
             type="button"
@@ -503,7 +529,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         </div>
 
         {expiringProducts.length > 0 && (
-          <div className={`border rounded-2xl p-3 flex items-center justify-between text-xs ${isDarkMode ? 'bg-amber-950/40 border-amber-800 text-amber-200' : 'bg-amber-50 border-amber-300 text-amber-900'}`}>
+          <div className={`bp-alert-breathe border rounded-2xl p-3 flex items-center justify-between text-xs ${isDarkMode ? 'bg-amber-950/40 border-amber-800 text-amber-200' : 'bg-amber-50 border-amber-300 text-amber-900'}`}>
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0" />
               <div>
@@ -513,7 +539,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             </div>
             <button
               onClick={() => onNavigate('inventory')}
-              className="bg-amber-600 hover:bg-amber-700 text-white font-bold px-2.5 py-1 rounded-xl text-[11px] shrink-0 transition"
+              className="bp-pressable bg-amber-600 hover:bg-amber-700 text-white font-bold px-2.5 py-1 rounded-xl text-[11px] shrink-0 transition"
             >
               معاينة
             </button>
@@ -524,9 +550,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <div className="grid grid-cols-3 gap-2">
           <button
             onClick={() => onNavigate('pos')}
-            className={`p-2.5 rounded-xl border text-center transition flex flex-col items-center ${
+            className={`bp-stagger-card bp-pressable bp-lux-card p-2.5 rounded-xl border text-center transition flex flex-col items-center ${
               isDarkMode ? 'bg-[#18221E] border-emerald-900/60 hover:bg-[#1e2d27] text-gray-200' : 'bg-white border-gray-200 hover:bg-emerald-50 text-gray-800'
             }`}
+            style={{ '--bp-delay': '20ms' } as React.CSSProperties}
           >
             <ShoppingCart className={`w-5 h-5 mb-1 ${isDarkMode ? 'text-emerald-400' : 'text-[#0B3D2E]'}`} />
             <span className="text-[11px] font-bold">فاتورة بيع</span>
@@ -534,9 +561,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
           <button
             onClick={() => onNavigate('addProduct')}
-            className={`p-2.5 rounded-xl border text-center transition flex flex-col items-center ${
+            className={`bp-stagger-card bp-pressable bp-lux-card p-2.5 rounded-xl border text-center transition flex flex-col items-center ${
               isDarkMode ? 'bg-[#18221E] border-emerald-900/60 hover:bg-[#1e2d27] text-gray-200' : 'bg-white border-gray-200 hover:bg-emerald-50 text-gray-800'
             }`}
+            style={{ '--bp-delay': '40ms' } as React.CSSProperties}
           >
             <PlusCircle className="w-5 h-5 text-[#C9A961] mb-1" />
             <span className="text-[11px] font-bold">إضافة صنف</span>
@@ -544,9 +572,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
           <button
             onClick={() => onNavigate('returns')}
-            className={`p-2.5 rounded-xl border text-center transition flex flex-col items-center ${
+            className={`bp-stagger-card bp-pressable bp-lux-card p-2.5 rounded-xl border text-center transition flex flex-col items-center ${
               isDarkMode ? 'bg-[#18221E] border-emerald-900/60 hover:bg-[#1e2d27] text-gray-200' : 'bg-white border-gray-200 hover:bg-emerald-50 text-gray-800'
             }`}
+            style={{ '--bp-delay': '60ms' } as React.CSSProperties}
           >
             <RotateCcw className="w-5 h-5 text-[#EF4444] mb-1" />
             <span className="text-[11px] font-bold">المرتجعات</span>
@@ -554,9 +583,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
           <button
             onClick={() => onNavigate('reports')}
-            className={`p-2.5 rounded-xl border text-center transition flex flex-col items-center ${
+            className={`bp-stagger-card bp-pressable bp-lux-card p-2.5 rounded-xl border text-center transition flex flex-col items-center ${
               isDarkMode ? 'bg-[#18221E] border-emerald-900/60 text-gray-200' : 'bg-white border-gray-200 text-gray-800'
             }`}
+            style={{ '--bp-delay': '80ms' } as React.CSSProperties}
           >
             <FileSpreadsheet className="w-5 h-5 text-[#C9A961] mb-1" />
             <span className="text-[11px] font-bold">التقارير</span>
@@ -564,9 +594,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
           <button
             onClick={() => onNavigate('expenses')}
-            className={`p-2.5 rounded-xl border text-center transition flex flex-col items-center ${
+            className={`bp-stagger-card bp-pressable bp-lux-card p-2.5 rounded-xl border text-center transition flex flex-col items-center ${
               isDarkMode ? 'bg-[#18221E] border-emerald-900/60 text-gray-200' : 'bg-white border-gray-200 text-gray-800'
             }`}
+            style={{ '--bp-delay': '100ms' } as React.CSSProperties}
           >
             <Receipt className="w-5 h-5 text-red-500 mb-1" />
             <span className="text-[11px] font-bold">المصروفات</span>
@@ -575,9 +606,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <button
             type="button"
             onClick={() => setIsCalcOpen(true)}
-            className={`p-2.5 rounded-xl border text-center transition flex flex-col items-center ${
+            className={`bp-stagger-card bp-pressable bp-lux-card p-2.5 rounded-xl border text-center transition flex flex-col items-center ${
               isDarkMode ? 'bg-[#18221E] border-emerald-900/60 text-gray-200 hover:bg-[#1e2d27]' : 'bg-white border-gray-200 text-gray-800 hover:bg-emerald-50'
             }`}
+            style={{ '--bp-delay': '120ms' } as React.CSSProperties}
           >
             <Calculator className="w-5 h-5 text-emerald-600 mb-1" />
             <span className="text-[11px] font-bold">آلة حاسبة</span>
@@ -585,7 +617,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         </div>
 
         {/* Recent Invoices List */}
-        <div className={`rounded-2xl p-4 border transition-colors duration-300 ${theme.cardBg}`}>
+        <div className={`bp-enter-up rounded-2xl p-4 border transition-colors duration-300 ${theme.cardBg}`} style={{ '--bp-delay': '110ms' } as React.CSSProperties}>
           <div className="flex items-center justify-between mb-3">
             <h3 className={`font-bold text-xs flex items-center gap-1.5 ${theme.textPrimary}`}>
               <Clock className="w-4 h-4 text-[#C9A961]" />
@@ -603,8 +635,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <p className={`text-xs text-center py-4 ${theme.textMuted}`}>لا توجد فواتير مسجلة اليوم حتى الآن</p>
           ) : (
             <div className="space-y-2">
-              {recentSales.map((s) => (
-                <div key={s.id} className={`p-2.5 rounded-xl flex items-center justify-between text-xs border ${theme.secondaryBox}`}>
+              {recentSales.map((s, idx) => (
+                <div
+                  key={s.id}
+                  className={`bp-stagger-card bp-pressable bp-fast-item p-2.5 rounded-xl flex items-center justify-between text-xs border ${theme.secondaryBox}`}
+                  style={{ '--bp-delay': `${Math.min(idx, 5) * 24}ms` } as React.CSSProperties}
+                >
                   <div>
                     <div className="flex items-center gap-2">
                       <span className={`font-bold ${theme.textPrimary}`}>فاتورة #{s.id}</span>

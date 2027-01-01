@@ -157,7 +157,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
 
   return (
     <div className={`flex-1 flex flex-col overflow-hidden relative ${theme.screenBg} ${theme.textPrimary}`}>
-      <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between shadow-md border-b border-[#C9A961]/30">
+      <div className="bp-brand-header text-white p-3.5 flex items-center justify-between shadow-md">
         <div className="flex items-center gap-2">
           <button onClick={() => onNavigate('dashboard')} className="p-1 hover:bg-white/10 rounded-full" aria-label="رجوع">
             <ArrowRight className="w-5 h-5" />

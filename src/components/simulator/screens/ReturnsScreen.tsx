@@ -26,7 +26,7 @@ import { db } from '../../../db/sqlite-simulation.ts';
 import { Sale, SaleItem, Product, Customer, ReturnItem, ReturnRefundMethod, ReturnProductCondition } from '../../../types/index.ts';
 import { formatCurrency } from '../../../utils/pureLogic.ts';
 import { shareTextEverywhere, formatShareOutcomeToast } from '../../../utils/nativeServices.ts';
-import { printReceiptOverBluetooth, translateBluetoothError } from '../../../services/bluetoothPrinter.ts';
+import { printReceiptOverBluetooth, systemPrintReceipt, translateBluetoothError } from '../../../services/bluetoothPrinter.ts';
 import { useTheme } from '../../../context/ThemeContext.tsx';
 
 interface ReturnsScreenProps {
@@ -681,13 +681,24 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
 
   const handlePrintReturn = async (ret: ReturnItem) => {
     const prefs = db.getSharedPreferences();
+    const widthMm = prefs.receipt_width_mm === '80' ? 80 : 58;
+    const text = buildReturnReceiptText(ret);
     if (!prefs.thermal_printer_address) {
-      showNotice('لا توجد طابعة حرارية مقترنة. اربط الطابعة من الإعدادات أولاً.', 'info', 4500);
+      try {
+        const res = await systemPrintReceipt({
+          text,
+          jobName: `إيصال مرتجع RET-${ret.id}`,
+          widthMm,
+        });
+        showNotice(res.message, 'success');
+      } catch (err) {
+        showNotice(translateBluetoothError(err), 'error', 5000);
+      }
       return;
     }
     try {
-      await printReceiptOverBluetooth(prefs.thermal_printer_address, buildReturnReceiptText(ret));
-      showNotice(`تم إرسال إيصال RET-${ret.id} إلى الطابعة الحرارية.`, 'success');
+      await printReceiptOverBluetooth(prefs.thermal_printer_address, text, { widthMm });
+      showNotice(`تم إرسال إيصال RET-${ret.id} فعلياً إلى الطابعة الحرارية.`, 'success');
     } catch (err) {
       showNotice(translateBluetoothError(err), 'error', 5000);
     }
@@ -710,7 +721,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
   return (
     <div className={`flex-1 flex flex-col ${theme.screenBg} ${theme.textPrimary} overflow-hidden relative`}>
       {/* Header */}
-      <div className="bg-[#0B3D2E] text-white px-2 py-2 flex items-center justify-between shadow-md border-b border-[#C9A961]/30">
+      <div className="bp-brand-header text-white px-2 py-2 flex items-center justify-between shadow-md">
         <div className="flex items-center gap-1">
           <button
             type="button"

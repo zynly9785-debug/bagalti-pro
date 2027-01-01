@@ -6,6 +6,7 @@ import {
   openBluetoothSettingsAction,
   printReceiptOverBluetooth,
   searchPairedPrintersAction,
+  systemPrintReceipt,
   testPrintBluetoothPrinterAction,
   translateBluetoothError,
 } from './bluetoothPrinter.ts';
@@ -200,4 +201,97 @@ test('testPrintBluetoothPrinterAction and printReceiptOverBluetooth write ESC/PO
   // MAC validation works strictly
   assert.equal(isValidBluetoothMacAddress('00:11:22:33:44:55'), true);
   assert.equal(isValidBluetoothMacAddress('invalid-mac'), false);
+});
+
+test('systemPrintReceipt invokes native Android PrintManager with paper width and falls back cleanly in browser', async () => {
+  const captured: {
+    payload?: { text?: string; html?: string; jobName?: string; widthMm?: number };
+  } = {};
+  const nativeRes = await systemPrintReceipt(
+    { text: 'فاتورة اختبار', jobName: 'Test-1', widthMm: 80 },
+    {
+      isNative: true,
+      plugin: {
+        openBluetoothSettings: async () => undefined,
+        listPairedDevices: async () => ({ devices: [] }),
+        connect: async () => ({ name: '', address: '' }),
+        systemPrint: async (opts) => {
+          captured.payload = opts;
+          return { started: true };
+        },
+      },
+    },
+  );
+  assert.equal(nativeRes.ok, true);
+  assert.equal(nativeRes.mode, 'native_print');
+  assert.equal(captured.payload?.widthMm, 80);
+  assert.equal(captured.payload?.text, 'فاتورة اختبار');
+  assert.equal(captured.payload?.jobName, 'Test-1');
+
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  let browserPrinted = false;
+  (globalThis as Record<string, unknown>).window = {
+    print: () => {
+      browserPrinted = true;
+    },
+  };
+  try {
+    const webRes = await systemPrintReceipt({ text: 'إيصال', widthMm: 58 }, { isNative: false });
+    assert.equal(webRes.ok, true);
+    assert.equal(webRes.mode, 'browser_print');
+    assert.equal(browserPrinted, true);
+  } finally {
+    (globalThis as Record<string, unknown>).window = prevWindow;
+  }
+});
+
+test('native testPrint and printReceiptOverBluetooth forward widthMm and Arabic test text', async () => {
+  const captured: {
+    testPrintArgs?: { address?: string; text?: string; widthMm?: number };
+    printArgs?: { address?: string; text: string; widthMm?: number };
+  } = {};
+  const plugin = {
+    openBluetoothSettings: async () => undefined,
+    listPairedDevices: async () => ({ devices: [] }),
+    connect: async ({ address }: { address: string }) => ({ name: 'XP-80', address }),
+    testPrint: async (opts: { address?: string; text?: string; widthMm?: number }) => {
+      captured.testPrintArgs = opts;
+      return { printed: true, name: 'XP-80', address: opts.address };
+    },
+    print: async (opts: { text: string; address?: string; widthMm?: number }) => {
+      captured.printArgs = opts;
+      return { printed: true };
+    },
+  };
+
+  const testRes = await testPrintBluetoothPrinterAction('AA:BB:CC:DD:EE:FF', {
+    isNative: true,
+    plugin,
+    storeName: 'بقالة النخبة',
+    widthMm: 80,
+  });
+  assert.equal(testRes.ok, true);
+  assert.equal(testRes.mode, 'native');
+  assert.equal(captured.testPrintArgs?.widthMm, 80);
+  assert.equal(captured.testPrintArgs?.address, 'AA:BB:CC:DD:EE:FF');
+  assert.match(captured.testPrintArgs?.text || '', /بقالة النخبة/);
+
+  const blockedRes = await testPrintBluetoothPrinterAction('', {
+    isNative: true,
+    plugin,
+    storeName: 'بقالة النخبة',
+    widthMm: 58,
+  });
+  assert.equal(blockedRes.ok, false);
+  assert.equal(blockedRes.mode, 'blocked');
+  assert.match(blockedRes.receiptText || '', /بقالة النخبة/);
+
+  await printReceiptOverBluetooth('AA:BB:CC:DD:EE:FF', 'فاتورة بيع #12', {
+    isNative: true,
+    plugin,
+    widthMm: 80,
+  });
+  assert.equal(captured.printArgs?.widthMm, 80);
+  assert.equal(captured.printArgs?.address, 'AA:BB:CC:DD:EE:FF');
+  assert.equal(captured.printArgs?.text, 'فاتورة بيع #12');
 });

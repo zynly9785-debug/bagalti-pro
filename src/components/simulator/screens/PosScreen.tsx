@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   ArrowRight,
   Scan,
@@ -47,6 +47,7 @@ import { WhatsAppShareModal } from '../WhatsAppShareModal.tsx';
 import { SmartQuantityKeypad } from '../pos/SmartQuantityKeypad.tsx';
 import { FreeInvoiceModal } from '../pos/FreeInvoiceModal.tsx';
 import { useTheme } from '../../../context/ThemeContext.tsx';
+import { AnimatedNumber, LocalLottieSuccess } from '../../motion/MotionPrimitives.tsx';
 
 interface PosScreenProps {
   storeId: number;
@@ -101,6 +102,11 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
   const [parkedSales, setParkedSales] = useState<ParkedSale[]>([]);
   const [quickProducts, setQuickProducts] = useState<Product[]>([]);
   const [showQuickManager, setShowQuickManager] = useState(false);
+  const [lastAddedProductId, setLastAddedProductId] = useState<number | null>(null);
+  const quickManagerProducts = useMemo(
+    () => (showQuickManager ? db.getProducts(storeId) : []),
+    [showQuickManager, storeId],
+  );
 
   // Post-sale completion modal
   const [completedSaleData, setCompletedSaleData] = useState<{
@@ -195,6 +201,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
           },
         ];
       });
+      setLastAddedProductId(product.id);
+      window.setTimeout(() => {
+        setLastAddedProductId((cur) => (cur === product.id ? null : cur));
+      }, 650);
       showToast(`✅ أضيف للسلة: ${product.name}`);
     },
     [showToast],
@@ -613,7 +623,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
   return (
     <div className={`h-full min-h-0 flex-1 flex flex-col overflow-hidden transition-colors duration-300 ${theme.screenBg}`}>
       {/* POS Toolbar */}
-      <div className="bg-[#0B3D2E] text-white p-2.5 flex items-center justify-between gap-1.5 shadow-md">
+      <div className="bp-brand-header text-white p-2.5 flex items-center justify-between gap-1.5 shadow-md">
         <div className="flex items-center gap-1.5 min-w-0">
           <button
             onClick={() => {
@@ -861,14 +871,14 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
               addProductDirectly(p, 1);
               setKeypadProduct(p);
             }}
-            className={`shrink-0 rounded-lg px-2 py-0.5 text-[11px] font-bold border ${isDarkMode ? "bg-[#121D19] border-emerald-600/60 text-emerald-200" : "bg-white border-emerald-200 text-[#0B3D2E]"}`}
+            className={`bp-pressable shrink-0 rounded-lg px-2 py-0.5 text-[11px] font-bold border ${isDarkMode ? "bg-[#121D19] border-emerald-600/60 text-emerald-200 hover:bg-emerald-950/70" : "bg-white border-emerald-200 text-[#0B3D2E] hover:bg-emerald-50"}`}
           >
             {p.name}
           </button>
         ))}
         <button
           onClick={() => setShowQuickManager(true)}
-          className="shrink-0 rounded-lg px-2 py-0.5 text-[10px] font-bold border bg-[#0B3D2E] text-[#C9A961]"
+          className="bp-pressable shrink-0 rounded-lg px-2 py-0.5 text-[10px] font-bold border bg-[#0B3D2E] text-[#C9A961]"
         >
           إدارة الأصناف السريعة
         </button>
@@ -1027,7 +1037,9 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
             <div
               key={item.product.id}
               onClick={() => setKeypadProduct(item.product)}
-              className={`rounded-xl p-2.5 border flex items-center justify-between cursor-pointer transition-colors ${
+              className={`bp-enter-up bp-fast-item rounded-xl p-2.5 border flex items-center justify-between cursor-pointer transition-colors ${
+                lastAddedProductId === item.product.id ? 'bp-soft-flash ' : ''
+              }${
                 keypadProduct?.id === item.product.id
                   ? 'border-[#C9A961] ring-1 ring-[#C9A961]/50 ' + theme.cardBg
                   : theme.cardBg
@@ -1043,7 +1055,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
               <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
                 <button
                   onClick={() => updateCartItemQty(item.product.id, -1)}
-                  className={`w-6 h-6 rounded-lg flex items-center justify-center transition ${
+                  className={`bp-pressable w-6 h-6 rounded-lg flex items-center justify-center transition ${
                     isDarkMode ? 'bg-[#141F1A] hover:bg-[#1f2e27] text-gray-300' : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
                   }`}
                 >
@@ -1052,14 +1064,14 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
                 <button
                   type="button"
                   onClick={() => setKeypadProduct(item.product)}
-                  className={`min-w-7 px-1 text-center font-bold font-mono text-xs underline decoration-dotted ${theme.textPrimary}`}
+                  className={`bp-pressable min-w-7 px-1 text-center font-bold font-mono text-xs underline decoration-dotted ${theme.textPrimary}`}
                   title="اضغط لفتح لوحة الكمية الذكية"
                 >
                   {item.qty}
                 </button>
                 <button
                   onClick={() => updateCartItemQty(item.product.id, 1)}
-                  className={`w-6 h-6 rounded-lg flex items-center justify-center font-bold transition ${
+                  className={`bp-pressable w-6 h-6 rounded-lg flex items-center justify-center font-bold transition ${
                     isDarkMode ? 'bg-emerald-950 text-emerald-300 hover:bg-emerald-900' : 'bg-emerald-50 hover:bg-emerald-100 text-[#0B3D2E]'
                   }`}
                 >
@@ -1067,7 +1079,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
                 </button>
                 <button
                   onClick={() => removeCartItem(item.product.id)}
-                  className="w-6 h-6 rounded-lg hover:bg-red-950/40 text-red-400 flex items-center justify-center ml-1 transition"
+                  className="bp-pressable w-6 h-6 rounded-lg hover:bg-red-950/40 text-red-400 flex items-center justify-center ml-1 transition"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -1093,7 +1105,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
             <div className="flex items-baseline gap-1.5">
               <span className={`text-[11px] font-bold ${theme.textSecondary}`}>الإجمالي:</span>
               <span className={`text-base font-black font-mono ${isDarkMode ? 'text-emerald-300' : 'text-[#0B3D2E]'}`}>
-                {formatCurrency(totalAmount)}
+                <AnimatedNumber value={totalAmount} formatter={formatCurrency} durationMs={180} />
               </span>
               {remainingAmount > 0 && (
                 <span className="text-[10px] font-mono font-bold text-red-500">
@@ -1248,7 +1260,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
           <button
             onClick={handleParkSale}
             disabled={cart.length === 0}
-            className={`col-span-1 border py-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1 disabled:opacity-40 transition ${
+            className={`bp-pressable col-span-1 border py-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1 disabled:opacity-40 transition ${
               isDarkMode ? 'bg-[#141F1A] hover:bg-[#1a2822] text-amber-300 border-amber-900/60' : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
             }`}
           >
@@ -1259,14 +1271,14 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
           <button
             onClick={handleCompleteSale}
             disabled={isRestricted || cart.length === 0}
-            className={`col-span-3 py-2 rounded-xl font-bold text-xs shadow-md transition flex items-center justify-center gap-2 ${
+            className={`bp-pressable col-span-3 py-2 rounded-xl font-bold text-xs shadow-md transition flex items-center justify-center gap-2 ${
               isRestricted
                 ? 'bg-gray-700 text-gray-400 cursor-not-allowed'
                 : cart.length === 0
                   ? isDarkMode
                     ? 'bg-gray-800 text-gray-500 cursor-not-allowed'
                     : 'bg-gray-300 text-gray-500 cursor-not-allowed'
-                  : 'bg-[#0B3D2E] text-white hover:bg-[#06231A]'
+                  : 'bp-sheen-btn bg-gradient-to-r from-[#082C59] via-[#0B3D2E] to-[#135742] text-white border border-[#C9A961]/55 hover:brightness-110'
             }`}
           >
             <CheckCircle2 className="w-4 h-4 text-[#C9A961]" />
@@ -1320,7 +1332,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
             <h3 className={`font-bold ${isDarkMode ? 'text-[#E5C878]' : 'text-[#0B3D2E]'}`}>حدد أصنافك السريعة</h3>
             <p className="text-xs text-gray-500">اضغط الصنف لإضافته أو إزالته من شريط البيع.</p>
             <div className="max-h-72 overflow-auto space-y-1">
-              {db.getProducts(storeId).map((p) => (
+              {quickManagerProducts.map((p) => (
                 <button
                   key={p.id}
                   onClick={() => setQuickProducts(db.toggleQuickProduct(storeId, p.id))}
@@ -1394,10 +1406,8 @@ export const PosScreen: React.FC<PosScreenProps> = ({ storeId, isSuspended, onNa
       {completedSaleData && (
         <div data-modal-overlay="true" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-xs overflow-y-auto overscroll-contain">
           <div className={`${theme.cardBg} rounded-3xl w-full max-w-xs p-5 shadow-2xl border-2 border-emerald-600 text-center space-y-3`}>
-            <div className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto ${isDarkMode ? 'bg-emerald-950/70 text-emerald-300' : 'bg-emerald-100 text-[#0B3D2E]'}`}>
-              <CheckCircle2 className="w-7 h-7 text-[#0B3D2E]" />
-            </div>
-            <h3 className={`font-bold text-base ${isDarkMode ? 'text-emerald-300' : 'text-[#0B3D2E]'}`}>تم حفظ الفاتورة بنجاح!</h3>
+            <LocalLottieSuccess size={58} variant="emerald" />
+            <h3 className={`bp-enter-up font-bold text-base ${isDarkMode ? 'text-emerald-300' : 'text-[#0B3D2E]'}`}>تم حفظ الفاتورة بنجاح!</h3>
             <p className="text-xs text-gray-600 font-mono">رقم الفاتورة: #{completedSaleData.saleId}</p>
             {completedSaleData.customerName && (
               <p className="text-xs font-bold text-emerald-800 bg-emerald-50 py-1 rounded-lg">العميل: {completedSaleData.customerName}</p>

@@ -51,6 +51,7 @@ import { PaymentReceiptModal } from '../customers/PaymentReceiptModal.tsx';
 import { CustomerCard } from '../customers/CustomerCard.tsx';
 import { ShareMenuModal } from '../customers/ShareMenuModal.tsx';
 import { OutboxQueueModal } from '../customers/OutboxQueueModal.tsx';
+import { AnimatedNumber } from '../../motion/MotionPrimitives.tsx';
 
 interface Props {
   storeId: number;
@@ -120,6 +121,14 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
   const [archiveConfirmCustomer, setArchiveConfirmCustomer] = useState<Customer | null>(null);
   const [deleteConfirmCustomer, setDeleteConfirmCustomer] = useState<Customer | null>(null);
   const [isOutboxOpen, setIsOutboxOpen] = useState(false);
+  const [recentUpdatedCustomerId, setRecentUpdatedCustomerId] = useState<number | null>(null);
+
+  const flashUpdatedCustomer = useCallback((customerId: number) => {
+    setRecentUpdatedCustomerId(customerId);
+    window.setTimeout(() => {
+      setRecentUpdatedCustomerId((cur) => (cur === customerId ? null : cur));
+    }, 1000);
+  }, []);
 
   const notify = useCallback((text: string) => {
     setToast(text);
@@ -215,7 +224,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
   }) => {
     if (isRestricted) return;
     if (customerFormState.mode === 'add') {
-      db.insertCustomer(storeId, payload.name, payload.phone, payload.openingBalance, {
+      const inserted = db.insertCustomer(storeId, payload.name, payload.phone, payload.openingBalance, {
         credit_limit: payload.creditLimit,
         category: payload.category,
         next_due_at: payload.nextDueAt,
@@ -223,9 +232,11 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       });
       setCustomerFormState({ open: false, mode: 'add' });
       load();
+      if (inserted?.id) flashUpdatedCustomer(inserted.id);
       notify('تم حفظ العميل وإضافته إلى القائمة والإحصائيات');
     } else if (customerFormState.customer) {
-      db.updateCustomer(storeId, customerFormState.customer.id, {
+      const updatedId = customerFormState.customer.id;
+      db.updateCustomer(storeId, updatedId, {
         name: payload.name,
         phone: payload.phone,
         opening_balance: payload.openingBalance,
@@ -237,6 +248,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       });
       setCustomerFormState({ open: false, mode: 'add' });
       load();
+      flashUpdatedCustomer(updatedId);
       notify('تم تحديث بيانات العميل وإعادة احتساب الأرصدة');
     }
   };
@@ -262,6 +274,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
     }
     setCreditInvoiceState({ open: false, fixedCustomer: null });
     load();
+    flashUpdatedCustomer(result.customer.id);
     notify(
       result.customerCreated
         ? `تم فتح حساب للعميل ${result.customer.name} وحفظ الفاتورة الآجلة #${result.sale.id}`
@@ -311,6 +324,7 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
     const updatedCustomer = db.getCustomerById(storeId, paymentCustomer.id) || paymentCustomer;
     setPaymentCustomer(null);
     load();
+    flashUpdatedCustomer(updatedCustomer.id);
     if ((payment.credit_added_amount || 0) > 0) {
       notify(
         (payment.debt_applied_amount || 0) > 0
@@ -428,13 +442,19 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
     });
   };
 
-  const statCards: Array<{ label: string; value: string | number; accent?: string }> = [
-    { label: 'إجمالي العملاء', value: cardStats.totalCustomers },
-    { label: 'إجمالي الديون', value: formatCurrency(cardStats.totalDebt), accent: 'text-red-500' },
-    { label: 'ديون قريبة', value: formatCurrency(cardStats.soonDebt), accent: 'text-amber-500' },
-    { label: 'ديون متأخرة', value: formatCurrency(cardStats.overdueDebt), accent: 'text-red-500' },
-    { label: 'المحصل', value: formatCurrency(cardStats.collected), accent: 'text-emerald-500' },
-    { label: 'المتعثرون', value: cardStats.troubledCount, accent: 'text-purple-500' },
+  const statCards: Array<{
+    label: string;
+    value: string | number;
+    numeric: number;
+    isCurrency: boolean;
+    accent?: string;
+  }> = [
+    { label: 'إجمالي العملاء', value: cardStats.totalCustomers, numeric: cardStats.totalCustomers, isCurrency: false },
+    { label: 'إجمالي الديون', value: formatCurrency(cardStats.totalDebt), numeric: cardStats.totalDebt, isCurrency: true, accent: 'text-red-500' },
+    { label: 'ديون قريبة', value: formatCurrency(cardStats.soonDebt), numeric: cardStats.soonDebt, isCurrency: true, accent: 'text-amber-500' },
+    { label: 'ديون متأخرة', value: formatCurrency(cardStats.overdueDebt), numeric: cardStats.overdueDebt, isCurrency: true, accent: 'text-red-500' },
+    { label: 'المحصل', value: formatCurrency(cardStats.collected), numeric: cardStats.collected, isCurrency: true, accent: 'text-emerald-500' },
+    { label: 'المتعثرون', value: cardStats.troubledCount, numeric: cardStats.troubledCount, isCurrency: false, accent: 'text-purple-500' },
   ];
 
   const filterButtons: Array<[CustomerFilter, string]> = [
@@ -462,8 +482,8 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
 
   return (
     <div className={`relative flex-1 h-full min-h-0 flex flex-col ${theme.screenBg} ${theme.textPrimary} overflow-hidden`}>
-      {/* Compact Green Header */}
-      <header className="bg-[#0B3D2E] text-white px-2.5 py-1.5 space-y-1.5 border-b border-[#C9A961]/30 shadow-sm shrink-0">
+      {/* Compact Brand Header */}
+      <header className="bp-brand-header text-white px-2.5 py-1.5 space-y-1.5 shadow-sm shrink-0">
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5 min-w-0">
             <button
@@ -626,14 +646,18 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
       <main className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2 space-y-2 pb-20">
         {/* Top 6 Compact Live Stat Cards (scroll smoothly with list) */}
         <section aria-label="إحصائيات العملاء والديون" className="grid grid-cols-3 gap-1.5">
-          {statCards.map((card) => (
+          {statCards.map((card, idx) => (
             <div
               key={card.label}
-              className={`${theme.cardBg} border ${theme.borderColor} rounded-lg px-1.5 py-1 text-center shadow-2xs min-w-0`}
+              className={`bp-stagger-card bp-pressable bp-lux-card ${theme.cardBg} border ${theme.borderColor} rounded-lg px-1.5 py-1 text-center shadow-2xs min-w-0`}
+              style={{ '--bp-delay': `${idx * 20}ms` } as React.CSSProperties}
             >
               <p className={`text-[9px] leading-tight font-bold truncate ${theme.textSecondary}`}>{card.label}</p>
               <p className={`font-extrabold text-[11px] leading-tight mt-0.5 font-mono tabular-nums truncate ${card.accent || theme.textPrimary}`}>
-                {card.value}
+                <AnimatedNumber
+                  value={card.numeric}
+                  formatter={card.isCurrency ? formatCurrency : (v) => String(Math.round(v))}
+                />
               </p>
             </div>
           ))}
@@ -645,10 +669,12 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
             <p>أضف عميلاً جديداً أو أنشئ فاتورة آجلة مباشرة من الأعلى.</p>
           </div>
         ) : (
-          filtered.map((customer) => (
+          filtered.map((customer, index) => (
             <CustomerCard
               key={customer.id}
               customer={customer}
+              highlightUpdated={recentUpdatedCustomerId === customer.id}
+              animationIndex={index}
               sales={salesByCustomer.get(customer.id) || []}
               payments={paymentsByCustomer.get(customer.id) || []}
               timeline={timelinesByCustomer.get(customer.id) || []}

@@ -120,7 +120,7 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
   return (
     <div className={`flex-1 flex flex-col ${theme.screenBg} ${theme.textPrimary} overflow-hidden`}>
       {/* Header */}
-      <div className="bg-[#0B3D2E] text-white px-3 py-3 flex items-center justify-between gap-2 shadow-md border-b border-[#C9A961]/30 shrink-0">
+      <div className="bp-brand-header text-white px-3 py-3 flex items-center justify-between gap-2 shadow-md shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"

@@ -22,8 +22,9 @@ type BluetoothPrinterPlugin = {
   listPairedDevices(): Promise<{ devices: PairedBluetoothDevice[] }>;
   discoverPrinters?(): Promise<{ devices: PairedBluetoothDevice[] }>;
   connect(options: { address: string }): Promise<PairedBluetoothDevice>;
-  print(options: { text: string; address?: string }): Promise<{ printed?: boolean } | void>;
-  testPrint?(options: { address?: string }): Promise<{ printed?: boolean; name?: string; address?: string }>;
+  print(options: { text: string; address?: string; widthMm?: number }): Promise<{ printed?: boolean } | void>;
+  testPrint?(options: { address?: string; text?: string; widthMm?: number }): Promise<{ printed?: boolean; name?: string; address?: string }>;
+  systemPrint?(options: { text?: string; html?: string; jobName?: string; widthMm?: number }): Promise<{ started?: boolean } | void>;
   disconnect(): Promise<void>;
 };
 
@@ -124,7 +125,36 @@ export const openBluetoothAppSettings = () => bluetoothPrinter.openAppSettings?.
 export const getBluetoothPrinterStatus = () => bluetoothPrinter.getConnectionStatus?.();
 export const listPairedBluetoothPrinters = async () => (await bluetoothPrinter.listPairedDevices()).devices || [];
 export const connectBluetoothPrinter = (address: string) => bluetoothPrinter.connect({ address });
-export const printBluetoothReceipt = (text: string, address?: string) => bluetoothPrinter.print({ text, address });
+export const printBluetoothReceipt = (text: string, address?: string, widthMm?: number) =>
+  bluetoothPrinter.print({ text, address, widthMm });
+export async function systemPrintReceipt(
+  options: { text: string; html?: string; jobName?: string; widthMm?: number },
+  deps?: BluetoothActionDeps,
+): Promise<{ ok: boolean; mode: 'native_print' | 'browser_print'; message: string }> {
+  const { isNative, plugin } = getRuntimeContext(deps);
+  if (isNative && typeof plugin.systemPrint === 'function') {
+    await plugin.systemPrint({
+      text: options.text,
+      html: options.html,
+      jobName: options.jobName || 'Baqalaty Pro Receipt',
+      widthMm: options.widthMm === 80 ? 80 : 58,
+    });
+    return {
+      ok: true,
+      mode: 'native_print',
+      message: 'تم فتح نافذة الطباعة الفعلية في أندرويد (طابعة أو حفظ كملف PDF).',
+    };
+  }
+  if (typeof window !== 'undefined' && typeof window.print === 'function') {
+    window.print();
+    return {
+      ok: true,
+      mode: 'browser_print',
+      message: 'تم فتح نافذة الطباعة في المتصفح.',
+    };
+  }
+  throw new Error('خدمة الطباعة غير متاحة على هذا الجهاز حالياً.');
+}
 export const disconnectBluetoothPrinter = async () => {
   for (const dev of cachedWebBluetoothDevices.values()) {
     try {
@@ -220,24 +250,25 @@ async function writeEscPosViaWebBluetooth(
 export async function printReceiptOverBluetooth(
   address: string,
   text: string,
-  deps?: BluetoothActionDeps,
+  deps?: BluetoothActionDeps & { widthMm?: number },
 ): Promise<{ transport: 'native' | 'web_bluetooth' }> {
   const { isNative, webBluetooth, plugin } = getRuntimeContext(deps);
+  const widthMm = deps?.widthMm === 80 ? 80 : 58;
 
   if (isNative) {
     try {
       if (plugin.print) {
-        await plugin.print({ text, address });
+        await plugin.print({ text, address, widthMm });
       } else {
-        await printBluetoothReceipt(text, address);
+        await printBluetoothReceipt(text, address, widthMm);
       }
       return { transport: 'native' };
     } catch {
       await plugin.connect({ address });
       if (plugin.print) {
-        await plugin.print({ text, address });
+        await plugin.print({ text, address, widthMm });
       } else {
-        await printBluetoothReceipt(text, address);
+        await printBluetoothReceipt(text, address, widthMm);
       }
       return { transport: 'native' };
     }
@@ -290,10 +321,11 @@ export async function discoverNearbyPrintersAction(deps?: BluetoothActionDeps): 
 
 export async function testPrintBluetoothPrinterAction(
   address: string,
-  deps?: BluetoothActionDeps & { storeName?: string },
+  deps?: BluetoothActionDeps & { storeName?: string; widthMm?: number },
 ): Promise<TestPrintOutcome> {
   const { isNative, webBluetooth, plugin } = getRuntimeContext(deps);
   const receiptText = buildTestReceiptText(deps?.storeName || 'بقالتي برو');
+  const widthMm = deps?.widthMm === 80 ? 80 : 58;
 
   if (isNative) {
     let targetAddress = address.trim();
@@ -308,15 +340,16 @@ export async function testPrintBluetoothPrinterAction(
         ok: false,
         mode: 'blocked',
         tone: 'info',
-        message: 'اختر طابعة من القائمة أولاً أو أدخل عنوان MAC للاتصال ثم اختبر الطباعة.',
+        receiptText,
+        message: 'اختر طابعة بلوتوث من القائمة أولاً، أو استخدم زر «طباعة / PDF» بالأسفل للطباعة عبر نظام أندرويد.',
       };
     }
     try {
       const res = plugin.testPrint
-        ? await plugin.testPrint({ address: targetAddress })
+        ? await plugin.testPrint({ address: targetAddress, text: receiptText, widthMm })
         : plugin.print
-          ? await plugin.print({ address: targetAddress, text: receiptText })
-          : await printBluetoothReceipt(receiptText, targetAddress);
+          ? await plugin.print({ address: targetAddress, text: receiptText, widthMm })
+          : await printBluetoothReceipt(receiptText, targetAddress, widthMm);
       if (res && typeof res === 'object' && 'printed' in res && res.printed === false) {
         return {
           ok: false,

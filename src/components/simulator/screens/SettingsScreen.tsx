@@ -34,6 +34,7 @@ import {
   CalendarClock,
   KeyRound,
   HardDrive,
+  Sparkles,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import { db } from '../../../db/sqlite-simulation.ts';
@@ -49,6 +50,8 @@ import {
 } from '../../../utils/appRules.ts';
 import type { StoreNotification, SubscriptionPackage } from '../../../types/index.ts';
 import { useTheme } from '../../../context/ThemeContext.tsx';
+import { useMotion } from '../../../context/MotionContext.tsx';
+import { MOTION_OPTIONS, getMotionModeLabelAr } from '../../../utils/motionPreferences.ts';
 import {
   saveBiometricCredentials,
   clearBiometricCredentials,
@@ -82,6 +85,7 @@ import {
   discoverNearbyPrintersAction,
   openBluetoothSettingsAction,
   searchPairedPrintersAction,
+  systemPrintReceipt,
   testPrintBluetoothPrinterAction,
   translateBluetoothError,
   isValidBluetoothMacAddress,
@@ -101,6 +105,7 @@ import { GoogleDriveBackupCard } from '../GoogleDriveBackupCard.tsx';
 const sections = [
   ['general', 'بيانات المتجر', Store],
   ['appearance', 'المظهر والشاشة', Palette],
+  ['motion', 'المظهر والحركات', Sparkles],
   ['sales', 'البيع والإيصالات', ShoppingCart],
   ['financial', 'المالية والضرائب', Percent],
   ['inventory_audit', 'الجرد وتنبيهات المخزون', ClipboardList],
@@ -130,7 +135,7 @@ const SETTINGS_GROUPS: readonly SettingsGroupDef[] = [
     id: 'store_display',
     title: 'المتجر والمظهر',
     description: 'هوية البقالة والعنوان ووضع الشاشة',
-    sectionIds: ['general', 'appearance'],
+    sectionIds: ['general', 'appearance', 'motion'],
   },
   {
     id: 'sales_finance',
@@ -172,6 +177,7 @@ const SECTION_MAP = new Map<SettingsSection, (typeof sections)[number]>(
 const SECTION_DESCRIPTIONS: Record<SettingsSection, string> = {
   general: 'اسم المتجر، رقم الهاتف، والموقع الجغرافي',
   appearance: 'التبديل بين الوضع الفاتح والداكن',
+  motion: 'التحكم في الحركات والمؤثرات البصرية وسرعة الاستجابة',
   sales: 'رمز العملة، عرض الإيصال، وعبارة أسفل الفاتورة',
   financial: 'الرقم الضريبي وتفعيل ونسبة ضريبة القيمة المضافة',
   inventory_audit: 'تنبيهات انخفاض المخزون وتقرير الجرد الشامل',
@@ -200,6 +206,7 @@ export const SettingsScreen: React.FC<Props> = ({
   onNavigate,
 }) => {
   const { isDarkMode, setDarkMode, theme } = useTheme();
+  const { motionMode, effectiveMode, systemPrefersReduced, setMotionMode } = useMotion();
   const [section, setSection] = useState<SettingsSection>(initialSection || 'general');
   const [mobileView, setMobileView] = useState<'menu' | 'detail'>(
     initialSection || initialOpenPasswordModal ? 'detail' : 'menu',
@@ -695,17 +702,23 @@ export const SettingsScreen: React.FC<Props> = ({
   const runTestPrint = async () => {
     setPrinterBusy(true);
     setPrinterFeedback(null);
+    const widthMm = receiptWidth === '80' ? 80 : 58;
     try {
-      const res = await testPrintBluetoothPrinterAction(printerAddress, { storeName: storeName || 'بقالتي برو' });
+      const res = await testPrintBluetoothPrinterAction(printerAddress, {
+        storeName: storeName || 'بقالتي برو',
+        widthMm,
+      });
       setPrinterFeedback({ type: res.tone, text: res.message });
       notify(res.message);
-      if (res.mode === 'browser_print' && res.receiptText) {
+      if (res.receiptText && (res.mode === 'browser_print' || res.mode === 'blocked')) {
         setTestReceiptPreviewText(res.receiptText);
-        if (typeof window !== 'undefined' && typeof window.print === 'function') {
-          window.setTimeout(() => {
-            try { window.print(); } catch { /* ignore headless print restrictions */ }
-          }, 120);
-        }
+      }
+      if (res.mode === 'browser_print' && res.receiptText) {
+        await systemPrintReceipt({
+          text: res.receiptText,
+          jobName: `اختبار طباعة - ${storeName || 'بقالتي برو'}`,
+          widthMm,
+        }).catch(() => undefined);
       }
     } catch (e) {
       const msg = translateBluetoothError(e);
@@ -783,6 +796,8 @@ export const SettingsScreen: React.FC<Props> = ({
         return storeName.trim() || 'اسم المتجر والعنوان';
       case 'appearance':
         return isDarkMode ? 'الوضع الداكن' : 'الوضع الفاتح';
+      case 'motion':
+        return getMotionModeLabelAr(motionMode);
       case 'sales':
         return `${currency} · إيصال ${receiptWidth} مم`;
       case 'financial':
@@ -838,7 +853,7 @@ export const SettingsScreen: React.FC<Props> = ({
 
   return (
     <div className={`h-full min-h-0 flex-1 flex flex-col overflow-hidden ${theme.screenBg}`}>
-      <header className="flex items-center justify-between gap-2 bg-[#0B3D2E] px-3 py-2.5 text-white border-b border-[#C9A961]/30 shadow-sm shrink-0">
+      <header className="bp-brand-header flex items-center justify-between gap-2 px-3 py-2.5 text-white shadow-sm shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -900,7 +915,7 @@ export const SettingsScreen: React.FC<Props> = ({
                   <p className={`text-[10px] leading-snug ${theme.textMuted}`}>{group.description}</p>
                 </div>
                 <div
-                  className={`rounded-2xl border overflow-hidden divide-y shadow-xs ${theme.cardBg} ${theme.borderColor} ${
+                  className={`bp-lux-card rounded-2xl border overflow-hidden divide-y shadow-xs ${theme.cardBg} ${theme.borderColor} ${
                     isDarkMode ? 'divide-white/10' : 'divide-gray-100'
                   }`}
                 >
@@ -915,7 +930,7 @@ export const SettingsScreen: React.FC<Props> = ({
                         key={id}
                         type="button"
                         onClick={() => openSection(id)}
-                        className={`w-full min-h-[58px] px-3 py-2.5 flex items-center gap-3 text-right transition active:scale-[0.99] ${
+                        className={`bp-pressable w-full min-h-[58px] px-3 py-2.5 flex items-center gap-3 text-right transition ${
                           isDanger
                             ? 'hover:bg-red-50/70 dark:hover:bg-red-950/30'
                             : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
@@ -974,7 +989,7 @@ export const SettingsScreen: React.FC<Props> = ({
             <span className={`text-[11px] font-bold truncate ${theme.textMuted}`}>{activeGroup.title}</span>
           </div>
 
-          <div className="p-3 space-y-3.5 pb-6 w-full">
+          <div key={section} className="bp-enter-up p-3 space-y-3.5 pb-6 w-full">
             {/* Consistent section identity header */}
             <div className={`flex items-center gap-3 rounded-2xl border px-3.5 py-3 ${theme.cardBg} ${theme.borderColor}`}>
               <span
@@ -1042,7 +1057,7 @@ export const SettingsScreen: React.FC<Props> = ({
                     type="button"
                     disabled={isRestricted}
                     onClick={() => setDarkMode(false)}
-                    className={`rounded-2xl border p-5 text-xs font-bold transition disabled:opacity-40 ${
+                    className={`bp-pressable rounded-2xl border p-5 text-xs font-bold transition disabled:opacity-40 ${
                       !isDarkMode
                         ? 'bg-[#0B3D2E] text-white border-[#C9A961] shadow-xs'
                         : `${theme.secondaryBox} ${theme.borderColor}`
@@ -1056,7 +1071,7 @@ export const SettingsScreen: React.FC<Props> = ({
                     type="button"
                     disabled={isRestricted}
                     onClick={() => setDarkMode(true)}
-                    className={`rounded-2xl border p-5 text-xs font-bold transition disabled:opacity-40 ${
+                    className={`bp-pressable rounded-2xl border p-5 text-xs font-bold transition disabled:opacity-40 ${
                       isDarkMode
                         ? 'bg-[#0B3D2E] text-white border-[#C9A961] shadow-xs'
                         : `${theme.secondaryBox} ${theme.borderColor}`
@@ -1066,6 +1081,67 @@ export const SettingsScreen: React.FC<Props> = ({
                     <span className="block text-[13px]">الوضع الداكن</span>
                     {isDarkMode && <span className="mt-1 inline-block text-[10px] text-emerald-200">مفعّل حالياً</span>}
                   </button>
+                </div>
+              </div>
+            )}
+
+            {section === 'motion' && (
+              <div className={card}>
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold">المظهر والحركات</h3>
+                    <p className={`mt-0.5 text-[11px] ${theme.textSecondary}`}>
+                      تخصيص مستوى الرسوم المتحركة والتأثيرات البصرية بدون اتصال بالإنترنت
+                    </p>
+                  </div>
+                  <span className="rounded-xl border border-[#C9A961]/40 bg-[#0B3D2E] px-2.5 py-1 text-[10px] font-bold text-[#F5D989] shrink-0">
+                    {effectiveMode === 'pro' ? 'احترافي' : effectiveMode === 'light' ? 'خفيف' : 'متوقف'}
+                  </span>
+                </div>
+
+                <div role="radiogroup" aria-label="مستوى الحركات والمؤثرات" className="grid gap-2.5 pt-1">
+                  {MOTION_OPTIONS.map((opt) => {
+                    const selected = motionMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => {
+                          setMotionMode(opt.id);
+                          notify(`تم تفعيل: ${opt.label}`);
+                        }}
+                        className={`bp-pressable w-full rounded-2xl border p-3.5 text-right transition flex items-start justify-between gap-3 ${
+                          selected
+                            ? 'bg-[#0B3D2E] text-white border-[#C9A961] shadow-sm'
+                            : `${theme.secondaryBox} ${theme.borderColor} hover:border-[#C9A961]/50`
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <Sparkles className={`h-4 w-4 shrink-0 ${selected ? 'text-[#F5D989]' : 'text-[#C9A961]'}`} />
+                            <span className="text-[13px] font-extrabold leading-snug">{opt.label}</span>
+                          </div>
+                          <p className={`mt-1 text-[11px] leading-relaxed ${selected ? 'text-emerald-100/90' : theme.textSecondary}`}>
+                            {opt.description}
+                          </p>
+                          {opt.id === 'system' && (
+                            <p className={`mt-1 text-[10px] font-bold ${selected ? 'text-[#F5D989]' : theme.textMuted}`}>
+                              حالة النظام الحالية: {systemPrefersReduced ? 'تقليل الحركة مفعّل' : 'الحركة القياسية مفعّلة'}
+                            </p>
+                          )}
+                        </div>
+                        <span
+                          className={`mt-0.5 h-5 w-5 shrink-0 rounded-full border-2 flex items-center justify-center ${
+                            selected ? 'border-[#F5D989] bg-[#C9A961]' : 'border-gray-400 dark:border-slate-500'
+                          }`}
+                        >
+                          {selected && <span className="h-2 w-2 rounded-full bg-[#0B3D2E]" />}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1465,7 +1541,21 @@ export const SettingsScreen: React.FC<Props> = ({
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => window.print()}
+                              onClick={() => {
+                                const widthMm = receiptWidth === '80' ? 80 : 58;
+                                void systemPrintReceipt({
+                                  text: testReceiptPreviewText,
+                                  jobName: `اختبار طباعة - ${storeName || 'بقالتي برو'}`,
+                                  widthMm,
+                                }).then((r) => {
+                                  setPrinterFeedback({ type: 'success', text: r.message });
+                                  notify(r.message);
+                                }).catch((e) => {
+                                  const msg = translateBluetoothError(e);
+                                  setPrinterFeedback({ type: 'error', text: msg });
+                                  notify(msg);
+                                });
+                              }}
                               className="rounded-lg bg-[#0B3D2E] px-2.5 py-1 text-[11px] font-bold text-white"
                             >
                               طباعة / PDF

@@ -36,12 +36,15 @@ import {
   isCustomerSuspended,
 } from '../../../utils/customerLogic.ts';
 import { useTheme } from '../../../context/ThemeContext.tsx';
+import { AnimatedNumber } from '../../motion/MotionPrimitives.tsx';
 
 interface CustomerCardProps {
   customer: Customer;
   sales: Sale[];
   payments: CustomerPayment[];
   timeline: CustomerTimelineRow[];
+  highlightUpdated?: boolean;
+  animationIndex?: number;
   onOpenStatement: (c: Customer) => void;
   onOpenNewCreditInvoice: (c: Customer) => void;
   onOpenPayment: (c: Customer) => void;
@@ -65,6 +68,8 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
   sales,
   payments,
   timeline,
+  highlightUpdated = false,
+  animationIndex = 0,
   onOpenStatement,
   onOpenNewCreditInvoice,
   onOpenPayment,
@@ -84,7 +89,7 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
 }) => {
   const { isDarkMode, theme } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(true);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const statusInfo = getCustomerAccountStatus(customer);
   const suspended = isCustomerSuspended(customer);
@@ -109,7 +114,14 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
 
   return (
     <article
-      className={`${theme.cardBg} rounded-2xl border ${theme.borderColor} p-3.5 sm:p-4 space-y-3 shadow-xs relative`}
+      className={`bp-fast-item bp-stagger-card bp-lux-card ${theme.cardBg} rounded-2xl border ${
+        highlightUpdated
+          ? 'bp-soft-flash border-[#C9A961]'
+          : customer.total_debt > 0
+            ? 'border-red-300/60 dark:border-red-900/60'
+            : theme.borderColor
+      } p-3.5 sm:p-4 space-y-3 shadow-xs relative`}
+      style={{ '--bp-delay': `${Math.min(animationIndex, 8) * 20}ms` } as React.CSSProperties}
       aria-label={`بطاقة العميل ${customer.name}`}
     >
       {/* De-crowded Mobile-First Header: Row 1 (Name + Status + Menu), Row 2 (Phone + Debt + Remind) */}
@@ -261,7 +273,7 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
                   ? isDarkMode ? 'text-red-300' : 'text-red-700'
                   : isDarkMode ? 'text-emerald-300' : 'text-emerald-700'
               }`}>
-                {formatCurrency(customer.total_debt)}
+                <AnimatedNumber value={customer.total_debt} formatter={formatCurrency} />
               </p>
             </div>
             {(customer.credit_balance || 0) > 0 && (
@@ -396,17 +408,18 @@ export const CustomerCard: React.FC<CustomerCardProps> = React.memo(({
       <div className={`rounded-xl border ${theme.borderColor} overflow-hidden`}>
         <button
           type="button"
+          aria-expanded={historyOpen}
           onClick={() => setHistoryOpen((prev) => !prev)}
-          className={`w-full min-h-[44px] px-3.5 py-2.5 flex items-center justify-between text-xs font-bold ${
+          className={`bp-pressable w-full min-h-[44px] px-3.5 py-2.5 flex items-center justify-between text-xs font-bold transition ${
             isDarkMode ? 'bg-[#121B17] text-gray-100 hover:bg-[#17231E]' : 'bg-gray-50 text-gray-800 hover:bg-gray-100'
           }`}
         >
           <span>سجل الحركات والتفاصيل ({timeline.length})</span>
-          {historyOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          {historyOpen ? <ChevronUp className="w-4 h-4 text-[#C9A961]" /> : <ChevronDown className="w-4 h-4 text-[#C9A961]" />}
         </button>
 
         {historyOpen && (
-          <div className="divide-y divide-gray-200/20 max-h-56 overflow-y-auto">
+          <div className="bp-enter-up divide-y divide-gray-200/20 max-h-56 overflow-y-auto">
             {timeline.length === 0 ? (
               <div className={`p-3 text-center text-[11px] ${theme.textSecondary}`}>
                 لا توجد حركات فواتير أو سندات مسجلة بعد

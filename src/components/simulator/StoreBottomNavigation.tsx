@@ -66,7 +66,7 @@ export const StoreBottomNavigation: React.FC<StoreBottomNavigationProps> = ({
           <section
             id="store-more-navigation"
             aria-label="شاشات إضافية"
-            className="absolute bottom-full inset-x-3 z-40 mb-2 rounded-2xl border border-[#C9A961]/30 bg-[#0B3D2E]/[0.98] p-3 text-white shadow-2xl backdrop-blur-xl"
+            className="bp-enter-up absolute bottom-full inset-x-3 z-40 mb-2 rounded-2xl border border-[#C9A961]/30 bg-[#0B3D2E]/[0.98] p-3 text-white shadow-2xl backdrop-blur-xl"
           >
             <div className="mb-2 flex items-center justify-between px-1">
               <div>
@@ -91,7 +91,7 @@ export const StoreBottomNavigation: React.FC<StoreBottomNavigationProps> = ({
                     type="button"
                     aria-current={isActive ? 'page' : undefined}
                     onClick={() => selectScreen(screen)}
-                    className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border p-2 text-center text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A961] ${
+                    className={`bp-pressable flex flex-col items-center justify-center gap-1.5 rounded-xl border p-2 text-center text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A961] ${
                       isActive
                         ? 'border-[#C9A961]/70 bg-[#C9A961]/15 text-[#F5D989]'
                         : 'border-white/10 bg-white/[0.06] text-white hover:bg-white/[0.12]'
@@ -115,7 +115,7 @@ export const StoreBottomNavigation: React.FC<StoreBottomNavigationProps> = ({
 
       <nav
         aria-label="التنقل الرئيسي في المتجر"
-        className="relative z-30 border-t border-[#C9A961]/25 bg-[#082B21]/[0.97] px-0.5 pt-1 text-white shadow-[0_-8px_28px_rgba(4,20,14,0.18)] backdrop-blur-xl"
+        className="bp-brand-nav relative z-30 px-0.5 pt-1 text-white shadow-[0_-8px_28px_rgba(4,20,14,0.22)] backdrop-blur-xl"
         style={{ paddingBottom: 'max(0.375rem, env(safe-area-inset-bottom))' }}
       >
         <div className="grid grid-cols-6 gap-0.5">
@@ -128,10 +128,11 @@ export const StoreBottomNavigation: React.FC<StoreBottomNavigationProps> = ({
                 aria-label={label}
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => selectScreen(screen)}
-                className={`flex min-h-12 touch-manipulation flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 py-1 text-[9.5px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A961] ${
-                  isActive ? 'bg-white/10 text-[#F5D989]' : 'text-white/70 hover:bg-white/[0.07] hover:text-white'
+                className={`bp-pressable relative flex min-h-12 touch-manipulation flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 py-1 text-[9.5px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A961] ${
+                  isActive ? 'bg-white/12 text-[#F5D989] ring-1 ring-[#C9A961]/30' : 'text-white/70 hover:bg-white/[0.07] hover:text-white'
                 }`}
               >
+                {isActive && <span aria-hidden="true" className="absolute top-0.5 h-0.5 w-6 rounded-full bg-[#C9A961]" />}
                 <Icon className={`h-4.5 w-4.5 shrink-0 ${isActive ? 'stroke-[2.4] text-[#F5D989]' : ''}`} />
                 <span className="leading-tight text-center truncate max-w-full px-0.5">{label}</span>
               </button>
@@ -145,10 +146,11 @@ export const StoreBottomNavigation: React.FC<StoreBottomNavigationProps> = ({
             aria-controls="store-more-navigation"
             aria-current={isMoreActive ? 'page' : undefined}
             onClick={() => setIsMoreOpen((open) => !open)}
-            className={`flex min-h-12 touch-manipulation flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 py-1 text-[9.5px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A961] ${
-              isMoreOpen || isMoreActive ? 'bg-white/10 text-[#F5D989]' : 'text-white/70 hover:bg-white/[0.07] hover:text-white'
+            className={`bp-pressable relative flex min-h-12 touch-manipulation flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 py-1 text-[9.5px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A961] ${
+              isMoreOpen || isMoreActive ? 'bg-white/12 text-[#F5D989] ring-1 ring-[#C9A961]/30' : 'text-white/70 hover:bg-white/[0.07] hover:text-white'
             }`}
           >
+            {(isMoreOpen || isMoreActive) && <span aria-hidden="true" className="absolute top-0.5 h-0.5 w-6 rounded-full bg-[#C9A961]" />}
             {isMoreOpen ? <X className="h-4.5 w-4.5 shrink-0" /> : <MoreHorizontal className="h-4.5 w-4.5 shrink-0" />}
             <span className="leading-tight text-center">المزيد</span>
           </button>

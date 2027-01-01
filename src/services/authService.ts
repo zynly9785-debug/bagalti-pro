@@ -5,8 +5,6 @@ import { supabase } from '../supabaseClient.ts';
 import { authAliasForPhone, normalizePhoneForAuth } from '../utils/phoneAuth.ts';
 import { validateFullNameParts } from '../utils/appRules.ts';
 import { clearBiometricCredentials } from '../utils/nativeServices.ts';
-import { computeLocalStoreUsageSummary } from '../utils/storeUsageTelemetry.ts';
-import { loadVoiceNotes } from './voiceNotesStore.ts';
 import { dailyLocalSync } from './dailyLocalSyncService.ts';
 
 export type StoreProfile = {
@@ -27,15 +25,9 @@ export type StoreProfile = {
   subscription_price: number;
   suspension_reason: string | null;
   created_at?: string;
-  login_count?: number | null;
-  last_login_at?: string | null;
-  last_usage_bytes?: number | null;
-  last_usage_records?: number | null;
-  last_usage_summary?: Record<string, unknown> | null;
-  last_usage_synced_at?: string | null;
 };
 
-const STORE_FIELDS_EXTENDED = 'id,owner_user_id,local_store_id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_start,last_renewed_at,subscription_duration_days,subscription_price,suspension_reason,created_at,login_count,last_login_at';
+const STORE_FIELDS_EXTENDED = 'id,owner_user_id,local_store_id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_start,last_renewed_at,subscription_duration_days,subscription_price,suspension_reason,created_at';
 const STORE_FIELDS_LEGACY = 'id,owner_user_id,local_store_id,store_name,owner_name,phone,governorate,district,neighborhood,status,subscription_end,subscription_price,suspension_reason,created_at';
 
 export function resolveAuthoritativeSubscriptionStartMs(store: Pick<StoreProfile, 'subscription_start' | 'created_at'>): number | undefined {
@@ -190,8 +182,6 @@ export function syncLocalProfileFromCloudStore(
     suspension_reason: store.suspension_reason,
     subscription_price: Number(store.subscription_price) || 0,
     created_at: authoritativeCreatedAt,
-    last_login_at: store.last_login_at ?? existing?.last_login_at ?? null,
-    login_count: store.login_count ?? existing?.login_count,
   };
 
   let localUser: User;
@@ -380,54 +370,7 @@ export async function registerMerchant(input: {
   const store = await findOrCreateStore(data.user, phone);
   const offlinePasswordHash = await hashOfflineCredential(phone, input.password);
   const profileUser = localProfile(store, data.user, phone, offlinePasswordHash);
-  const recordedUser = db.recordUserLogin(profileUser.id) || profileUser;
-  void syncStoreLoginAndUsageTelemetry(store.id, recordedUser.id, true);
-  return recordedUser;
-}
-
-export async function syncStoreLoginAndUsageTelemetry(
-  cloudStoreId: string | undefined,
-  localStoreId: number,
-  incrementLogin = false,
-): Promise<void> {
-  if (!supabase || !cloudStoreId) return;
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-  try {
-    const notes = loadVoiceNotes(localStoreId);
-    const notesBytes = notes.reduce(
-      (sum, item) => sum + ((item.title?.length || 0) + (item.transcript?.length || 0)) * 2 + 128,
-      0,
-    );
-    const summary = computeLocalStoreUsageSummary(db.getRawState(), localStoreId, {
-      voiceNotesCount: notes.length,
-      voiceNotesBytes: notesBytes,
-    });
-    const { data, error } = await supabase.rpc('record_store_login_and_usage', {
-      p_store_id: cloudStoreId,
-      p_increment_login: incrementLogin,
-      p_usage_bytes: summary.estimatedBytes,
-      p_usage_records: summary.totalRecords,
-      p_usage_summary: {
-        salesCount: summary.salesCount,
-        productsCount: summary.productsCount,
-        customersCount: summary.customersCount,
-        returnsCount: summary.returnsCount,
-        expensesCount: summary.expensesCount,
-        paymentsCount: summary.paymentsCount,
-        shiftsCount: summary.shiftsCount,
-        voiceNotesCount: summary.voiceNotesCount,
-      },
-    });
-    if (!error && data && typeof data === 'object') {
-      const payload = data as { login_count?: number; last_login_at?: string };
-      db.updateUserProfile(localStoreId, {
-        ...(typeof payload.login_count === 'number' ? { login_count: payload.login_count } : {}),
-        ...(payload.last_login_at ? { last_login_at: payload.last_login_at } : {}),
-      });
-    }
-  } catch {
-    // Non-blocking telemetry: login must continue cleanly if telemetry migration is not applied yet.
-  }
+  return profileUser;
 }
 
 export async function updateCloudStoreProfile(storeId: number, updates: {
@@ -576,17 +519,16 @@ export async function signInMerchant(phoneInput: string, password: string, allow
   const offlineAllowed = typeof navigator !== 'undefined' && !navigator.onLine;
   if (offlineAllowed || !supabase) {
     if (storedHash && storedHash === offlineHash && local) {
-      const recorded = db.recordUserLogin(local.id) || local;
       db.saveSharedPreferences({
-        user_id: recorded.id,
-        store_id: recorded.id,
-        status: recorded.status,
-        is_suspended_flag: recorded.status === 'suspended',
+        user_id: local.id,
+        store_id: local.id,
+        status: local.status,
+        is_suspended_flag: local.status === 'suspended',
         last_phone: phone,
         offline_password_hash: storedHash,
         must_change_password: Boolean(prefs.must_change_password_phones?.[phone]),
       });
-      return recorded;
+      return local;
     }
     if (!supabase) {
       throw new Error('بيانات الدخول غير مطابقة للحساب المسجل على هذا الجهاز، أو أنشئ حساباً جديداً.');
@@ -599,22 +541,18 @@ export async function signInMerchant(phoneInput: string, password: string, allow
     if (error) throw new Error(translatePasswordChangeError(error.message));
     if (!data.user) throw new Error('تعذر التحقق من الحساب.');
     const store = await findOrCreateStore(data.user, phone);
-    const syncedUser = localProfile(store, data.user, phone, offlineHash);
-    const recordedUser = db.recordUserLogin(syncedUser.id) || syncedUser;
-    void syncStoreLoginAndUsageTelemetry(store.id, recordedUser.id, true);
-    return recordedUser;
+    return localProfile(store, data.user, phone, offlineHash);
   } catch (error) {
     const msg = error instanceof Error ? error.message : '';
     const isAuthRejection = msg.includes('غير صحيحة') || /invalid/i.test(msg);
     if (!isAuthRejection && storedHash && storedHash === offlineHash && local) {
-      const recorded = db.recordUserLogin(local.id) || local;
       db.saveSharedPreferences({
-        user_id: recorded.id,
-        store_id: recorded.id,
+        user_id: local.id,
+        store_id: local.id,
         last_phone: phone,
         offline_password_hash: storedHash,
       });
-      return recorded;
+      return local;
     }
     if (allowCachedBiometric) {
       const { data: cached } = await client.auth.getSession();
@@ -622,9 +560,7 @@ export async function signInMerchant(phoneInput: string, password: string, allow
       if (cached.session?.user.id && cached.session.user.id === latestPrefs.cloud_user_id && tryNormalizePhone(latestPrefs.last_phone) === phone && latestPrefs.store_id) {
         const cachedUser = db.findUserById(latestPrefs.store_id);
         if (cachedUser) {
-          const recorded = db.recordUserLogin(cachedUser.id) || cachedUser;
-          void syncStoreLoginAndUsageTelemetry(latestPrefs.cloud_store_id, recorded.id, true);
-          return recorded;
+          return cachedUser;
         }
       }
     }

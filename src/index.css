@@ -189,3 +189,385 @@ body:has([data-modal-overlay="true"]) {
 [role="dialog"] > * {
   max-height: calc(100dvh - max(1.25rem, env(safe-area-inset-top, 0px)) - max(1rem, env(safe-area-inset-bottom, 0px)));
 }
+
+/* === Baqalati Pro Visual Identity, Compositor Motion & Speed Optimization === */
+@keyframes bpEnterUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0) scale(0.978);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes bpScalePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes bpAuraBreathe {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.88;
+    transform: scale(1.09);
+  }
+}
+
+@keyframes bpSoftFlash {
+  0% {
+    box-shadow: 0 0 0 0 rgba(201, 169, 97, 0.72);
+    transform: scale(1.022);
+  }
+  100% {
+    box-shadow: 0 0 0 12px rgba(201, 169, 97, 0);
+    transform: scale(1);
+  }
+}
+
+@keyframes bpAlertPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.34);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(245, 158, 11, 0);
+  }
+}
+
+@keyframes bpModalOverlayIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes bpModalPanelIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes bpCheckDraw {
+  0% {
+    stroke-dashoffset: 68;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes bpRingDraw {
+  0% {
+    stroke-dashoffset: 233;
+    opacity: 0.35;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes bpSparklesPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
+  100% {
+    opacity: 0.92;
+    transform: scale(1);
+  }
+}
+
+@keyframes bpBarGrow {
+  0% {
+    opacity: 0.35;
+    transform: scaleX(0.05);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(var(--bp-scale, 1));
+  }
+}
+
+@keyframes bpSplashProgress {
+  0% {
+    transform: scaleX(0.08);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+@keyframes bpSheenSweep {
+  0% {
+    transform: translate3d(130%, 0, 0) skewX(-22deg);
+  }
+  55%, 100% {
+    transform: translate3d(-180%, 0, 0) skewX(-22deg);
+  }
+}
+
+@keyframes bpCountdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* Signature Royal-Blue -> Emerald -> Champagne-Gold Brand Surfaces */
+.bp-brand-header {
+  position: relative;
+  overflow: hidden;
+  background-image:
+    radial-gradient(circle at 12% 0%, rgba(14, 165, 233, 0.24), transparent 52%),
+    radial-gradient(circle at 88% 100%, rgba(201, 169, 97, 0.16), transparent 48%),
+    linear-gradient(135deg, #072347 0%, #0B3D2E 56%, #135943 100%);
+  border-bottom: 1px solid rgba(201, 169, 97, 0.42);
+  box-shadow: 0 8px 24px -10px rgba(6, 32, 48, 0.42);
+}
+
+.bp-brand-header::after {
+  content: "";
+  position: absolute;
+  inset-x: 10%;
+  top: 0;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(245, 217, 137, 0.55), transparent);
+}
+
+.bp-brand-nav {
+  background-image:
+    radial-gradient(circle at 50% 0%, rgba(14, 165, 233, 0.14), transparent 60%),
+    linear-gradient(180deg, #07253F 0%, #07261D 100%);
+  border-top: 1px solid rgba(201, 169, 97, 0.36);
+  box-shadow: 0 -10px 28px rgba(4, 20, 26, 0.28);
+}
+
+.bp-lux-card {
+  position: relative;
+  box-shadow: 0 6px 20px -12px rgba(7, 35, 71, 0.20), 0 1px 2px rgba(11, 61, 46, 0.05);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.bp-lux-card:hover {
+  border-color: rgba(201, 169, 97, 0.52);
+  box-shadow: 0 10px 26px -12px rgba(7, 35, 71, 0.28), 0 2px 6px rgba(201, 169, 97, 0.12);
+}
+
+html.dark .bp-lux-card {
+  box-shadow: 0 8px 24px -10px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(245, 217, 137, 0.08);
+}
+
+html.dark .bp-lux-card:hover {
+  border-color: rgba(201, 169, 97, 0.55);
+  box-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(245, 217, 137, 0.16);
+}
+
+.bp-sheen-btn {
+  position: relative;
+  overflow: hidden;
+}
+
+.bp-sheen-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 34%;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  animation: bpSheenSweep 4.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.bp-splash-bar {
+  animation: bpSplashProgress 760ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bp-countdown-15s {
+  transform-origin: right center;
+  animation: bpCountdown 15s linear forwards;
+}
+
+.bp-enter-up {
+  animation: bpEnterUp 320ms cubic-bezier(0.16, 1, 0.3, 1) var(--bp-delay, 0ms) both;
+}
+
+.bp-stagger-card {
+  animation: bpEnterUp 340ms cubic-bezier(0.16, 1, 0.3, 1) var(--bp-delay, 0ms) both;
+  will-change: transform, opacity;
+}
+
+.bp-scale-pop {
+  animation: bpScalePop 320ms cubic-bezier(0.16, 1, 0.3, 1) var(--bp-delay, 0ms) both;
+}
+
+.bp-aura-breathe {
+  animation: bpAuraBreathe 3.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.bp-soft-flash {
+  animation: bpSoftFlash 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bp-alert-breathe {
+  animation: bpAlertPulse 2.4s ease-in-out infinite;
+}
+
+.bp-bar-grow {
+  transform: scaleX(var(--bp-scale, 1));
+  animation: bpBarGrow 480ms cubic-bezier(0.16, 1, 0.3, 1) var(--bp-delay, 0ms) both;
+}
+
+.bp-ring-pop {
+  animation: bpScalePop 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.bp-ring-draw {
+  stroke-dashoffset: 0;
+  animation: bpRingDraw 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.bp-check-draw {
+  stroke-dasharray: 68;
+  stroke-dashoffset: 0;
+  animation: bpCheckDraw 340ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both;
+}
+
+.bp-sparkles-pop {
+  transform-origin: center;
+  animation: bpSparklesPop 480ms cubic-bezier(0.16, 1, 0.3, 1) 160ms both;
+}
+
+.bp-pressable {
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 160ms ease, filter 160ms ease;
+}
+
+.bp-pressable:active:not(:disabled) {
+  transform: scale(0.972);
+}
+
+/* Automatic modal entrance smoothing for existing dialogs without altering any DOM props */
+[data-modal-overlay="true"] {
+  animation: bpModalOverlayIn 180ms ease-out both;
+}
+
+[data-modal-overlay="true"] > * {
+  animation: bpModalPanelIn 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Virtualized scrolling acceleration for long product/customer/report cards on Android WebView */
+.bp-fast-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 108px;
+}
+
+/* === Light Motion Mode (faster crisp transitions, no ambient loops) === */
+html[data-motion-mode="light"] .bp-enter-up,
+html[data-motion-mode="light"] .bp-stagger-card {
+  animation-duration: 145ms;
+  animation-delay: 0ms;
+}
+
+html[data-motion-mode="light"] .bp-scale-pop,
+html[data-motion-mode="light"] .bp-bar-grow,
+html[data-motion-mode="light"] .bp-ring-pop,
+html[data-motion-mode="light"] .bp-ring-draw,
+html[data-motion-mode="light"] .bp-check-draw,
+html[data-motion-mode="light"] [data-modal-overlay="true"] > * {
+  animation-duration: 150ms;
+}
+
+html[data-motion-mode="light"] .bp-aura-breathe,
+html[data-motion-mode="light"] .bp-alert-breathe,
+html[data-motion-mode="light"] .bp-sparkles-pop {
+  animation: none !important;
+}
+
+html[data-motion-mode="light"] .bp-sheen-btn::after,
+html[data-motion-mode="off"] .bp-sheen-btn::after {
+  animation: none !important;
+  display: none;
+}
+
+/* === Off Motion Mode & System Reduced Motion === */
+html[data-motion-mode="off"] .bp-enter-up,
+html[data-motion-mode="off"] .bp-stagger-card,
+html[data-motion-mode="off"] .bp-scale-pop,
+html[data-motion-mode="off"] .bp-aura-breathe,
+html[data-motion-mode="off"] .bp-soft-flash,
+html[data-motion-mode="off"] .bp-alert-breathe,
+html[data-motion-mode="off"] .bp-bar-grow,
+html[data-motion-mode="off"] .bp-ring-pop,
+html[data-motion-mode="off"] .bp-ring-draw,
+html[data-motion-mode="off"] .bp-check-draw,
+html[data-motion-mode="off"] .bp-sparkles-pop,
+html[data-motion-mode="off"] .bp-splash-bar,
+html[data-motion-mode="off"] .bp-countdown-15s,
+html[data-motion-mode="off"] .bp-sheen-btn::after,
+html[data-motion-mode="off"] [data-modal-overlay="true"],
+html[data-motion-mode="off"] [data-modal-overlay="true"] > * {
+  animation: none !important;
+  transition-duration: 0.01ms !important;
+}
+
+html[data-motion-mode="off"] .bp-pressable,
+html[data-motion-mode="off"] .bp-lux-card {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-motion-pref="system"] .bp-enter-up,
+  html[data-motion-pref="system"] .bp-stagger-card,
+  html[data-motion-pref="system"] .bp-scale-pop,
+  html[data-motion-pref="system"] .bp-aura-breathe,
+  html[data-motion-pref="system"] .bp-soft-flash,
+  html[data-motion-pref="system"] .bp-alert-breathe,
+  html[data-motion-pref="system"] .bp-bar-grow,
+  html[data-motion-pref="system"] .bp-ring-pop,
+  html[data-motion-pref="system"] .bp-ring-draw,
+  html[data-motion-pref="system"] .bp-check-draw,
+  html[data-motion-pref="system"] .bp-sparkles-pop,
+  html[data-motion-pref="system"] .bp-splash-bar,
+  html[data-motion-pref="system"] .bp-countdown-15s,
+  html[data-motion-pref="system"] .bp-sheen-btn::after,
+  html[data-motion-pref="system"] [data-modal-overlay="true"],
+  html[data-motion-pref="system"] [data-modal-overlay="true"] > * {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+  html[data-motion-pref="system"] .bp-sheen-btn::after {
+    display: none;
+  }
+}
+
+

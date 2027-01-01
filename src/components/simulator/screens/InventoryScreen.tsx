@@ -11,6 +11,7 @@ import { formatCurrency, checkItemExpiryStatus } from '../../../utils/pureLogic.
 import { useTheme } from '../../../context/ThemeContext.tsx';
 import { Scan } from 'lucide-react';
 import { BarcodeScannerModal } from '../BarcodeScannerModal.tsx';
+import { AnimatedNumber } from '../../motion/MotionPrimitives.tsx';
 
 interface InventoryScreenProps {
   storeId: number;
@@ -39,6 +40,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
   const [editExpiryDate, setEditExpiryDate] = useState('');
   const [editCategory, setEditCategory] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [lastUpdatedId, setLastUpdatedId] = useState<number | null>(null);
 
   useEffect(() => {
     loadProducts();
@@ -96,8 +98,13 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
       return;
     }
 
+    const updatedId = editingProduct.id;
     setEditingProduct(null);
+    setLastUpdatedId(updatedId);
     loadProducts();
+    window.setTimeout(() => {
+      setLastUpdatedId((cur) => (cur === updatedId ? null : cur));
+    }, 900);
   };
 
   const handleConfirmDelete = async () => {
@@ -116,7 +123,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
   return (
     <div className={`flex-1 flex flex-col overflow-hidden relative transition-colors duration-300 ${theme.screenBg}`}>
       {/* Header */}
-      <div className="bg-[#0B3D2E] text-white p-3.5 flex items-center justify-between shadow-md">
+      <div className="bp-brand-header text-white p-3.5 flex items-center justify-between shadow-md">
         <div className="flex items-center gap-2">
           <button
             onClick={() => onNavigate('dashboard')}
@@ -147,16 +154,18 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
 
       {/* Search Input & Category Pills */}
       <div className={`p-3 border-b space-y-2 transition-colors duration-300 ${theme.cardBg}`}>
-        <div className="relative flex gap-2">
-          <input
-            type="text"
-            placeholder="بحث في المخزون بالاسم أو الباركود..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className={`flex-1 rounded-xl px-3 py-2 text-xs focus:outline-none border ${theme.inputBg}`}
-          />
-          <Search className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
-          <button disabled={isRestricted} onClick={() => setIsScannerOpen(true)} className="bg-[#0B3D2E] text-[#C9A961] px-3 rounded-xl flex items-center gap-1 text-xs font-bold"><Scan className="w-4 h-4"/> مسح</button>
+        <div className="flex gap-2">
+          <div className="relative flex-1">
+            <input
+              type="text"
+              placeholder="بحث في المخزون بالاسم أو الباركود..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className={`w-full rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-none border ${theme.inputBg}`}
+            />
+            <Search className="w-4 h-4 text-gray-400 pointer-events-none absolute left-3 top-2.5" />
+          </div>
+          <button disabled={isRestricted} onClick={() => setIsScannerOpen(true)} className="bg-[#0B3D2E] text-[#C9A961] px-3 rounded-xl flex items-center gap-1 text-xs font-bold shrink-0"><Scan className="w-4 h-4"/> مسح</button>
         </div>
 
         {/* Category Pills */}
@@ -187,18 +196,29 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
             <p className="text-xs font-semibold">لا توجد منتجات مطابقة للبحث</p>
           </div>
         ) : (
-          visibleProducts.map((p) => {
+          visibleProducts.map((p, idx) => {
             const isLowStock = lowStockAlertsEnabled && p.quantity <= p.min_stock;
             const expiryStatus = checkItemExpiryStatus(p.expiry_date, 60);
+            const justUpdated = lastUpdatedId === p.id;
 
             return (
               <div
                 key={p.id}
-                className={`rounded-2xl p-3 border transition-colors ${theme.cardBg}`}
+                className={`bp-fast-item bp-stagger-card bp-lux-card rounded-2xl p-3 border transition-colors ${theme.cardBg} ${
+                  justUpdated ? 'bp-soft-flash border-[#C9A961]' : ''
+                }`}
+                style={{ '--bp-delay': `${Math.min(idx, 8) * 18}ms` } as React.CSSProperties}
               >
                 <div className="flex justify-between items-start">
                   <div className="flex-1 pr-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
+                      <span
+                        className={`bp-pressable inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border ${
+                          isDarkMode ? 'bg-emerald-950/70 border-emerald-800 text-[#C9A961]' : 'bg-emerald-50 border-emerald-200 text-[#0B3D2E]'
+                        }`}
+                      >
+                        <Package className="w-3.5 h-3.5" />
+                      </span>
                       <h3 className={`font-bold text-xs ${theme.textPrimary}`}>{p.name}</h3>
                       {p.category && (
                         <span className={`text-[9px] px-1.5 py-0.5 rounded font-semibold border ${
@@ -218,9 +238,9 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
                         <span
                           className={`text-[9px] font-mono px-1.5 py-0.5 rounded flex items-center gap-1 ${
                             expiryStatus.isExpired
-                              ? 'bg-red-950 text-red-300 border border-red-800 font-bold'
+                              ? 'bp-alert-breathe bg-red-950 text-red-300 border border-red-800 font-bold'
                               : expiryStatus.isNearExpiry
-                              ? 'bg-amber-950 text-amber-300 border border-amber-800 font-bold'
+                              ? 'bp-alert-breathe bg-amber-950 text-amber-300 border border-amber-800 font-bold'
                               : isDarkMode
                               ? 'bg-[#141F1A] text-gray-300'
                               : 'bg-gray-100 text-gray-600'
@@ -234,7 +254,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
                       )}
 
                       {isLowStock && (
-                        <span className="text-[9px] bg-red-950 text-red-300 font-bold px-1.5 py-0.5 rounded border border-red-800 flex items-center gap-0.5">
+                        <span className="bp-alert-breathe text-[9px] bg-red-950 text-red-300 font-bold px-1.5 py-0.5 rounded border border-red-800 flex items-center gap-0.5">
                           <AlertTriangle className="w-2.5 h-2.5" />
                           <span>كمية منخفضة!</span>
                         </span>
@@ -261,7 +281,8 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
                         isLowStock ? 'text-red-400' : 'text-emerald-400'
                       }`}
                     >
-                      {p.quantity} {p.base_units_per_sale_unit && p.base_units_per_sale_unit > 1 ? (p.base_unit_name || 'حبة أساسية') : p.unit_type}
+                      <AnimatedNumber value={p.quantity} formatter={(v) => String(Math.round(v))} />{' '}
+                      {p.base_units_per_sale_unit && p.base_units_per_sale_unit > 1 ? (p.base_unit_name || 'حبة أساسية') : p.unit_type}
                     </span>
                   </div>
 
@@ -269,7 +290,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
                     <button
                       disabled={isRestricted}
                       onClick={() => openEditDialog(p)}
-                      className="p-1.5 hover:bg-emerald-50 text-[#0B3D2E] rounded-lg transition"
+                      className="bp-pressable p-1.5 hover:bg-emerald-50 text-[#0B3D2E] rounded-lg transition"
                       title="تعديل السعر والمخزون"
                     >
                       <Edit className="w-3.5 h-3.5" />
@@ -277,7 +298,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
                     <button
                       disabled={isRestricted}
                       onClick={() => setDeleteCandidate(p)}
-                      className="p-1.5 hover:bg-red-50 text-red-500 rounded-lg transition"
+                      className="bp-pressable p-1.5 hover:bg-red-50 text-red-500 rounded-lg transition"
                       title="حذف الصنف (تعطيل)"
                     >
                       <Trash2 className="w-3.5 h-3.5" />

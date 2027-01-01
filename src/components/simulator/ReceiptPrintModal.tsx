@@ -9,7 +9,7 @@ import { Printer, X, Check, Share2 } from 'lucide-react';
 import { formatCurrency } from '../../utils/pureLogic.ts';
 import { SaleItem } from '../../types/index.ts';
 import { db } from '../../db/sqlite-simulation.ts';
-import { printReceiptOverBluetooth } from '../../services/bluetoothPrinter.ts';
+import { printReceiptOverBluetooth, systemPrintReceipt, translateBluetoothError } from '../../services/bluetoothPrinter.ts';
 import { formatShareOutcomeToast, shareTextEverywhere } from '../../utils/nativeServices.ts';
 import { useTheme } from '../../context/ThemeContext.tsx';
 
@@ -43,6 +43,7 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
   const { theme, isDarkMode } = useTheme();
   const [printing, setPrinting] = useState(false);
   const [printError, setPrintError] = useState('');
+  const [printNotice, setPrintNotice] = useState('');
   const [shareNotice, setShareNotice] = useState('');
   if (!isOpen) return null;
   const preferences = db.getSharedPreferences();
@@ -84,36 +85,38 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
 
   const handlePrint = async () => {
     const printerAddress = preferences.thermal_printer_address;
-    if (!printerAddress) {
-      window.print();
-      return;
-    }
-    const lines = [
-      storeName,
-      `فاتورة: #${saleId}    ${dateStr}`,
-      ...(customerName ? [`العميل: ${customerName}`] : []),
-      '--------------------------------',
-      'الصنف | الكمية × السعر | الإجمالي',
-      ...items.map((item) => `${item.product_name || `صنف #${item.product_id}`} | ${item.qty} × ${item.price} | ${formatCurrency(item.qty * item.price)}`),
-      '--------------------------------',
-      `الإجمالي: ${formatCurrency(totalAmount)}`,
-      `المدفوع: ${formatCurrency(paidAmount)}`,
-      ...(remainingAmount > 0 ? [`المتبقي: ${formatCurrency(remainingAmount)}`] : []),
-      `طريقة الدفع: ${paymentType}`,
-      '',
-      receiptFooter,
-      '',
-    ];
+    const widthMm = preferences.receipt_width_mm === '80' ? 80 : 58;
+    const receiptText = `${buildPlainReceiptText()}\n`;
     setPrinting(true);
     setPrintError('');
+    setPrintNotice('');
     try {
-      await printReceiptOverBluetooth(printerAddress, lines.join('\n'));
-    } catch (error) {
-      if (!Capacitor.isNativePlatform()) {
-        window.print();
-      } else {
-        setPrintError(error instanceof Error ? error.message : 'تعذرت طباعة الإيصال.');
+      if (!printerAddress) {
+        const res = await systemPrintReceipt({
+          text: receiptText,
+          jobName: `فاتورة #${saleId} - ${storeName}`,
+          widthMm,
+        });
+        setPrintNotice(res.message);
+        return;
       }
+      try {
+        await printReceiptOverBluetooth(printerAddress, receiptText, { widthMm });
+        setPrintNotice('تم إرسال الإيصال فعلياً إلى طابعة البلوتوث بنجاح.');
+      } catch (btError) {
+        if (!Capacitor.isNativePlatform()) {
+          await systemPrintReceipt({
+            text: receiptText,
+            jobName: `فاتورة #${saleId} - ${storeName}`,
+            widthMm,
+          });
+          setPrintNotice('تم فتح نافذة الطباعة في المتصفح.');
+        } else {
+          setPrintError(translateBluetoothError(btError));
+        }
+      }
+    } catch (error) {
+      setPrintError(translateBluetoothError(error));
     } finally {
       setPrinting(false);
     }
@@ -209,7 +212,8 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
         </div>
 
         {/* Footer Actions */}
-        {printError && <p role="alert" className="px-3 py-2 text-xs text-red-700">{printError}</p>}
+        {printError && <p role="alert" className="px-3 py-2 text-xs font-bold text-red-700 bg-red-50">{printError}</p>}
+        {printNotice && <p role="status" className="px-3 py-2 text-xs font-bold text-emerald-800 bg-emerald-50">{printNotice}</p>}
         {shareNotice && <p role="status" className="px-3 py-2 text-xs font-bold text-emerald-700 bg-emerald-50">{shareNotice}</p>}
         <div className={`p-3 border-t flex gap-2 ${theme.cardBg} ${theme.borderColor}`}>
           <button

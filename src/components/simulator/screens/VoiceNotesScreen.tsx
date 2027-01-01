@@ -526,7 +526,7 @@ export const VoiceNotesScreen: React.FC<VoiceNotesScreenProps> = ({ storeId, onN
   return (
     <div className={`flex-1 flex flex-col overflow-hidden transition-colors duration-300 ${theme.screenBg}`}>
       {/* Header */}
-      <div className="bg-[#0B3D2E] text-white px-3.5 py-3 flex items-center justify-between shadow-md border-b border-[#C9A961]/30">
+      <div className="bp-brand-header text-white px-3.5 py-3 flex items-center justify-between shadow-md">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"

@@ -27,6 +27,8 @@ import { checkAppUpdate, UPDATE_RESUME_MIN_INTERVAL_MS, type AppUpdateDecision }
 import { AndroidCodeInspector } from './components/code-inspector/AndroidCodeInspector.tsx';
 import { PublishModal } from './components/PublishModal.tsx';
 import { ThemeProvider, useTheme } from './context/ThemeContext.tsx';
+import { MotionProvider } from './context/MotionContext.tsx';
+import { BrandSplashOverlay } from './components/motion/BrandSplashOverlay.tsx';
 
 // Screens
 import { VoiceRecorderProvider } from './context/VoiceRecorderContext.tsx';
@@ -51,7 +53,6 @@ import { db } from './db/sqlite-simulation.ts';
 import { verifyStoreSubscription } from './services/subscriptionService.ts';
 import { dailyLocalSync } from './services/dailyLocalSyncService.ts';
 import { googleDriveBackup } from './services/googleDriveBackupInstance.ts';
-import { syncStoreLoginAndUsageTelemetry } from './services/authService.ts';
 import { syncCloudStoreNotifications } from './services/notificationsService.ts';
 import { initializeNativePushNotifications } from './services/pushNotificationsService.ts';
 import { APP_VERSION } from './utils/appRules.ts';
@@ -116,12 +117,10 @@ function AppContent() {
     // Local-First (v1.5.0): operational SQLite data never auto-syncs to Supabase.
     // Only check subscription status when the 24-hour TTL cache has expired.
     void verifyStoreSubscription(activeStoreId).catch(() => undefined);
-    void syncStoreLoginAndUsageTelemetry(cloudStoreId, activeStoreId, false);
     if (Capacitor.isNativePlatform()) {
       const subHandle = CapApp.addListener('appStateChange', ({ isActive }) => {
         if (isActive) {
           void verifyStoreSubscription(activeStoreId).catch(() => undefined);
-          void syncStoreLoginAndUsageTelemetry(cloudStoreId, activeStoreId, false);
         }
       });
       return () => {
@@ -800,9 +799,12 @@ function AppContent() {
 export default function App() {
   return (
     <ThemeProvider>
-      <VoiceRecorderProvider>
-        <AppContent />
-      </VoiceRecorderProvider>
+      <MotionProvider>
+        <BrandSplashOverlay />
+        <VoiceRecorderProvider>
+          <AppContent />
+        </VoiceRecorderProvider>
+      </MotionProvider>
     </ThemeProvider>
   );
 }

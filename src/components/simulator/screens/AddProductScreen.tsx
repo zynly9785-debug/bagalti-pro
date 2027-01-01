@@ -303,7 +303,7 @@ export const AddProductScreen: React.FC<Props> = ({ storeId, initialBarcode = ''
               </div>
             )}
             {notice && (
-              <div role="status" className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700">
+              <div role="status" className="bp-scale-pop rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700">
                 {notice}
               </div>
             )}
@@ -616,7 +616,7 @@ export const AddProductScreen: React.FC<Props> = ({ storeId, initialBarcode = ''
           </div>
 
           <div className="grid grid-cols-3 gap-2 border-t px-5 py-3 shadow-[0_-8px_20px_rgba(0,0,0,.04)]">
-            <button type="button" onClick={() => onNavigate('inventory')} className="rounded-xl border px-2 py-3 text-xs font-bold">
+            <button type="button" onClick={() => onNavigate('inventory')} className="bp-pressable rounded-xl border px-2 py-3 text-xs font-bold">
               إلغاء
             </button>
             <button
@@ -625,14 +625,14 @@ export const AddProductScreen: React.FC<Props> = ({ storeId, initialBarcode = ''
               onClick={() => {
                 void save(true);
               }}
-              className="rounded-xl border border-emerald-700 px-2 py-3 text-xs font-bold disabled:opacity-40"
+              className="bp-pressable rounded-xl border border-emerald-700 px-2 py-3 text-xs font-bold disabled:opacity-40"
             >
               حفظ وإضافة آخر
             </button>
             <button
               type="submit"
               disabled={restriction.restricted}
-              className="rounded-xl bg-emerald-700 px-2 py-3 text-xs font-bold text-white disabled:opacity-40"
+              className="bp-pressable rounded-xl bg-emerald-700 px-2 py-3 text-xs font-bold text-white disabled:opacity-40"
             >
               حفظ الصنف
             </button>

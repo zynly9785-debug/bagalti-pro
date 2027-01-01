@@ -770,29 +770,10 @@ export class SQLiteDatabaseHelper {
       role: 'merchant',
       status: 'active',
       suspension_reason: null,
-      last_login_at: userData.last_login_at ?? createdAtIso,
-      login_count: userData.login_count ?? 1,
     };
     const updatedUsers = [...this.state.users, newUser];
     this.persist({ ...this.state, users: updatedUsers });
     return newUser;
-  }
-
-  public recordUserLogin(userId: number, timestampIso = new Date().toISOString()): User | null {
-    let recorded: User | null = null;
-    const updatedUsers = this.state.users.map((u) => {
-      if (u.id !== userId) return u;
-      recorded = {
-        ...u,
-        last_login_at: timestampIso,
-        login_count: Math.max(0, Number(u.login_count) || 0) + 1,
-      };
-      return recorded;
-    });
-    if (recorded) {
-      this.persist({ ...this.state, users: updatedUsers });
-    }
-    return recorded;
   }
 
   public updateUserProfile(userId: number, updates: Partial<User>) {
@@ -800,10 +781,6 @@ export class SQLiteDatabaseHelper {
     if (exists) {
       const updatedUsers = this.state.users.map((u) => {
         if (u.id !== userId) return u;
-        const mergedLoginCount = Math.max(
-          Number(u.login_count) || 0,
-          Number(updates.login_count) || 0,
-        );
         return {
           ...u,
           ...updates,
@@ -811,8 +788,6 @@ export class SQLiteDatabaseHelper {
           // Never erase an established subscription_start with undefined.
           subscription_start: updates.subscription_start ?? u.subscription_start,
           created_at: updates.created_at ?? u.created_at,
-          last_login_at: updates.last_login_at ?? u.last_login_at,
-          login_count: mergedLoginCount > 0 ? mergedLoginCount : undefined,
         };
       });
       this.persist({ ...this.state, users: updatedUsers });
@@ -836,8 +811,6 @@ export class SQLiteDatabaseHelper {
       status: updates.status || 'active',
       suspension_reason: updates.suspension_reason ?? null,
       subscription_price: updates.subscription_price,
-      last_login_at: updates.last_login_at ?? null,
-      login_count: updates.login_count ?? 0,
     };
     this.persist({ ...this.state, users: [...this.state.users, created] });
   }

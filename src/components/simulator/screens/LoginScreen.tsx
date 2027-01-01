@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   Fingerprint,
+  Info,
   LoaderCircle,
   Lock,
   MessageCircle,
@@ -14,6 +15,7 @@ import {
   PhoneCall,
   ShieldCheck,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { db } from '../../../db/sqlite-simulation.ts';
 import { checkSecretTaps } from '../../../utils/pureLogic.ts';
@@ -36,12 +38,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate, onOpenOwne
   const [busyBiometric, setBusyBiometric] = useState(false);
   const [busyLogin, setBusyLogin] = useState(false);
   const [showWelcome, setShowWelcome] = useState(true);
+  const [showProfitReminder, setShowProfitReminder] = useState(true);
   const [showPasswordHelp, setShowPasswordHelp] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
   React.useEffect(() => {
     const timer = window.setTimeout(() => setShowWelcome(false), 4500);
     return () => window.clearTimeout(timer);
+  }, []);
+
+  React.useEffect(() => {
+    const reminderTimer = window.setTimeout(() => setShowProfitReminder(false), 15000);
+    return () => window.clearTimeout(reminderTimer);
   }, []);
 
   React.useEffect(() => {
@@ -165,15 +173,64 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate, onOpenOwne
 
   return (
     <div dir="rtl" className={`relative flex min-h-full w-full shrink-0 flex-col px-3.5 py-3 transition-colors duration-300 sm:px-4 ${pageCanvas}`}>
-      {/* Subtle Ambient Luxury Glow */}
+      {/* Subtle Ambient Blue-Emerald-Gold Luxury Glow */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute -top-24 left-[-4rem] h-72 w-72 rounded-full bg-[#0B3D2E]/15 blur-3xl" />
-        <div className="absolute top-1/3 right-[-5rem] h-64 w-64 rounded-full bg-[#C9A961]/12 blur-3xl" />
+        <div className="bp-aura-breathe absolute -top-24 left-[-4rem] h-72 w-72 rounded-full bg-sky-600/16 dark:bg-sky-500/18 blur-3xl" />
+        <div className="bp-aura-breathe absolute top-1/3 right-[-5rem] h-64 w-64 rounded-full bg-[#C9A961]/14 blur-3xl" />
+        <div className="absolute bottom-[-3rem] left-1/4 h-56 w-56 rounded-full bg-[#0B3D2E]/14 blur-3xl" />
       </div>
 
+      {/* Non-intrusive 15-second Profit & Inventory Accuracy Reminder (every entry) */}
+      {showProfitReminder && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="login-profit-reminder"
+          className="sticky top-2 z-40 mx-auto mb-2.5 w-full max-w-md"
+        >
+          <div
+            className={`bp-enter-up relative w-full overflow-hidden rounded-2xl border backdrop-blur-xl shadow-[0_12px_30px_rgba(7,35,71,0.20)] ${
+              isDarkMode
+                ? 'border-[#C9A961]/55 bg-[#0A2233]/96 text-emerald-50'
+                : 'border-[#C9A961]/60 bg-white/97 text-slate-900'
+            }`}
+          >
+            <div className="flex items-start gap-2.5 px-3 py-2.5">
+              <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#072347] to-[#0B3D2E] text-[#F5D989] shadow-sm">
+                <Info className="h-3.5 w-3.5" />
+              </span>
+              <div className="min-w-0 flex-1 text-right">
+                <p className={`text-[11.5px] font-black leading-snug ${isDarkMode ? 'text-[#F5D989]' : 'text-[#0B3D2E]'}`}>
+                  تذكير مهم لدقة الأرباح والمخزون
+                </p>
+                <p className={`mt-0.5 text-[10.5px] font-semibold leading-relaxed ${isDarkMode ? 'text-emerald-100/90' : 'text-slate-700'}`}>
+                  إذا أردت استخدام التطبيق لإدارة متجرك بالكامل، لا تستخدم زر «فاتورة حرة» في شاشة البيع أو زر «إضافة فاتورة آجلة» في شاشة العملاء، لأن ذلك يؤدي إلى أخطاء في حساب الأرباح بدقة؛ استخدم طريقة البيع الرسمية ليتم حساب الأرباح بدقة والخصم من المخزون.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowProfitReminder(false)}
+                aria-label="إغلاق التذكير"
+                className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition ${
+                  isDarkMode ? 'text-emerald-100/70 hover:bg-white/10 hover:text-white' : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-900'
+                }`}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div aria-hidden="true" className="h-1 w-full bg-[#C9A961]/15">
+              <div className="bp-countdown-15s h-full w-full bg-gradient-to-l from-[#38BDF8] via-[#F5D989] to-[#34D399]" />
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="relative z-10 mx-auto my-auto flex w-full max-w-md flex-col gap-3 py-0.5">
-        {/* Regal Emerald & Champagne-Gold Brand Showcase */}
-        <section className="relative isolate overflow-hidden rounded-[1.75rem] border border-[#C9A961]/40 bg-gradient-to-br from-[#06231B] via-[#0B3D2E] to-[#13533D] p-4 text-white shadow-[0_18px_42px_rgba(6,35,27,0.30)]">
+        {/* Regal Royal-Blue, Emerald & Champagne-Gold Brand Showcase */}
+        <section
+          className="bp-enter-up relative isolate overflow-hidden rounded-[1.75rem] border border-[#C9A961]/45 bg-gradient-to-br from-[#072347] via-[#0B3D2E] to-[#135C44] p-4 text-white shadow-[0_18px_42px_rgba(6,35,27,0.32)]"
+          style={{ '--bp-delay': '0ms' } as React.CSSProperties}
+        >
           {/* Top hairline champagne-gold sheen */}
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-[#F5D989]/75 to-transparent" />
           {/* Architectural geometric corner arcs */}
@@ -190,7 +247,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate, onOpenOwne
           <div aria-hidden="true" className="pointer-events-none absolute -bottom-10 right-10 h-28 w-28 rounded-full bg-[#C9A961]/12 blur-2xl" />
 
           <div className="relative flex items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
+            <div className="bp-enter-up min-w-0 flex-1" style={{ '--bp-delay': '45ms' } as React.CSSProperties}>
               <p className="flex items-center gap-1.5 text-[10.5px] font-bold tracking-wide text-[#F5D989]/90">
                 <Sparkles className="h-3 w-3 shrink-0 text-[#F5D989]" />
                 <span>رفيقك الذكي لإدارة المتجر</span>
@@ -203,23 +260,29 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate, onOpenOwne
               </p>
             </div>
 
-            <div
-              onClick={handleLogoClick}
-              aria-hidden="true"
-              className="relative h-16 w-16 shrink-0 select-none overflow-hidden rounded-2xl border-2 border-[#F5D989]/85 bg-[#072452] ring-4 ring-[#C9A961]/15 shadow-[0_10px_26px_rgba(0,0,0,0.38)]"
-            >
-              <img
-                src="/assets/aistudio/file_0000000083c08211aa41021f4ced65a1_ffc5d54c.png"
-                alt="شعار بقالتي برو"
-                draggable={false}
-                className="h-full w-full scale-[1.04] object-cover"
+            <div className="relative shrink-0">
+              <div
+                aria-hidden="true"
+                className="bp-aura-breathe pointer-events-none absolute -inset-2 rounded-3xl bg-radial from-sky-400/35 via-[#C9A961]/25 to-transparent blur-md"
               />
+              <div
+                onClick={handleLogoClick}
+                aria-hidden="true"
+                className="bp-scale-pop relative h-16 w-16 shrink-0 select-none overflow-hidden rounded-2xl border-2 border-[#F5D989]/85 bg-[#072452] ring-4 ring-[#C9A961]/20 shadow-[0_10px_26px_rgba(0,0,0,0.42)]"
+              >
+                <img
+                  src="/assets/aistudio/file_0000000083c08211aa41021f4ced65a1_ffc5d54c.png"
+                  alt="شعار بقالتي برو"
+                  draggable={false}
+                  className="h-full w-full scale-[1.04] object-cover"
+                />
+              </div>
             </div>
           </div>
 
           <div className="relative mt-3 flex min-h-6 items-center justify-between gap-2 border-t border-[#C9A961]/25 pt-2 text-[10.5px]">
             {showWelcome ? (
-              <div role="status" className="inline-flex items-center gap-1.5 font-extrabold text-[#F9E7AE]">
+              <div role="status" className="bp-enter-up inline-flex items-center gap-1.5 font-extrabold text-[#F9E7AE]">
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#F5D989]" />
                 <span>مرحباً بك في متجرك الذكي</span>
               </div>
@@ -231,7 +294,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate, onOpenOwne
         </section>
 
         {/* Elevated Luxury Sign-In Card */}
-        <section className={`relative overflow-hidden rounded-[1.75rem] border p-4 backdrop-blur-xl transition-colors ${cardSurface}`}>
+        <section
+          className={`bp-enter-up relative overflow-hidden rounded-[1.75rem] border p-4 backdrop-blur-xl transition-colors ${cardSurface}`}
+          style={{ '--bp-delay': '65ms' } as React.CSSProperties}
+        >
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-[#C9A961]/60 to-transparent" />
 
           <div className="mb-3.5 flex items-center justify-between gap-2">
