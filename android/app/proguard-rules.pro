@@ -25,3 +25,7 @@
     @com.getcapacitor.annotation.PermissionCallback <methods>;
     @com.getcapacitor.annotation.ActivityCallback <methods>;
 }
+-keepclassmembers class com.baqalatypro.pos.LocalBackupSafPlugin {
+    @com.getcapacitor.PluginMethod <methods>;
+    @com.getcapacitor.annotation.ActivityCallback <methods>;
+}

@@ -37,6 +37,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import JSZip from 'jszip';
+import { Capacitor } from '@capacitor/core';
 import { db } from '../../../db/sqlite-simulation.ts';
 import { getSubscriptionStatus, formatCurrency } from '../../../utils/pureLogic.ts';
 import { DEFAULT_PAYMENT_REMINDER_TEMPLATE, renderCustomPaymentReminderTemplate } from '../../../utils/customerLogic.ts';
@@ -98,12 +99,18 @@ import {
 import {
   dailyLocalSync,
   downloadDailySyncFileOffline,
-  mergeSanitizedRestoreState,
   type DailyBackupFileSummary,
   type DailySyncStatusSnapshot,
 } from '../../../services/dailyLocalSyncService.ts';
-import { executeSafeRestore } from '../../../services/backupIntegrity.ts';
 import { setSyncPausedForRestore } from '../../../services/syncService.ts';
+import {
+  createAndSaveRescueBackup,
+  executeRescueRestoreFromPreview,
+  inspectRescueBackupPayload,
+  pickBackupFileViaSaf,
+  translateRescueBackupError,
+  type RescueRestorePreview,
+} from '../../../services/rescueBackupService.ts';
 import { GoogleDriveBackupCard } from '../GoogleDriveBackupCard.tsx';
 
 const sections = [
@@ -274,6 +281,9 @@ export const SettingsScreen: React.FC<Props> = ({
   const [dailyFiles, setDailyFiles] = useState<DailyBackupFileSummary[]>([]);
   const [confirmRestoreDate, setConfirmRestoreDate] = useState<string | null>(null);
   const [restoreBusy, setRestoreBusy] = useState(false);
+  const [restorePreview, setRestorePreview] = useState<RescueRestorePreview | null>(null);
+  const [rescueSaveBusy, setRescueSaveBusy] = useState(false);
+  const [safPickerBusy, setSafPickerBusy] = useState(false);
   const [storageUsage, setStorageUsage] = useState<StoreStorageUsageReport | null>(null);
 
   const restriction = db.getStoreRestriction(storeId);
@@ -561,6 +571,17 @@ export const SettingsScreen: React.FC<Props> = ({
     }
   };
 
+  const openRestorePreview = async (parsed: unknown, fileName: string) => {
+    const cloudStoreId = db.getSharedPreferences().cloud_store_id || null;
+    const preview = await inspectRescueBackupPayload({
+      rawPayload: parsed,
+      fileName,
+      expectedStoreId: storeId,
+      expectedCloudStoreId: cloudStoreId,
+    });
+    setRestorePreview(preview);
+  };
+
   const restore = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (isRestricted) {
       notify('الحساب مقيد — مسموح إنشاء النسخ الاحتياطية فقط');
@@ -579,23 +600,64 @@ export const SettingsScreen: React.FC<Props> = ({
         if (!entry) throw new Error('الملف لا يحتوي قاعدة بيانات صالحة');
         parsed = JSON.parse(await entry.async('text'));
       }
-      const result = await executeSafeRestore({
-        rawPayload: parsed,
-        expectedStoreId: storeId,
-        getCurrentState: () => db.getRawState(),
-        mergeState: (snapshot, candidate) => mergeSanitizedRestoreState(snapshot, candidate),
-        saveSafetySnapshot: (snapshot) => dailyLocalSync.savePreRestoreSafetySnapshot(snapshot),
-        applyAtomicRestore: (nextState) => db.replaceStateAtomic(nextState),
-        rollbackAtomicRestore: (prevState) => db.replaceStateAtomic(prevState),
-        setWritesPaused: (paused) => db.setWritesPausedForRestore(paused),
-        setSyncPaused: (paused) => setSyncPausedForRestore(paused),
-      });
-      load();
-      notify(`تمت استعادة قاعدة البيانات بأمان (${result.counts.products} صنف · ${result.counts.sales} فاتورة) مع حفظ نسخة أمان قبل الاستعادة`);
+      await openRestorePreview(parsed, file.name);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'تعذرت قراءة ملف النسخة الاحتياطية');
+      notify(err instanceof Error ? err.message : 'تعذرت قراءة ملف النسخة الاحتياطية أو أنه تالف');
     } finally {
       e.target.value = '';
+    }
+  };
+
+  const handlePickRestoreViaSaf = async () => {
+    if (isRestricted) {
+      notify('الحساب مقيد — مسموح إنشاء النسخ الاحتياطية فقط');
+      return;
+    }
+    if (safPickerBusy || restoreBusy) return;
+    setSafPickerBusy(true);
+    try {
+      const picked = await pickBackupFileViaSaf();
+      if (picked.cancelled) return;
+      await openRestorePreview(picked.parsed, picked.fileName || 'backup.json');
+    } catch (err) {
+      notify(translateRescueBackupError(err));
+    } finally {
+      setSafPickerBusy(false);
+    }
+  };
+
+  const handleConfirmRescueRestore = async () => {
+    if (!restorePreview || !restorePreview.valid || restoreBusy) return;
+    setRestoreBusy(true);
+    try {
+      const result = await executeRescueRestoreFromPreview({
+        preview: restorePreview,
+        expectedStoreId: storeId,
+      });
+      setRestorePreview(null);
+      load();
+      notify(`تمت استعادة البيانات بأمان (${result.counts.products} صنف · ${result.counts.customers} عميل · ${result.counts.sales} فاتورة) مع حفظ لقطة أمان مسبقة`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذرت استعادة النسخة الاحتياطية ولم تتأثر البيانات الحالية');
+    } finally {
+      setRestoreBusy(false);
+    }
+  };
+
+  const handleSaveRescueBackup = async () => {
+    if (rescueSaveBusy) return;
+    setRescueSaveBusy(true);
+    try {
+      const res = await createAndSaveRescueBackup({ storeId });
+      if (res.cancelled) {
+        notify(res.message);
+        return;
+      }
+      notify(`تم حفظ نسخة الإنقاذ والتحقق منها (${res.fileName} · ${res.totalRecords} سجل)`);
+    } catch (err) {
+      notify(translateRescueBackupError(err));
+    } finally {
+      setRescueSaveBusy(false);
     }
   };
 
@@ -1748,6 +1810,32 @@ export const SettingsScreen: React.FC<Props> = ({
                     </button>
                   </div>
 
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={rescueSaveBusy}
+                      data-testid="settings_rescue_backup_button"
+                      onClick={() => void handleSaveRescueBackup()}
+                      className="rounded-xl border border-amber-500/60 bg-amber-500/10 px-3 py-2.5 text-xs font-bold text-amber-800 dark:text-amber-200 flex items-center justify-center gap-2 disabled:opacity-50"
+                    >
+                      <Shield className="h-4 w-4 shrink-0" />
+                      <span>{rescueSaveBusy ? 'جارٍ الحفظ والتحقق…' : 'حفظ نسخة إنقاذ (اختيار مكان الحفظ)'}</span>
+                    </button>
+
+                    {Capacitor.isNativePlatform() && (
+                      <button
+                        type="button"
+                        disabled={isRestricted || safPickerBusy || restoreBusy}
+                        data-testid="settings_saf_restore_button"
+                        onClick={() => void handlePickRestoreViaSaf()}
+                        className={`rounded-xl border px-3 py-2.5 text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-40 ${theme.borderColor}`}
+                      >
+                        <Upload className="h-4 w-4 shrink-0" />
+                        <span>{safPickerBusy ? 'جارٍ قراءة الملف…' : 'استرجاع عبر ملفات الهاتف (SAF)'}</span>
+                      </button>
+                    )}
+                  </div>
+
                   <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs leading-relaxed">
                     <p className="font-bold text-emerald-800 dark:text-emerald-200">
                       تعمل بيانات المتجر محلياً بالكامل (Local-First)
@@ -2478,6 +2566,158 @@ export const SettingsScreen: React.FC<Props> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {restorePreview && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+          data-testid="restore_preview_modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="restore-preview-title"
+        >
+          <div className={`w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl border p-5 space-y-4 ${theme.cardBg} ${theme.borderColor}`}>
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 id="restore-preview-title" className="text-base font-extrabold">
+                  فحص ومعاينة النسخة الاحتياطية قبل الاستعادة
+                </h3>
+                <p dir="ltr" className={`mt-0.5 text-[11px] break-all ${theme.textSecondary}`}>
+                  {restorePreview.fileName}
+                </p>
+              </div>
+              <span
+                className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                  restorePreview.valid
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-red-600 text-white'
+                }`}
+              >
+                {restorePreview.valid ? 'جاهزة للاستعادة' : 'مرفوضة'}
+              </span>
+            </div>
+
+            <div className={`rounded-xl border p-3 text-xs space-y-1.5 ${theme.secondaryBox} ${theme.borderColor}`}>
+              <div className="flex justify-between gap-2">
+                <span className="opacity-70">المتجر (store_id)</span>
+                <strong className="font-bold">#{restorePreview.storeId ?? 'غير محدد'}</strong>
+              </div>
+              {restorePreview.cloudStoreId && (
+                <div className="flex justify-between gap-2">
+                  <span className="opacity-70">المعرّف السحابي</span>
+                  <strong dir="ltr" className="font-bold truncate max-w-[180px]">{restorePreview.cloudStoreId}</strong>
+                </div>
+              )}
+              <div className="flex justify-between gap-2">
+                <span className="opacity-70">تاريخ الإنشاء</span>
+                <strong className="font-bold">
+                  {restorePreview.createdAt
+                    ? new Date(restorePreview.createdAt).toLocaleString('ar-YE')
+                    : 'غير متوفر (نسخة قديمة)'}
+                </strong>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="opacity-70">الإصدار / البنية</span>
+                <strong className="font-bold">
+                  {restorePreview.appVersion ? `v${restorePreview.appVersion}` : 'قديم'}
+                  {' · '}
+                  Schema {restorePreview.schemaVersion ?? 'legacy'}
+                </strong>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="opacity-70">فحص البصمة SHA-256</span>
+                <strong
+                  className={`font-bold ${
+                    restorePreview.sha256Verified
+                      ? 'text-emerald-700 dark:text-emerald-300'
+                      : restorePreview.sha256Provided
+                        ? 'text-red-600 dark:text-red-300'
+                        : 'text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  {restorePreview.sha256Verified
+                    ? 'مطابقة وموثّقة ✓'
+                    : restorePreview.sha256Provided
+                      ? 'غير مطابقة ✗'
+                      : 'غير موجودة (نسخة قديمة)'}
+                </strong>
+              </div>
+            </div>
+
+            {restorePreview.counts && (
+              <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
+                <div className={`rounded-xl border p-2 ${theme.secondaryBox} ${theme.borderColor}`}>
+                  <span className="block opacity-70">المنتجات</span>
+                  <strong className="text-sm font-extrabold">{restorePreview.counts.products}</strong>
+                </div>
+                <div className={`rounded-xl border p-2 ${theme.secondaryBox} ${theme.borderColor}`}>
+                  <span className="block opacity-70">العملاء</span>
+                  <strong className="text-sm font-extrabold">{restorePreview.counts.customers}</strong>
+                </div>
+                <div className={`rounded-xl border p-2 ${theme.secondaryBox} ${theme.borderColor}`}>
+                  <span className="block opacity-70">الفواتير</span>
+                  <strong className="text-sm font-extrabold">{restorePreview.counts.sales}</strong>
+                </div>
+                <div className={`rounded-xl border p-2 ${theme.secondaryBox} ${theme.borderColor}`}>
+                  <span className="block opacity-70">المدفوعات</span>
+                  <strong className="text-sm font-extrabold">{restorePreview.counts.customer_payments}</strong>
+                </div>
+                <div className={`rounded-xl border p-2 ${theme.secondaryBox} ${theme.borderColor}`}>
+                  <span className="block opacity-70">المصروفات</span>
+                  <strong className="text-sm font-extrabold">{restorePreview.counts.expenses}</strong>
+                </div>
+                <div className={`rounded-xl border p-2 ${theme.secondaryBox} ${theme.borderColor}`}>
+                  <span className="block opacity-70">إجمالي السجلات</span>
+                  <strong className="text-sm font-extrabold">{restorePreview.totalRecords}</strong>
+                </div>
+              </div>
+            )}
+
+            {restorePreview.errors.length > 0 && (
+              <div role="alert" className="rounded-xl border border-red-400 bg-red-50 dark:bg-red-950/60 p-3 text-xs text-red-700 dark:text-red-200 space-y-1">
+                <p className="font-bold">تم منع الاستعادة لحماية بياناتك:</p>
+                {restorePreview.errors.slice(0, 4).map((errText, idx) => (
+                  <p key={idx}>• {errText}</p>
+                ))}
+              </div>
+            )}
+
+            {restorePreview.warnings.length > 0 && (
+              <div className="rounded-xl border border-amber-400/60 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs text-amber-800 dark:text-amber-200 space-y-1">
+                <p className="font-bold">ملاحظات فحص النسخة:</p>
+                {restorePreview.warnings.slice(0, 4).map((warnText, idx) => (
+                  <p key={idx}>• {warnText}</p>
+                ))}
+              </div>
+            )}
+
+            {restorePreview.valid && (
+              <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-[11px] leading-relaxed">
+                <strong>تنبيه مهم:</strong> عند التأكيد، سيتم استبدال بيانات المتجر الحالية ببيانات هذه النسخة بعد حفظ لقطة أمان محلية تلقائية قبل الاستبدال، مع التحقق من الأرصدة والأعداد بعد الاستعادة.
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={!restorePreview.valid || restoreBusy}
+                data-testid="confirm_rescue_restore_button"
+                onClick={() => void handleConfirmRescueRestore()}
+                className="min-h-[46px] rounded-xl bg-emerald-700 hover:bg-emerald-800 py-2.5 text-sm font-bold text-white transition disabled:opacity-40"
+              >
+                {restoreBusy ? 'جارٍ الاستعادة…' : 'تأكيد الاستعادة الآن'}
+              </button>
+              <button
+                type="button"
+                disabled={restoreBusy}
+                onClick={() => setRestorePreview(null)}
+                className={`min-h-[46px] rounded-xl border py-2.5 text-sm font-bold transition hover:bg-black/5 dark:hover:bg-white/5 ${theme.borderColor}`}
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

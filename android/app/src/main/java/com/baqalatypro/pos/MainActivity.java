@@ -42,6 +42,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ContactsPickerPlugin.class);
         registerPlugin(GoogleDriveBackupPlugin.class);
         registerPlugin(LocalAlertPlugin.class);
+        registerPlugin(LocalBackupSafPlugin.class);
         super.onCreate(savedInstanceState);
 
         Bridge activeBridge = getBridge();

@@ -462,6 +462,7 @@ function AppContent() {
       <ForceUpdateScreen
         config={updateDecision.config}
         installedVersionCode={updateDecision.installedVersionCode}
+        storeId={activeStoreId}
         onRetry={() => runCentralUpdateCheck(true)}
       />
     );
