@@ -1,9 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, ArrowRight, Check, Edit3, Plus, Receipt, Search, Share2, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Check, Edit3, Plus, Printer, Receipt, Search, Share2, Trash2, X } from 'lucide-react';
 import { db } from '../../../db/sqlite-simulation.ts';
 import { Expense } from '../../../types/index.ts';
 import { formatCurrency } from '../../../utils/pureLogic.ts';
 import { formatShareOutcomeToast, shareTextEverywhere } from '../../../utils/nativeServices.ts';
+import {
+  buildExpensesSummaryReportDocument,
+  buildExpenseVoucherDocument,
+  printUnifiedDocument,
+} from '../../../services/printDocumentService.ts';
 import { useTheme } from '../../../context/ThemeContext.tsx';
 
 interface ExpensesScreenProps {
@@ -154,6 +159,37 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
       if (!(e instanceof Error && e.name === 'AbortError')) setNotice('تعذرت المشاركة. تحقق من إذن الجهاز.');
     }
   };
+  const printExpense = async (item: Expense) => {
+    const store = db.findUserById(storeId);
+    try {
+      const res = await printUnifiedDocument(
+        buildExpenseVoucherDocument({ storeName: store?.store_name, expense: item }),
+      );
+      setNotice(res.message);
+      window.setTimeout(() => setNotice(''), 3500);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : 'تعذرت طباعة سند المصروف.');
+      window.setTimeout(() => setNotice(''), 4000);
+    }
+  };
+  const printExpensesReport = async () => {
+    const store = db.findUserById(storeId);
+    try {
+      const res = await printUnifiedDocument(
+        buildExpensesSummaryReportDocument({
+          storeName: store?.store_name,
+          expenses: filtered,
+          fromDate,
+          toDate,
+        }),
+      );
+      setNotice(res.message);
+      window.setTimeout(() => setNotice(''), 3500);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : 'تعذرت طباعة تقرير المصروفات.');
+      window.setTimeout(() => setNotice(''), 4000);
+    }
+  };
 
   return (
     <div className={`flex-1 flex flex-col overflow-hidden relative ${theme.screenBg} ${theme.textPrimary}`}>
@@ -196,9 +232,20 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
             <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className={`mt-1 w-full rounded-xl p-2 text-xs border ${theme.inputBg} ${theme.textPrimary}`} />
           </label>
         </div>
-        <div className={`rounded-xl px-3 py-2 flex items-center justify-between border ${isDarkMode ? 'bg-amber-950/30 border-amber-900' : 'bg-amber-50 border-amber-200'}`}>
+        <div className={`rounded-xl px-3 py-2 flex items-center justify-between gap-2 border ${isDarkMode ? 'bg-amber-950/30 border-amber-900' : 'bg-amber-50 border-amber-200'}`}>
           <span className="text-xs font-bold">إجمالي المصروفات المعروضة ({filtered.length})</span>
-          <strong className="text-sm text-[#C9A961]">{formatCurrency(total)}</strong>
+          <div className="flex items-center gap-2">
+            <strong className="text-sm text-[#C9A961]">{formatCurrency(total)}</strong>
+            <button
+              type="button"
+              onClick={() => void printExpensesReport()}
+              className="rounded-lg bg-[#0B3D2E] text-white px-2 py-1 text-[10px] font-bold flex items-center gap-1"
+              aria-label="طباعة تقرير المصروفات"
+            >
+              <Printer className="w-3 h-3 text-[#C9A961]" />
+              طباعة
+            </button>
+          </div>
         </div>
       </div>
 
@@ -228,10 +275,14 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ storeId, onNavig
                 <strong className="text-sm text-red-500 whitespace-nowrap">−{formatCurrency(item.amount)}</strong>
               </div>
               {item.notes && <p className={`text-[10px] ${theme.textSecondary}`}>{item.notes}</p>}
-              <div className={`grid grid-cols-3 gap-1.5 pt-2 border-t ${theme.borderColor}`}>
+              <div className={`grid grid-cols-4 gap-1.5 pt-2 border-t ${theme.borderColor}`}>
+                <button onClick={() => void printExpense(item)} className="rounded-lg py-1.5 bg-[#0B3D2E] text-white text-[10px] font-bold flex justify-center items-center gap-1">
+                  <Printer className="w-3 h-3 text-[#C9A961]" />
+                  طباعة
+                </button>
                 <button onClick={() => void shareExpense(item)} className="rounded-lg py-1.5 bg-emerald-50 text-emerald-800 text-[10px] font-bold flex justify-center items-center gap-1 disabled:opacity-40">
                   <Share2 className="w-3 h-3" />
-                  مشاركة الإيصال
+                  مشاركة
                 </button>
                 <button disabled={isRestricted} onClick={() => openEdit(item)} className="rounded-lg py-1.5 bg-amber-50 text-amber-900 text-[10px] font-bold flex justify-center items-center gap-1 disabled:opacity-40">
                   <Edit3 className="w-3 h-3" />

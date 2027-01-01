@@ -4,6 +4,7 @@ import {
   connectBluetoothPrinterAction,
   isValidBluetoothMacAddress,
   openBluetoothSettingsAction,
+  pairBluetoothPrinterAction,
   printReceiptOverBluetooth,
   searchPairedPrintersAction,
   systemPrintReceipt,
@@ -17,7 +18,7 @@ test('translateBluetoothError maps native and Web Bluetooth errors into clear Ar
   assert.match(translateBluetoothError(new Error('Unable to open Bluetooth settings')), /إعدادات البلوتوث/);
   assert.match(translateBluetoothError(new Error('NotFoundError: User cancelled the requestDevice() chooser.')), /إلغاء/);
   assert.match(translateBluetoothError(new Error('SecurityError: Access to the feature "bluetooth" is disallowed')), /HTTPS|Android/);
-  assert.match(translateBluetoothError(new Error('Unable to connect to Bluetooth printer: timeout')), /تعذر الاتصال بالطابعة/);
+  assert.match(translateBluetoothError(new Error('Unable to connect to Bluetooth printer: timeout')), /انتهت مهلة الاتصال بالطابعة/);
 });
 
 test('openBluetoothSettingsAction opens native settings cleanly and handles Android browser intent', async () => {
@@ -295,3 +296,57 @@ test('native testPrint and printReceiptOverBluetooth forward widthMm and Arabic 
   assert.equal(captured.printArgs?.address, 'AA:BB:CC:DD:EE:FF');
   assert.equal(captured.printArgs?.text, 'فاتورة بيع #12');
 });
+
+test('pairBluetoothPrinterAction and new error translations handle native Kotlin plugin responses', async () => {
+  assert.match(
+    translateBluetoothError(new Error('BluetoothPrinter plugin is not implemented on android')),
+    /وحدة الطباعة الأصلية غير متوفرة/,
+  );
+  assert.match(translateBluetoothError(new Error('Printer is out of paper')), /نفد ورق الطابعة/);
+  assert.match(
+    translateBluetoothError(new Error('Bluetooth connect permission was denied (permanently_denied)')),
+    /إعدادات أذونات التطبيق/,
+  );
+  assert.match(translateBluetoothError(new Error('Pairing timed out')), /انتهت مهلة الاقتران/);
+  assert.match(translateBluetoothError(new Error('Pairing was rejected or failed')), /تم رفض الاقتران/);
+
+  let pairCalls = 0;
+  const pairRes = await pairBluetoothPrinterAction('aa:bb:cc:dd:ee:ff', {
+    isNative: true,
+    plugin: {
+      openBluetoothSettings: async () => undefined,
+      listPairedDevices: async () => ({ devices: [] }),
+      connect: async ({ address }) => ({ name: 'XP-58', address }),
+      pairDevice: async ({ address }) => {
+        pairCalls += 1;
+        return { name: 'XP-58', address, paired: true, bondState: 'paired' };
+      },
+    },
+  });
+  assert.equal(pairCalls, 1);
+  assert.equal(pairRes.paired, true);
+  assert.equal(pairRes.device?.address, 'AA:BB:CC:DD:EE:FF');
+
+  // Out of paper must NOT blindly reconnect & retry printing
+  let connectAttempts = 0;
+  await assert.rejects(
+    () =>
+      printReceiptOverBluetooth('AA:BB:CC:DD:EE:FF', 'فاتورة', {
+        isNative: true,
+        plugin: {
+          openBluetoothSettings: async () => undefined,
+          listPairedDevices: async () => ({ devices: [] }),
+          connect: async ({ address }) => {
+            connectAttempts += 1;
+            return { name: 'XP-58', address };
+          },
+          print: async () => {
+            throw new Error('Printer is out of paper');
+          },
+        },
+      }),
+    /out of paper/i,
+  );
+  assert.equal(connectAttempts, 0);
+});
+

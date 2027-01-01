@@ -4,7 +4,7 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, CreditCard, Receipt, Share2 } from 'lucide-react';
+import { ArrowRight, CheckCircle2, CreditCard, Printer, Receipt, Share2 } from 'lucide-react';
 import { db } from '../../../db/sqlite-simulation.ts';
 import type { CustomerPayment, Sale, SaleItem } from '../../../types/index.ts';
 import { formatCurrency } from '../../../utils/pureLogic.ts';
@@ -13,6 +13,11 @@ import {
   formatDateTimeDisplay,
   formatStatementShareText,
 } from '../../../utils/customerLogic.ts';
+import {
+  buildCustomerStatementDocument,
+  buildPaymentVoucherDocument,
+  printUnifiedDocument,
+} from '../../../services/printDocumentService.ts';
 import { ShareDispatchModal } from '../ShareDispatchModal.tsx';
 import { useTheme } from '../../../context/ThemeContext.tsx';
 
@@ -43,6 +48,12 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
   const [search, setSearch] = useState('');
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [archiveSaleId, setArchiveSaleId] = useState<number | null>(null);
+  const [printNotice, setPrintNotice] = useState('');
+
+  const showPrintNotice = (msg: string) => {
+    setPrintNotice(msg);
+    window.setTimeout(() => setPrintNotice(''), 3500);
+  };
 
   const loadCustomerData = () => {
     const list = db.getCustomerSales(storeId, customerId);
@@ -159,6 +170,30 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => {
+              if (!customer) return;
+              const doc = buildCustomerStatementDocument({
+                storeName,
+                customer,
+                sales: salesWithItems.map((entry) => entry.sale),
+                payments,
+                returns: db.getReturns(storeId).filter((r) => r.customer_id === customerId),
+                totalSalesAmount: summary.totalInvoices,
+                totalPaidAmount: summary.totalPayments,
+                remainingDebt: liveDebt,
+              });
+              void printUnifiedDocument(doc)
+                .then((res) => showPrintNotice(res.message))
+                .catch((err) => showPrintNotice(err instanceof Error ? err.message : 'تعذرت الطباعة'));
+            }}
+            className="min-h-[40px] bg-white/15 hover:bg-white/25 active:scale-95 text-white text-xs font-bold px-2.5 py-1.5 rounded-xl flex items-center gap-1 transition"
+            aria-label="طباعة كشف الحساب"
+          >
+            <Printer className="w-3.5 h-3.5 text-[#C9A961] shrink-0" />
+            <span>طباعة</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setIsShareModalOpen(true)}
             className="min-h-[40px] bg-[#1F9D55] hover:bg-[#198748] active:scale-95 text-white text-xs font-bold px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition"
           >
@@ -167,6 +202,12 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
           </button>
         </div>
       </div>
+
+      {printNotice && (
+        <div role="status" className="bg-emerald-700 text-white px-3 py-1.5 text-center text-xs font-bold">
+          {printNotice}
+        </div>
+      )}
 
       {/* Customer Info Card */}
       <div className={`p-3.5 ${theme.cardBg} border-b ${theme.borderColor}`}>
@@ -311,6 +352,28 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
                       ملاحظة: {p.notes}
                     </p>
                   )}
+
+                  <div className={`pt-2 border-t ${theme.borderColor} flex justify-end`}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const doc = buildPaymentVoucherDocument({
+                          storeName,
+                          payment: p,
+                          customerName: customer?.name || customerName,
+                          customerPhone: customer?.phone || customerPhone,
+                          balanceAfter: afterBalance,
+                        });
+                        void printUnifiedDocument(doc)
+                          .then((res) => showPrintNotice(res.message))
+                          .catch((err) => showPrintNotice(err instanceof Error ? err.message : 'تعذرت الطباعة'));
+                      }}
+                      className="rounded-lg bg-[#0B3D2E] hover:bg-[#082d22] text-white px-2.5 py-1 text-[10px] font-bold flex items-center gap-1"
+                    >
+                      <Printer className="w-3 h-3 text-[#C9A961]" />
+                      <span>طباعة سند القبض</span>
+                    </button>
+                  </div>
                 </div>
               );
             }

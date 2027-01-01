@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { ArrowRight, Plus, Edit, Trash2, Search, Package, AlertTriangle, Calendar, Layers } from 'lucide-react';
+import { ArrowRight, Plus, Edit, Trash2, Search, Package, AlertTriangle, Calendar, Layers, Printer } from 'lucide-react';
 import { db } from '../../../db/sqlite-simulation.ts';
 import { Product } from '../../../types/index.ts';
 import { formatCurrency, checkItemExpiryStatus } from '../../../utils/pureLogic.ts';
@@ -12,6 +12,7 @@ import { useTheme } from '../../../context/ThemeContext.tsx';
 import { Scan } from 'lucide-react';
 import { BarcodeScannerModal } from '../BarcodeScannerModal.tsx';
 import { AnimatedNumber } from '../../motion/MotionPrimitives.tsx';
+import { buildInventoryReportDocument, printUnifiedDocument } from '../../../services/printDocumentService.ts';
 
 interface InventoryScreenProps {
   storeId: number;
@@ -40,6 +41,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
   const [editExpiryDate, setEditExpiryDate] = useState('');
   const [editCategory, setEditCategory] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [printMessage, setPrintMessage] = useState<string | null>(null);
   const [lastUpdatedId, setLastUpdatedId] = useState<number | null>(null);
 
   useEffect(() => {
@@ -134,15 +136,44 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ storeId, onNav
           </button>
           <h2 className="font-bold text-sm">إدارة المخزون والأصناف</h2>
         </div>
-        <span className="text-xs text-[#C9A961] font-mono font-bold">
-          {products.length} صنف نشط
-        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const storeName = db.findUserById(storeId)?.store_name || 'بقالتي برو';
+              const doc = buildInventoryReportDocument({
+                storeName,
+                products: filteredProducts,
+                mode: 'all',
+              });
+              void printUnifiedDocument(doc)
+                .then((res) => {
+                  setPrintMessage(res.message);
+                  window.setTimeout(() => setPrintMessage(null), 3500);
+                })
+                .catch((err) => setErrorMessage(err instanceof Error ? err.message : 'تعذرت طباعة تقرير المخزون.'));
+            }}
+            className="rounded-xl bg-white/15 hover:bg-white/25 px-2.5 py-1.5 text-[11px] font-bold flex items-center gap-1"
+            aria-label="طباعة تقرير المخزون"
+          >
+            <Printer className="w-3.5 h-3.5 text-[#C9A961]" />
+            <span>طباعة</span>
+          </button>
+          <span className="text-xs text-[#C9A961] font-mono font-bold">
+            {products.length} صنف نشط
+          </span>
+        </div>
       </div>
 
       {isRestricted && (
         <div className="bg-[#8B2E2E] text-white px-3 py-1.5 text-[11px] font-bold flex items-center gap-1.5">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>{restriction.message}</span>
+        </div>
+      )}
+      {printMessage && (
+        <div role="status" className="bg-emerald-700 text-white px-3 py-1.5 text-[11px] font-bold text-center">
+          {printMessage}
         </div>
       )}
       {errorMessage && (

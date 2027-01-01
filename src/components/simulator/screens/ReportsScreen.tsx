@@ -13,8 +13,14 @@ import {
   RefreshCw,
   FileSpreadsheet,
   Lock,
+  Printer,
 } from 'lucide-react';
 import { db } from '../../../db/sqlite-simulation.ts';
+import {
+  buildSalesReportDocument,
+  buildShiftCloseReportDocument,
+  printUnifiedDocument,
+} from '../../../services/printDocumentService.ts';
 import type {
   Customer,
   DrawerCloseReportSnapshot,
@@ -203,6 +209,43 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
     }
   };
 
+  const handlePrintCurrentReport = async () => {
+    setIsWorking(true);
+    try {
+      const storeName = db.findUserById(storeId)?.store_name || 'بقالتي برو';
+      if (activeTab === 'drawer_reports' && selectedDrawerReport) {
+        const res = await printUnifiedDocument(
+          buildShiftCloseReportDocument({ storeName, report: selectedDrawerReport }),
+        );
+        notify(res.message);
+        return;
+      }
+      const discountsTotal = sales.reduce((sum, s) => sum + (s.discount_amount || 0), 0);
+      const res = await printUnifiedDocument(
+        buildSalesReportDocument({
+          storeName,
+          fromDate,
+          toDate,
+          grossSales: totals.salesAmount,
+          returnsAmount: totals.returnsAmount,
+          netSales: totals.net,
+          netCOGS: totals.netCOGS,
+          grossProfit: totals.grossProfit,
+          expensesAmount: totals.expensesAmount,
+          netProfit: totals.estimatedProfit,
+          invoiceCount: totals.count,
+          discountsTotal,
+          bestSellers: bestSellers.map((p) => ({ name: p.name, qty: p.qty, revenue: p.revenue })),
+        }),
+      );
+      notify(res.message);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'تعذرت طباعة التقرير.');
+    } finally {
+      setIsWorking(false);
+    }
+  };
+
   const card = 'bp-lux-card rounded-2xl border border-[#e8e4d9] dark:border-emerald-800/70 bg-white dark:bg-[#18221E] text-gray-900 dark:text-gray-100 p-3 shadow-sm';
   const dateInput = 'mt-1 w-full rounded-xl border border-[#ddd8ca] dark:border-emerald-500/55 bg-white dark:bg-[#0D1613] px-3 py-2 text-xs font-mono font-semibold text-gray-900 dark:text-gray-100 outline-none focus:border-[#0B3D2E] dark:focus:border-[#C9A961]';
 
@@ -218,9 +261,21 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
             <p className="text-[10px] text-white/70">ملخص الأداء وتقارير إغلاق الدرج الثابتة</p>
           </div>
         </div>
-        <button onClick={loadReport} className="rounded-xl bg-white/10 p-2 hover:bg-white/20" aria-label="تحديث">
-          <RefreshCw className="h-4 w-4" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={isWorking}
+            onClick={() => void handlePrintCurrentReport()}
+            className="rounded-xl bg-white/15 px-2.5 py-2 hover:bg-white/25 text-[11px] font-bold flex items-center gap-1 disabled:opacity-40"
+            aria-label="طباعة التقرير"
+          >
+            <Printer className="h-3.5 w-3.5 text-[#C9A961]" />
+            <span>طباعة</span>
+          </button>
+          <button onClick={loadReport} className="rounded-xl bg-white/10 p-2 hover:bg-white/20" aria-label="تحديث">
+            <RefreshCw className="h-4 w-4" />
+          </button>
+        </div>
       </header>
 
       {isRestricted && (
@@ -440,15 +495,26 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ storeId, onNavigat
                         الموظف: {selectedDrawerReport.operator_name} | الإغلاق: {selectedDrawerReport.closing_at.replace('T', ' ').slice(0, 19)}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      disabled={isWorking}
-                      onClick={() => void handleShare(selectedDrawerReport.report_text, `تقرير إغلاق وردية #${selectedDrawerReport.shift_id}`)}
-                      className="rounded-xl bg-[#0B3D2E] text-white px-3 py-1.5 text-xs font-bold flex items-center gap-1 disabled:opacity-40"
-                    >
-                      <Share2 className="w-3.5 h-3.5 text-[#C9A961]" />
-                      <span>مشاركة التقرير</span>
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isWorking}
+                        onClick={() => void handlePrintCurrentReport()}
+                        className="rounded-xl bg-emerald-700 text-white px-2.5 py-1.5 text-xs font-bold flex items-center gap-1 disabled:opacity-40"
+                      >
+                        <Printer className="w-3.5 h-3.5 text-[#C9A961]" />
+                        <span>طباعة</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isWorking}
+                        onClick={() => void handleShare(selectedDrawerReport.report_text, `تقرير إغلاق وردية #${selectedDrawerReport.shift_id}`)}
+                        className="rounded-xl bg-[#0B3D2E] text-white px-3 py-1.5 text-xs font-bold flex items-center gap-1 disabled:opacity-40"
+                      >
+                        <Share2 className="w-3.5 h-3.5 text-[#C9A961]" />
+                        <span>مشاركة التقرير</span>
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 text-xs font-mono bg-[#f7f6f1] dark:bg-[#0D1613] border border-transparent dark:border-emerald-800/60 rounded-xl p-2.5">

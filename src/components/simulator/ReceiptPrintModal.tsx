@@ -4,12 +4,12 @@
  */
 
 import React, { useState } from 'react';
-import { Capacitor } from '@capacitor/core';
-import { Printer, X, Check, Share2 } from 'lucide-react';
+import { Printer, X, Share2 } from 'lucide-react';
 import { formatCurrency } from '../../utils/pureLogic.ts';
 import { SaleItem } from '../../types/index.ts';
 import { db } from '../../db/sqlite-simulation.ts';
-import { printReceiptOverBluetooth, systemPrintReceipt, translateBluetoothError } from '../../services/bluetoothPrinter.ts';
+import { translateBluetoothError } from '../../services/bluetoothPrinter.ts';
+import { buildSaleReceiptDocument, printUnifiedDocument } from '../../services/printDocumentService.ts';
 import { formatShareOutcomeToast, shareTextEverywhere } from '../../utils/nativeServices.ts';
 import { useTheme } from '../../context/ThemeContext.tsx';
 
@@ -49,31 +49,27 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
   const preferences = db.getSharedPreferences();
   const receiptFooter = preferences.receipt_footer?.trim() || 'شكراً لتسوقكم معنا ونسعد بخدمتكم دائماً';
   const receiptWidth = preferences.receipt_width_mm === '80' ? '300px' : '220px';
+  const widthMm: 58 | 80 = preferences.receipt_width_mm === '80' ? 80 : 58;
 
-  const buildPlainReceiptText = () =>
-    [
+  const buildPlainReceiptText = (isCopy = false) =>
+    buildSaleReceiptDocument({
       storeName,
-      `فاتورة: #${saleId}    ${dateStr}`,
-      ...(customerName ? [`العميل: ${customerName}`] : []),
-      '--------------------------------',
-      'الصنف | الكمية × السعر | الإجمالي',
-      ...items.map(
-        (item) =>
-          `${item.product_name || `صنف #${item.product_id}`} | ${item.qty} × ${item.price} | ${formatCurrency(item.qty * item.price)}`,
-      ),
-      '--------------------------------',
-      `الإجمالي: ${formatCurrency(totalAmount)}`,
-      `المدفوع: ${formatCurrency(paidAmount)}`,
-      ...(remainingAmount > 0 ? [`المتبقي: ${formatCurrency(remainingAmount)}`] : []),
-      `طريقة الدفع: ${paymentType}`,
-      '',
-      receiptFooter,
-    ].join('\n');
+      saleId,
+      items,
+      totalAmount,
+      paidAmount,
+      remainingAmount,
+      paymentType,
+      customerName,
+      dateStr,
+      isCopy,
+      widthMm,
+    }).text;
 
   const handleShareOffline = async () => {
     setPrintError('');
     try {
-      const outcome = await shareTextEverywhere(`فاتورة #${saleId} - ${storeName}`, buildPlainReceiptText());
+      const outcome = await shareTextEverywhere(`فاتورة #${saleId} - ${storeName}`, buildPlainReceiptText(false));
       setShareNotice(formatShareOutcomeToast(outcome, 'الفاتورة'));
       window.setTimeout(() => setShareNotice(''), 3500);
     } catch (err) {
@@ -83,38 +79,27 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
     }
   };
 
-  const handlePrint = async () => {
-    const printerAddress = preferences.thermal_printer_address;
-    const widthMm = preferences.receipt_width_mm === '80' ? 80 : 58;
-    const receiptText = `${buildPlainReceiptText()}\n`;
+  const handlePrint = async (isCopy = false) => {
     setPrinting(true);
     setPrintError('');
     setPrintNotice('');
     try {
-      if (!printerAddress) {
-        const res = await systemPrintReceipt({
-          text: receiptText,
-          jobName: `فاتورة #${saleId} - ${storeName}`,
-          widthMm,
-        });
-        setPrintNotice(res.message);
-        return;
-      }
-      try {
-        await printReceiptOverBluetooth(printerAddress, receiptText, { widthMm });
-        setPrintNotice('تم إرسال الإيصال فعلياً إلى طابعة البلوتوث بنجاح.');
-      } catch (btError) {
-        if (!Capacitor.isNativePlatform()) {
-          await systemPrintReceipt({
-            text: receiptText,
-            jobName: `فاتورة #${saleId} - ${storeName}`,
-            widthMm,
-          });
-          setPrintNotice('تم فتح نافذة الطباعة في المتصفح.');
-        } else {
-          setPrintError(translateBluetoothError(btError));
-        }
-      }
+      const doc = buildSaleReceiptDocument({
+        storeName,
+        saleId,
+        items,
+        totalAmount,
+        paidAmount,
+        remainingAmount,
+        paymentType,
+        customerName,
+        dateStr,
+        isCopy,
+        widthMm,
+        cutPaper: true,
+      });
+      const res = await printUnifiedDocument(doc);
+      setPrintNotice(res.message);
     } catch (error) {
       setPrintError(translateBluetoothError(error));
     } finally {

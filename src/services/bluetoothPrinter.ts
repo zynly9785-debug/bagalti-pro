@@ -5,27 +5,69 @@ export type PairedBluetoothDevice = {
   address: string;
   transport?: 'classic' | 'ble';
   paired?: boolean;
+  connected?: boolean;
+  bondState?: 'paired' | 'pairing' | 'unpaired' | 'unknown';
 };
 
+export interface BluetoothPrintOptions {
+  text: string;
+  address?: string;
+  widthMm?: number;
+  cutPaper?: boolean;
+  openDrawer?: boolean;
+  copies?: number;
+  barcodeText?: string;
+  qrText?: string;
+  boldHeader?: boolean;
+}
+
 type BluetoothPrinterPlugin = {
-  openBluetoothSettings(): Promise<void>;
-  openAppSettings?(): Promise<void>;
+  openBluetoothSettings(): Promise<{ opened?: boolean } | void>;
+  openAppSettings?(): Promise<{ opened?: boolean } | void>;
+  requestEnableBluetooth?(): Promise<{ enabled?: boolean }>;
   getConnectionStatus?(): Promise<{
     supported: boolean;
     bluetoothEnabled: boolean;
     permissionGranted: boolean;
+    scanPermissionGranted?: boolean;
+    sdkInt?: number;
     connected: boolean;
     transport?: 'classic' | 'ble' | '';
     name: string;
     address: string;
+    bondState?: 'paired' | 'pairing' | 'unpaired' | 'unknown';
   }>;
   listPairedDevices(): Promise<{ devices: PairedBluetoothDevice[] }>;
   discoverPrinters?(): Promise<{ devices: PairedBluetoothDevice[] }>;
+  stopDiscovery?(): Promise<{ stopped?: boolean } | void>;
+  pairDevice?(options: { address: string }): Promise<PairedBluetoothDevice>;
   connect(options: { address: string }): Promise<PairedBluetoothDevice>;
-  print(options: { text: string; address?: string; widthMm?: number }): Promise<{ printed?: boolean } | void>;
-  testPrint?(options: { address?: string; text?: string; widthMm?: number }): Promise<{ printed?: boolean; name?: string; address?: string }>;
-  systemPrint?(options: { text?: string; html?: string; jobName?: string; widthMm?: number }): Promise<{ started?: boolean } | void>;
-  disconnect(): Promise<void>;
+  print(options: BluetoothPrintOptions): Promise<{
+    printed?: boolean;
+    rasterized?: boolean;
+    copies?: number;
+    address?: string;
+    name?: string;
+    transport?: 'classic' | 'ble';
+  } | void>;
+  testPrint?(options: {
+    address?: string;
+    text?: string;
+    widthMm?: number;
+    cutPaper?: boolean;
+  }): Promise<{ printed?: boolean; name?: string; address?: string }>;
+  openCashDrawer?(options?: { address?: string }): Promise<{ opened?: boolean } | void>;
+  systemPrint?(options: {
+    text?: string;
+    html?: string;
+    jobName?: string;
+    widthMm?: number;
+  }): Promise<{ started?: boolean } | void>;
+  disconnect(): Promise<{ disconnected?: boolean } | void>;
+  addListener?(
+    eventName: 'deviceFound',
+    listenerFunc: (device: PairedBluetoothDevice) => void,
+  ): Promise<{ remove: () => Promise<void> }>;
 };
 
 const bluetoothPrinter = registerPlugin<BluetoothPrinterPlugin>('BluetoothPrinter');
@@ -76,6 +118,7 @@ export interface BluetoothSettingsOutcome {
   tone: 'success' | 'info' | 'error';
   message: string;
   selectedDevice?: PairedBluetoothDevice;
+  permissionDenied?: boolean;
 }
 
 export interface PairedPrintersSearchOutcome {
@@ -125,8 +168,55 @@ export const openBluetoothAppSettings = () => bluetoothPrinter.openAppSettings?.
 export const getBluetoothPrinterStatus = () => bluetoothPrinter.getConnectionStatus?.();
 export const listPairedBluetoothPrinters = async () => (await bluetoothPrinter.listPairedDevices()).devices || [];
 export const connectBluetoothPrinter = (address: string) => bluetoothPrinter.connect({ address });
-export const printBluetoothReceipt = (text: string, address?: string, widthMm?: number) =>
-  bluetoothPrinter.print({ text, address, widthMm });
+export const stopPrinterDiscovery = () => bluetoothPrinter.stopDiscovery?.();
+export const openCashDrawer = (address?: string) => bluetoothPrinter.openCashDrawer?.({ address });
+export const printBluetoothReceipt = (
+  text: string,
+  address?: string,
+  widthMm?: number,
+  extra?: Omit<BluetoothPrintOptions, 'text' | 'address' | 'widthMm'>,
+) => bluetoothPrinter.print({ text, address, widthMm, ...extra });
+
+export async function subscribeDiscoveredPrinters(
+  onDevice: (device: PairedBluetoothDevice) => void,
+): Promise<() => void> {
+  if (!Capacitor.isNativePlatform() || !bluetoothPrinter.addListener) {
+    return () => undefined;
+  }
+  const handle = await bluetoothPrinter.addListener('deviceFound', onDevice);
+  return () => {
+    void handle.remove().catch(() => undefined);
+  };
+}
+
+export async function pairBluetoothPrinterAction(
+  address: string,
+  deps?: BluetoothActionDeps,
+): Promise<{ paired: boolean; device?: PairedBluetoothDevice; message: string; permissionDenied?: boolean }> {
+  const { isNative, plugin } = getRuntimeContext(deps);
+  if (!isNative || typeof plugin.pairDevice !== 'function') {
+    return {
+      paired: false,
+      message: 'الاقتران المباشر يتطلب تطبيق Android المثبت على الهاتف.',
+    };
+  }
+  try {
+    const dev = await plugin.pairDevice({ address: address.trim().toUpperCase() });
+    return {
+      paired: true,
+      device: dev,
+      message: `تم الاقتران بالطابعة ${dev?.name || address} بنجاح.`,
+    };
+  } catch (error) {
+    const raw = error instanceof Error ? error.message : String(error || '');
+    return {
+      paired: false,
+      permissionDenied: raw.toLowerCase().includes('permission') && raw.toLowerCase().includes('denied'),
+      message: translateBluetoothError(error),
+    };
+  }
+}
+
 export async function systemPrintReceipt(
   options: { text: string; html?: string; jobName?: string; widthMm?: number },
   deps?: BluetoothActionDeps,
@@ -250,25 +340,69 @@ async function writeEscPosViaWebBluetooth(
 export async function printReceiptOverBluetooth(
   address: string,
   text: string,
-  deps?: BluetoothActionDeps & { widthMm?: number },
+  deps?: BluetoothActionDeps & {
+    widthMm?: number;
+    cutPaper?: boolean;
+    openDrawer?: boolean;
+    copies?: number;
+    barcodeText?: string;
+    qrText?: string;
+    boldHeader?: boolean;
+  },
 ): Promise<{ transport: 'native' | 'web_bluetooth' }> {
   const { isNative, webBluetooth, plugin } = getRuntimeContext(deps);
   const widthMm = deps?.widthMm === 80 ? 80 : 58;
+  const printPayload: BluetoothPrintOptions = {
+    text,
+    address,
+    widthMm,
+    cutPaper: deps?.cutPaper,
+    openDrawer: deps?.openDrawer,
+    copies: deps?.copies,
+    barcodeText: deps?.barcodeText,
+    qrText: deps?.qrText,
+    boldHeader: deps?.boldHeader,
+  };
 
   if (isNative) {
     try {
-      if (plugin.print) {
-        await plugin.print({ text, address, widthMm });
-      } else {
-        await printBluetoothReceipt(text, address, widthMm);
+      const res = plugin.print
+        ? await plugin.print(printPayload)
+        : await printBluetoothReceipt(text, address, widthMm, {
+            cutPaper: deps?.cutPaper,
+            openDrawer: deps?.openDrawer,
+            copies: deps?.copies,
+            barcodeText: deps?.barcodeText,
+            qrText: deps?.qrText,
+            boldHeader: deps?.boldHeader,
+          });
+      if (res && typeof res === 'object' && 'printed' in res && res.printed === false) {
+        throw new Error('لم يتم تأكيد إرسال بيانات الطباعة إلى الطابعة.');
       }
       return { transport: 'native' };
-    } catch {
+    } catch (firstErr) {
+      const lower = (firstErr instanceof Error ? firstErr.message : String(firstErr || '')).toLowerCase();
+      if (
+        lower.includes('out of paper') ||
+        lower.includes('permission') ||
+        lower.includes('bluetooth is disabled') ||
+        lower.includes('not implemented')
+      ) {
+        throw firstErr;
+      }
       await plugin.connect({ address });
-      if (plugin.print) {
-        await plugin.print({ text, address, widthMm });
-      } else {
-        await printBluetoothReceipt(text, address, widthMm);
+      const res = plugin.print
+        ? await plugin.print(printPayload)
+        : await printBluetoothReceipt(text, address, widthMm, {
+            cutPaper: deps?.cutPaper,
+            openDrawer: deps?.openDrawer,
+            copies: deps?.copies,
+            barcodeText: deps?.barcodeText,
+            qrText: deps?.qrText,
+            boldHeader: deps?.boldHeader,
+          });
+      if (res && typeof res === 'object' && 'printed' in res && res.printed === false) {
+        throw new Error('لم يتم تأكيد إرسال بيانات الطباعة إلى الطابعة.');
       }
       return { transport: 'native' };
     }
@@ -413,14 +547,29 @@ export function translateBluetoothError(error: unknown): string {
   const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   const lower = raw.toLowerCase();
   if (!lower) return 'تعذر تنفيذ عملية البلوتوث حالياً. أعد المحاولة.';
+  if (lower.includes('not implemented')) {
+    return 'وحدة الطباعة الأصلية غير متوفرة في هذه النسخة المثبتة من التطبيق. ثبّت أحدث إصدار رسمي من APK ثم أعد المحاولة.';
+  }
+  if (lower.includes('out of paper')) {
+    return 'نفد ورق الطابعة الحرارية. ركّب لفافة ورق جديدة ثم أعد الطباعة.';
+  }
+  if (lower.includes('permanently_denied')) {
+    return 'تم رفض إذن البلوتوث نهائياً. اضغط «فتح إعدادات أذونات التطبيق» وفعّل إذن «الأجهزة القريبة».';
+  }
   if (lower.includes('permission') && lower.includes('denied')) {
     return 'تم رفض إذن البلوتوث (الأجهزة القريبة). امنح الإذن من إعدادات التطبيق ثم أعد المحاولة.';
   }
   if (lower.includes('bluetooth is disabled') || lower.includes('adapter is disabled')) {
-    return 'البلوتوث مغلق في الهاتف حالياً. شغّل البلوتوث ثم اضغط «البحث عن الطابعات المقترنة» مجدداً.';
+    return 'البلوتوث مغلق في الهاتف حالياً. شغّل البلوتوث ثم أعد المحاولة.';
   }
-  if (lower.includes('not supported') || lower.includes('unsupported')) {
-    return 'هذا الجهاز أو المتصفح لا يدعم البحث المباشر عن طابعات البلوتوث.';
+  if (lower.includes('pairing timed out')) {
+    return 'انتهت مهلة الاقتران. تأكد أن الطابعة مشغلة وقريبة ووافق على رمز الاقتران (0000 أو 1234).';
+  }
+  if (lower.includes('pairing was rejected') || lower.includes('pairing failed')) {
+    return 'تم رفض الاقتران بالطابعة أو تعذر إكماله. تأكد من إدخال رمز PIN الصحيح (0000 أو 1234).';
+  }
+  if (lower.includes('not supported') || lower.includes('unsupported') || lower.includes('does not support spp')) {
+    return 'هذا الجهاز أو الطابعة لا تدعم بروتوكول الاتصال الحراري المطلوب (SPP / ESC/POS).';
   }
   if (lower.includes('unable to open bluetooth settings')) {
     return 'تعذر فتح شاشة إعدادات البلوتوث تلقائياً. افتح إعدادات الهاتف ← البلوتوث واقترن بالطابعة يدوياً.';
@@ -431,8 +580,14 @@ export function translateBluetoothError(error: unknown): string {
   if (lower.includes('securityerror') || lower.includes('permissions policy')) {
     return 'المتصفح أو نافذة المعاينة الحالية تمنع الوصول المباشر للبلوتوث؛ استخدم تطبيق Android أو افتح الموقع مباشرة عبر HTTPS في Chrome.';
   }
+  if (lower.includes('timeout') || lower.includes('timed out')) {
+    return 'انتهت مهلة الاتصال بالطابعة. تأكد أنها مشغلة وضمن النطاق القريب للهاتف.';
+  }
   if (lower.includes('unable to connect') || lower.includes('read failed') || lower.includes('socket might closed')) {
     return 'تعذر الاتصال بالطابعة. تأكد أن الطابعة الحرارية مشغلة وقريبة ومقترنة في بلوتوث الهاتف.';
+  }
+  if (lower.includes('invalid bluetooth mac')) {
+    return 'عنوان MAC المدخل غير صالح. الصيغة الصحيحة: 00:11:22:33:44:55.';
   }
   return raw;
 }
@@ -470,12 +625,15 @@ export async function openBluetoothSettingsAction(deps?: BluetoothActionDeps): P
       return {
         opened: true,
         tone: 'success',
-        message: 'تم فتح إعدادات البلوتوث في الهاتف. اقترن بالطابعة الحرارية ثم ارجع واضغط «البحث عن الطابعات المقترنة».',
+        message: 'تم تفعيل البلوتوث وفتح إعدادات الاقتران في الهاتف. اقترن بالطابعة الحرارية ثم ارجع واضغط «البحث عن الطابعات المقترنة».',
       };
     } catch (error) {
+      const raw = error instanceof Error ? error.message : String(error || '');
+      const permissionDenied = raw.toLowerCase().includes('permission') && raw.toLowerCase().includes('denied');
       return {
         opened: false,
         tone: 'error',
+        permissionDenied,
         message: translateBluetoothError(error),
       };
     }

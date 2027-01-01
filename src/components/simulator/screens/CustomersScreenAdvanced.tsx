@@ -14,6 +14,7 @@ import {
   Clock,
   FilePlus2,
   Merge,
+  Printer,
   Search,
   Share2,
   SlidersHorizontal,
@@ -52,6 +53,11 @@ import { CustomerCard } from '../customers/CustomerCard.tsx';
 import { ShareMenuModal } from '../customers/ShareMenuModal.tsx';
 import { OutboxQueueModal } from '../customers/OutboxQueueModal.tsx';
 import { AnimatedNumber } from '../../motion/MotionPrimitives.tsx';
+import {
+  buildCustomersSummaryReportDocument,
+  printUnifiedDocument,
+} from '../../../services/printDocumentService.ts';
+import { translateBluetoothError } from '../../../services/bluetoothPrinter.ts';
 
 interface Props {
   storeId: number;
@@ -442,6 +448,19 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
     });
   };
 
+  const handlePrintCustomersReport = async () => {
+    try {
+      const doc = buildCustomersSummaryReportDocument({
+        storeName,
+        customers,
+      });
+      const res = await printUnifiedDocument(doc);
+      notify(res.message);
+    } catch (error) {
+      notify(translateBluetoothError(error));
+    }
+  };
+
   const statCards: Array<{
     label: string;
     value: string | number;
@@ -497,24 +516,36 @@ export const CustomersScreenAdvanced: React.FC<Props> = ({
             <h2 className="font-extrabold text-[13px] truncate">العملاء والديون</h2>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setIsOutboxOpen(true)}
-            aria-label="طابور الإرسال المحلي"
-            className={`h-8 px-2.5 rounded-lg text-[11px] font-bold flex items-center gap-1 border shrink-0 transition active:scale-95 ${
-              pendingOutboxCount > 0
-                ? 'bg-amber-500 text-[#0B3D2E] border-amber-300'
-                : 'bg-white/10 text-white border-white/20 hover:bg-white/20'
-            }`}
-          >
-            <Clock className="w-3.5 h-3.5" />
-            <span>الطابور</span>
-            {pendingOutboxCount > 0 && (
-              <span className="px-1 rounded-full bg-[#0B3D2E] text-white text-[9px] font-mono">
-                {pendingOutboxCount}
-              </span>
-            )}
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handlePrintCustomersReport()}
+              aria-label="طباعة تقرير العملاء والديون"
+              title="طباعة تقرير العملاء والديون"
+              className="h-8 px-2 rounded-lg text-[11px] font-bold flex items-center gap-1 border bg-white/10 text-white border-white/20 hover:bg-white/20 shrink-0 transition active:scale-95"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>طباعة</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsOutboxOpen(true)}
+              aria-label="طابور الإرسال المحلي"
+              className={`h-8 px-2.5 rounded-lg text-[11px] font-bold flex items-center gap-1 border shrink-0 transition active:scale-95 ${
+                pendingOutboxCount > 0
+                  ? 'bg-amber-500 text-[#0B3D2E] border-amber-300'
+                  : 'bg-white/10 text-white border-white/20 hover:bg-white/20'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>الطابور</span>
+              {pendingOutboxCount > 0 && (
+                <span className="px-1 rounded-full bg-[#0B3D2E] text-white text-[9px] font-mono">
+                  {pendingOutboxCount}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
 
         {/* Compact Primary Action Buttons */}

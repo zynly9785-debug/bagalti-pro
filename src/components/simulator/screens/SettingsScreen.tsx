@@ -81,10 +81,14 @@ import { supabase } from '../../../supabaseClient.ts';
 import {
   connectBluetoothPrinterAction,
   disconnectBluetoothPrinter,
+  getBluetoothPrinterStatus,
   openBluetoothAppSettings,
   discoverNearbyPrintersAction,
   openBluetoothSettingsAction,
+  pairBluetoothPrinterAction,
   searchPairedPrintersAction,
+  stopPrinterDiscovery,
+  subscribeDiscoveredPrinters,
   systemPrintReceipt,
   testPrintBluetoothPrinterAction,
   translateBluetoothError,
@@ -248,6 +252,9 @@ export const SettingsScreen: React.FC<Props> = ({
   const [bluetoothSettingsBusy, setBluetoothSettingsBusy] = useState(false);
   const [printerPermissionDenied, setPrinterPermissionDenied] = useState(false);
   const [printerFeedback, setPrinterFeedback] = useState<{ type: 'success' | 'info' | 'error'; text: string } | null>(null);
+  const [livePrinterConnected, setLivePrinterConnected] = useState(false);
+  const [livePrinterEnabled, setLivePrinterEnabled] = useState<boolean | null>(null);
+  const [livePrinterAddress, setLivePrinterAddress] = useState('');
   const [showManualPrinterForm, setShowManualPrinterForm] = useState(false);
   const [manualPrinterName, setManualPrinterName] = useState('');
   const [manualPrinterMac, setManualPrinterMac] = useState('');
@@ -284,6 +291,41 @@ export const SettingsScreen: React.FC<Props> = ({
     void dailyLocalSync.listDailyFiles().then(setDailyFiles).catch(() => undefined);
     void fetchCloudStorageUsage().then(setStorageUsage).catch(() => undefined);
   }, [section, dailySyncStatus?.operationCountToday]);
+
+  const refreshLivePrinterStatus = async () => {
+    if (typeof getBluetoothPrinterStatus !== 'function') return;
+    try {
+      const status = await getBluetoothPrinterStatus();
+      if (!status) return;
+      setLivePrinterConnected(Boolean(status.connected));
+      setLivePrinterEnabled(Boolean(status.bluetoothEnabled));
+      setLivePrinterAddress(status.connected ? status.address || '' : '');
+    } catch {
+      setLivePrinterConnected(false);
+      setLivePrinterAddress('');
+    }
+  };
+
+  useEffect(() => {
+    if (section !== 'peripherals') return;
+    void refreshLivePrinterStatus();
+    let active = true;
+    let cleanup: (() => void) | null = null;
+    void subscribeDiscoveredPrinters((dev) => {
+      if (!active || !dev?.address) return;
+      setPairedPrinters((prev) => {
+        if (prev.some((d) => d.address === dev.address)) return prev;
+        return [...prev, dev];
+      });
+    }).then((unsub) => {
+      cleanup = unsub;
+    });
+    return () => {
+      active = false;
+      cleanup?.();
+      void stopPrinterDiscovery()?.catch?.(() => undefined);
+    };
+  }, [section]);
 
   useEffect(() => {
     if (initialSection) {
@@ -603,9 +645,11 @@ export const SettingsScreen: React.FC<Props> = ({
 
   const showBluetoothSettings = async () => {
     setBluetoothSettingsBusy(true);
+    setPrinterPermissionDenied(false);
     setPrinterFeedback(null);
     try {
       const outcome = await openBluetoothSettingsAction();
+      setPrinterPermissionDenied(Boolean(outcome.permissionDenied));
       if (outcome.selectedDevice) {
         const picked = outcome.selectedDevice;
         setPairedPrinters((prev) => {
@@ -617,6 +661,7 @@ export const SettingsScreen: React.FC<Props> = ({
       }
       setPrinterFeedback({ type: outcome.tone, text: outcome.message });
       notify(outcome.message);
+      void refreshLivePrinterStatus();
     } catch (e) {
       const msg = translateBluetoothError(e);
       setPrinterFeedback({ type: 'error', text: msg });
@@ -628,15 +673,34 @@ export const SettingsScreen: React.FC<Props> = ({
 
   const connectPrinter = async (device: PairedBluetoothDevice) => {
     setPrinterBusy(true);
+    setPrinterPermissionDenied(false);
     setPrinterFeedback(null);
     try {
+      if (device.paired === false && device.bondState === 'unpaired') {
+        const pairRes = await pairBluetoothPrinterAction(device.address);
+        if (!pairRes.paired) {
+          setPrinterPermissionDenied(Boolean(pairRes.permissionDenied));
+          setPrinterFeedback({ type: 'error', text: pairRes.message });
+          notify(pairRes.message);
+          return;
+        }
+      }
       const result = await connectBluetoothPrinterAction(device);
       setPrinter(result.device.name);
       setPrinterAddress(result.device.address);
+      setLivePrinterConnected(Boolean(result.connected));
+      setLivePrinterAddress(result.connected ? result.device.address : '');
       db.saveSharedPreferences({ thermal_printer: result.device.name, thermal_printer_address: result.device.address });
       setPrinterFeedback({ type: 'success', text: result.message });
       notify(result.message);
+      void refreshLivePrinterStatus();
     } catch (e) {
+      const raw = e instanceof Error ? e.message : String(e || '');
+      if (raw.toLowerCase().includes('permission') && raw.toLowerCase().includes('denied')) {
+        setPrinterPermissionDenied(true);
+      }
+      setLivePrinterConnected(false);
+      setLivePrinterAddress('');
       const msg = translateBluetoothError(e);
       setPrinterFeedback({ type: 'error', text: msg });
       notify(msg);
@@ -671,6 +735,8 @@ export const SettingsScreen: React.FC<Props> = ({
       await disconnectBluetoothPrinter().catch(() => undefined);
       setPrinter('غير مربوط');
       setPrinterAddress('');
+      setLivePrinterConnected(false);
+      setLivePrinterAddress('');
       db.saveSharedPreferences({ thermal_printer: 'غير مربوط', thermal_printer_address: '' });
       const msg = 'تم فصل الطابعة الحرارية الحالية.';
       setPrinterFeedback({ type: 'info', text: msg });
@@ -1421,6 +1487,9 @@ export const SettingsScreen: React.FC<Props> = ({
                           الحالية: {printer}
                           {printerAddress ? ` • ${printerAddress}` : ''}
                         </p>
+                        <p className={`mt-0.5 text-[10px] font-bold ${livePrinterConnected ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>
+                          الحالة الفعلية: {livePrinterConnected ? 'متصلة الآن وجاهزة للطباعة' : livePrinterEnabled === false ? 'البلوتوث مغلق' : printerAddress ? 'محفوظة (غير متصلة حالياً)' : 'غير متصلة'}
+                        </p>
                       </div>
                     </div>
                     {printerAddress && (
@@ -1575,33 +1644,37 @@ export const SettingsScreen: React.FC<Props> = ({
                       </div>
                     )}
 
-                    {pairedPrinters.map((device) => (
-                      <button
-                        type="button"
-                        key={device.address}
-                        disabled={printerBusy || isRestricted}
-                        onClick={() => void connectPrinter(device)}
-                        className={`w-full rounded-xl border p-2.5 text-right text-xs flex items-center justify-between gap-2 ${
-                          printerAddress === device.address ? 'border-emerald-600 bg-emerald-50 text-emerald-950' : theme.borderColor
-                        }`}
-                      >
-                        <div>
-                          <span className="font-bold block">{device.name}</span>
-                          <span className="block text-[10px] text-gray-500" dir="ltr">
-                            {device.address} {device.transport ? `• ${device.transport.toUpperCase()}` : ''}
-                          </span>
-                        </div>
-                        {printerAddress === device.address ? (
-                          <span className="rounded-full bg-emerald-700 px-2 py-0.5 text-[10px] font-bold text-white shrink-0">
-                            متصل
-                          </span>
-                        ) : (
-                          <span className="rounded-lg border border-emerald-600/40 px-2 py-0.5 text-[10px] font-bold text-emerald-700 shrink-0">
-                            اتصال
-                          </span>
-                        )}
-                      </button>
-                    ))}
+                    {pairedPrinters.map((device) => {
+                      const isLiveConnected = livePrinterConnected && (livePrinterAddress === device.address || device.connected);
+                      const isPaired = device.paired !== false && device.bondState !== 'unpaired';
+                      return (
+                        <button
+                          type="button"
+                          key={device.address}
+                          disabled={printerBusy || isRestricted}
+                          onClick={() => void connectPrinter(device)}
+                          className={`w-full rounded-xl border p-2.5 text-right text-xs flex items-center justify-between gap-2 ${
+                            isLiveConnected ? 'border-emerald-600 bg-emerald-50 text-emerald-950' : theme.borderColor
+                          }`}
+                        >
+                          <div>
+                            <span className="font-bold block">{device.name}</span>
+                            <span className="block text-[10px] text-gray-500" dir="ltr">
+                              {device.address} {device.transport ? `• ${device.transport.toUpperCase()}` : ''} • {isPaired ? 'مقترن' : 'غير مقترن'}
+                            </span>
+                          </div>
+                          {isLiveConnected ? (
+                            <span className="rounded-full bg-emerald-700 px-2 py-0.5 text-[10px] font-bold text-white shrink-0">
+                              متصل
+                            </span>
+                          ) : (
+                            <span className="rounded-lg border border-emerald-600/40 px-2 py-0.5 text-[10px] font-bold text-emerald-700 shrink-0">
+                              {isPaired ? 'اتصال' : 'اقتران واتصال'}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
