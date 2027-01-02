@@ -13,7 +13,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
-  X,
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext.tsx';
 import {
@@ -341,34 +340,49 @@ export const OptionalUpdateBanner: React.FC<OptionalUpdateBannerProps> = ({
     ? config.downloadUrl
     : DEFAULT_OFFICIAL_DOWNLOAD_URL;
 
+  const optionalNoticeText =
+    config.message ||
+    'ننصحك بتحديث التطبيق إلى الإصدار الجديد للاستفادة من التحسينات الجديدة وحماية بيانات متجرك. إذا كنت تستخدم إصداراً قديماً، احفظ نسخة احتياطية من بياناتك قبل الانتقال، خاصة إذا ظهرت مشكلة اختلاف توقيع التطبيق.';
+
   return (
     <div
       dir="rtl"
-      className="bg-[#0B3D2E] text-white border-b border-[#C9A961]/70 px-3 py-2 flex items-center justify-between gap-2 shrink-0"
+      className="bg-[#0B3D2E] text-white border-b-2 border-[#C9A961]/80 px-3 py-2.5 flex flex-col gap-2 shrink-0"
       role="status"
+      data-testid="optional_update_banner"
     >
-      <div className="min-w-0 text-[11px] leading-snug">
-        <span className="font-bold text-[#C9A961]">تحديث جديد متاح</span>
-        <span className="mx-1.5 opacity-80">•</span>
-        <span className="opacity-95">الإصدار {config.latestVersionCode} جاهز للتنزيل.</span>
+      <div className="min-w-0 space-y-0.5">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-extrabold text-[#C9A961]">
+            يتوفر إصدار جديد من بقالتي برو
+          </p>
+          <span className="text-[10px] opacity-80 shrink-0" dir="ltr">
+            build {config.latestVersionCode}
+          </span>
+        </div>
+        <p className="text-[11px] leading-relaxed text-white/90">
+          {optionalNoticeText}
+        </p>
       </div>
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center justify-end gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={onDismiss}
+          data-testid="optional_update_later_button"
+          className="min-h-[36px] rounded-lg border border-white/25 px-3 py-1.5 text-[11px] font-bold text-white/90 hover:bg-white/10 transition"
+        >
+          لاحقاً
+        </button>
         <a
           href={safeDownloadUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="min-h-[36px] rounded-lg bg-[#C9A961] text-[#0B3D2E] px-3 py-1.5 text-[11px] font-extrabold flex items-center"
+          data-testid="optional_update_download_button"
+          className="min-h-[36px] rounded-lg bg-[#C9A961] text-[#0B3D2E] px-3.5 py-1.5 text-[11px] font-extrabold flex items-center gap-1.5 hover:bg-[#d6b76f] transition"
         >
-          تحديث الآن
+          <Download className="w-3.5 h-3.5 shrink-0" />
+          <span>تحديث التطبيق</span>
         </a>
-        <button
-          type="button"
-          aria-label="إخفاء إشعار التحديث"
-          onClick={onDismiss}
-          className="min-h-[36px] min-w-[36px] rounded-lg hover:bg-white/10 flex items-center justify-center"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
       </div>
     </div>
   );
